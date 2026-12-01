@@ -78,6 +78,7 @@ class ScanPage(QWidget):
         self.camera_bar = QWidget()  # retained as a hidden owner for old sessions
         self.camera_bar.hide()
         self.maximized_camera = None
+        self.tall_pictures = False; self.tall_row = False                             # the pictures are taller than wide (a RANGE, turned upright): one tall tile beside two
         self.camera_prefs=CameraPreferences(self);self.camera_options=CameraOptions(self.camera_prefs,turn=True)
         self.camera_prefs.changed.connect(self._camera_preferences_changed)
         self.camera_window = None
@@ -247,6 +248,8 @@ class ScanPage(QWidget):
     def attach(self, session):
         """A new session (start, New project, Open project): forget what the old one showed."""
         self.session = session; self.state = None; self.btns = None; self.cards = []; self._last_live = None; self._last_full_live = None
+        if hasattr(self, 'level'):
+            from app2.qt import ui_level; ui_level.apply(self, self.level)   # this scanner's controls: a RANGE has no Object, light or gain
         if hasattr(session,'set_ir_view'): session.set_ir_view(self.camera_prefs.ir)
         if hasattr(session,'set_smooth_color'): session.set_smooth_color(self.camera_prefs.show.get('smooth_color',False))
         self._shown_color_token=0
@@ -277,7 +280,7 @@ class ScanPage(QWidget):
             self._far_process.terminate();return
         state=self.state
         if state is None or not state.picked or not getattr(state,'far_calibration_path',None):return
-        parent=QFileDialog.getExistingDirectory(self,"Save a new Large part project copy")
+        parent=QFileDialog.getExistingDirectory(self,"Save a new Distance scan project copy")
         if not parent:return
         from pathlib import Path
         from app2 import REPO
@@ -291,8 +294,8 @@ class ScanPage(QWidget):
         self.controls.far_copy_note.show();self.controls.layout_dirty=True;self._controls_changed()
         def finish(code,_status=None):
             text=bytes(process.readAllStandardOutput()).decode(errors='replace')
-            self._far_process=None;self.controls.rebuild_far.setText('Rebuild Large part copy')
-            if code==0:self.controls.far_copy_note.setText('Large part copy saved: '+target.name+'. Open it to review.')
+            self._far_process=None;self.controls.rebuild_far.setText('Rebuild Distance scan copy')
+            if code==0:self.controls.far_copy_note.setText('Distance scan copy saved: '+target.name+'. Open it to review.')
             else:self.controls.far_copy_note.setText('The copy did not finish. The source was not changed.')
             self.controls.far_copy_note.show();self.controls.layout_dirty=True;self._controls_changed()
             process.deleteLater()
@@ -337,16 +340,23 @@ class ScanPage(QWidget):
         c=self.controls
         old_source_text=c.calibration_info.text()
         c.calibration_info.setText(getattr(s,'calibration_error',None) or getattr(s,'mode_notice',None) or
-            ("Large part calibration: scanner export, side " + str(source.get('source_side','')) if source.get('declared_mode')=='far'
+            ("Distance scan calibration: scanner export, side " + str(source.get('source_side','')) if source.get('declared_mode')=='far'
              else "Saved calibration; physical mode not verified"))
         c.calibration_setup.setToolTip(c.calibration_info.text()+"\nChoose calibration files from a scanner export only when setting up a camera.")
         c.choose_far.setText('Choose calibration files...')
         far_tools=True
         far_path=getattr(s,'far_calibration_path',None);far_ok=bool(far_path) and os.path.exists(os.path.join(far_path,'Pl.bin'))
-        near_ok=getattr(s,'calibration_missing',None) is not True and not (getattr(s,'calibration_error','') or '').startswith('Camera calibration')
-        c.setup_status.setText("Small part camera: %s<br>Large part camera: %s" % (
+        if getattr(s,'scan_mode','near')=='near':
+            near_ok=getattr(s,'calibration_missing',None) is not True and not (getattr(s,'calibration_error','') or '').startswith('Camera calibration')
+        else:                                   # Large part picked: Small part's own saved files say if it is set up (it said "not set up yet")
+            try:
+                from app2.scan.settings import load as _load_settings
+                near_path=_load_settings().get('near_param') or ''
+            except Exception:near_path=''
+            near_ok=bool(near_path) and os.path.exists(os.path.join(near_path,'Pl.bin'))
+        c.setup_status.setText("Up close camera: %s<br>Distance scan camera: %s" % (
             "<b>set up</b>" if near_ok else "<span style='color:#ff8a80'>not set up yet</span>",
-            "<b>set up</b>" if far_ok else "<span style='color:#ff8a80'>not set up yet</span>: scan with Large part on the scanner and import it"))
+            "<b>set up</b>" if far_ok else "<span style='color:#ff8a80'>not set up yet</span>: scan in Far mode on the scanner and import it"))
         missing=getattr(s,'calibration_missing',None)
         needs_setup=bool(getattr(s,'calibration_error',None)) if missing is None else bool(missing)
         dragging=c.range.dragging or c.gain.dragging
@@ -397,7 +407,10 @@ class ScanPage(QWidget):
         r=self.controls.range;self.distance_bar.set_guide(None if s.building else getattr(s,'range_guide',None),(s.near,s.far),(r.lo,r.hi))
         self._controls_changed();self.place_distance()
         self._refresh_touch_up()
-        if s.cal is not None and s.cal != self._fov_set: self._fov_set = s.cal; self.model.set_lens(s.cal)
+        if s.cal is not None and s.cal != self._fov_set:
+            from app2.scan import preview
+            cfg = getattr(self.session, 'cfg', None); self._fov_set = s.cal
+            self.model.set_lens(s.cal, (getattr(cfg, 'w', 800), getattr(cfg, 'h', 600)), preview.TURNS.get(getattr(cfg, 'model', 'miraco'), 0))
 
     def _refresh_touch_up(self):
         s = self.state
@@ -439,7 +452,7 @@ class ScanPage(QWidget):
         parts = CAMERA_PARTS[0] if self.platter_shown else IR_NO_PLATTER
         return parts + [IR_CUT] if self.cut_shown else parts
 
-    NO_SCANNER_TIP = "Connect the scanner in PC mode to scan. Saved sides can still be built, edited and exported."
+    NO_SCANNER_TIP = "Connect the scanner to scan. A MIRACO must be in PC mode. Saved sides can still be built, edited and exported."
 
     def _apply_go(self):
         """The big button, greyed out until frames come in from a scanner (a replay source needs none)."""
@@ -513,6 +526,11 @@ class ScanPage(QWidget):
         self._refresh_touch_up()
         if not v.colour_only:self._last_full_live=v
         if not was:self._apply_go()
+        tall=v.ir is not None and v.ir.shape[0]>v.ir.shape[1]
+        if tall!=self.tall_pictures:
+            self.tall_pictures=tall;self._arrange_cameras()
+            if self._size is not None:
+                size=self._size;self._size=None;self.relayout(*size)
         if v.colour is not None:self._show_model_color(v)
         if self.camera_window is not None and self.camera_window.isVisible():
             self.camera_window.set_live(v,self._ir_parts())
@@ -584,6 +602,11 @@ class ScanPage(QWidget):
         for tile in (self.ir,self.depth,self.colour):tile.header.row.removeWidget(self.popout_b)
         large.header.row.insertWidget(large.header.row.count()-2,self.popout_b)
         self.popout_b.show()
+        if self.tall_pictures and self.tall_row:           # tall pictures on a wide page: three in a row, all the same size
+            for at,tile in enumerate((large,left,right)):self.camera_grid.addWidget(tile,0,at)
+            return
+        if self.tall_pictures:                             # on a narrower page: the large one on the left, the two small ones stacked beside it
+            self.camera_grid.addWidget(large,0,0,2,1);self.camera_grid.addWidget(left,0,1);self.camera_grid.addWidget(right,1,1);return
         self.camera_grid.addWidget(large,0,0,1,2)
         self.camera_grid.addWidget(left,1,0)
         self.camera_grid.addWidget(right,1,1)
@@ -624,7 +647,7 @@ class ScanPage(QWidget):
                         prog.frac if prog else None, prog.elapsed() if prog else 0,
                         (getattr(prog, "plan", None) or {}).get("cached", 0) if prog else 0, overall=overall, doing=doing, nodes=getattr(prog, "nodes", None))
         from app2.qt.build_view import CARD_W, globe_side
-        g = globe_side(self.model.height()); card.setFixedWidth(min(CARD_W, max(240, self.model.width()-24))); card.anim.setFixedSize(g, g)
+        g = globe_side(self.model.height() - (self._card_top() - 52)); card.setFixedWidth(min(CARD_W, max(240, self.model.width()-24))); card.anim.setFixedSize(g, g)
         card.adjustSize(); self._place_card(); self.place_rewind()
 
     def _card_top(self):
@@ -695,7 +718,13 @@ class ScanPage(QWidget):
 
     def place_bed(self):
         if not self.bedview.isVisible(): return
-        self.bedview.setGeometry(self.model.geometry()); self.bedview.raise_()
+        # over the model's 3D area only, not the distance bar under it: the circle ran down behind the bar (2026-11-28)
+        vp = getattr(self.model, "viewport", None)
+        if vp is not None and vp.isVisible() and self.bedview.parentWidget() is not None:
+            from PySide6.QtCore import QRect
+            self.bedview.setGeometry(QRect(vp.mapTo(self.bedview.parentWidget(), vp.rect().topLeft()), vp.size()))
+        else: self.bedview.setGeometry(self.model.geometry())
+        self.bedview.raise_()
         if self.banner.isVisible(): self.banner.raise_()
         if self.popover.isVisible(): self.popover.raise_()
 
@@ -732,7 +761,7 @@ class ScanPage(QWidget):
     def ask_learn(self):
         s = self.state
         if s is None or not s.bed_available: return
-        if s.bed_size is not None and not s.learning and \
+        if s.bed_size is not None and not s.learning and\
                 not self.confirm("Learn bed", "Learn the bed again? The old one is kept as bed_prev.json."): return
         self._cmd("learn_bed")
 
@@ -766,7 +795,10 @@ class ScanPage(QWidget):
     # ------------------------------------------------------------------ keys (the shell's shortcuts call these)
     def key_space(self):
         if self.state is not None and self.state.learning: self._cmd("learn_bed"); return        # the button reads Cancel learning
-        if self.btns and self.btns["go"][2]: self._cmd(self.btns.get('go_action','toggle_scan'))
+        if self.btns and self.btns["go"][2]:
+            if self.btns.get('go_action')=='open_camera_setup':                # the steps and Choose calibration files
+                c=self.controls;c.calibration_setup.setChecked(True);c.calibration_tools.show();c.calibration_tools.raise_();c.calibration_tools.activateWindow();return
+            self._cmd(self.btns.get('go_action','toggle_scan'))
 
 
     def key_back(self, n):
@@ -840,16 +872,6 @@ class ScanPage(QWidget):
         self.controls.set_compact(page_h < 680); self.live_strip.set_compact(page_h < 680)
         sides_w = 352 if page_w >= 1600 else (300 if page_w >= 1280 else 248)
         camera_min=2*(self.fontMetrics().horizontalAdvance("I L R B 360° 30")+self.ir.header.max_button.sizeHint().width()+self.fontMetrics().lineSpacing())+GAP
-        col = max(camera_min,page_w//3)
-        one_pic=False
-        ratio=3/4;widest=col
-        # A narrower column wraps the strip taller, which leaves less room for the cameras: settle both together.
-        for _ in range(4):
-            self.live_strip.fit_width(col);chrome=self.status.height()+self.live_strip.height()+self.camera_options.edge_key.sizeHint().height()+5*GAP+sum(t.header.height() for t in self._camera_order()[:2])
-            fitting_col=int((max(0,page_h-chrome)-GAP*(1-ratio/2))/(ratio*1.5))
-            settled=min(widest,max(camera_min,fitting_col))
-            if settled==col:break
-            col=settled
         side_m=self.sides.layout().contentsMargins();control_m=self.controls.layout().contentsMargins()
         frame=self.sides.contentsMargins();frame_w=frame.left()+frame.right()      # the panel's own border (the theme draws 1 px a side)
         # Resolve the setup button rows before their minimum width sets the
@@ -863,6 +885,32 @@ class ScanPage(QWidget):
         control_w=sides_w-frame_w-side_m.left()-side_m.right()-self.controls_scroll.verticalScrollBar().sizeHint().width()
         self.controls.fit_width(control_w);self.controls.setMinimumHeight(self.controls.height_for(control_w))
         self.controls.layout_dirty=False
+        # Tall pictures leave the middle view narrow, so the cameras get more of the page: three in a row when each
+        # stays a fair size, else the large one beside the two small ones. The middle keeps room for its distance line.
+        tall=self.tall_pictures;room=min(page_w*2//5,page_w-sides_w-4*GAP-520)
+        one_pic=False
+        ratio=3/4
+        def settle(fill,col):
+            # A narrower column wraps the strip taller, which leaves less room for the cameras: settle both together.
+            widest=col
+            for _ in range(4):
+                self.live_strip.fit_width(col);chrome=self.status.height()+self.live_strip.height()+self.camera_options.edge_key.sizeHint().height()+5*GAP+sum(t.header.height() for t in self._camera_order()[:1 if tall else 2])
+                fitting_col=int((max(0,page_h-chrome)-GAP*(1-ratio/2))/fill)
+                settled=min(widest,max(camera_min,fitting_col))
+                if settled==col:break
+                col=settled
+            return col,chrome
+        start=max(camera_min,room if tall else page_w//3)
+        if tall:
+            # In a row the column is capped by `room`, so on a tall page the tiles stop short and leave a gap under them;
+            # stacked, the large one beside the two small ones fills the height. Whichever gives the larger main picture.
+            row_col,row_chrome=settle(1.6/3,start);stack_col,stack_chrome=settle(1.6*2/3,start)
+            each=(row_col-2*GAP)//3;large=stack_col-GAP-(stack_col-GAP)//3
+            row=each>=170 and each>large
+            col,chrome=(row_col,row_chrome) if row else (stack_col,stack_chrome)
+            self.live_strip.fit_width(col)
+        else:row=False;col,chrome=settle(ratio*1.5,start)
+        if row!=self.tall_row:self.tall_row=row;self._arrange_cameras()
         ir_h=int(col*ratio);small_w=(col-GAP)//2
         depth_h=colour_h=int(small_w*ratio)
         natural=ir_h if one_pic else ir_h+GAP+depth_h
@@ -875,10 +923,14 @@ class ScanPage(QWidget):
         large,small_left,small_right=self._camera_order()
         large_h=ir_h+large.header.sizeHint().height()
         small_h=depth_h+max(small_left.header.sizeHint().height(),small_right.header.sizeHint().height())
-        for tile,width,height in ((large,col,large_h),(small_left,small_w,small_h),(small_right,col-GAP-small_w,small_h)):
+        sizes=((large,col,large_h),(small_left,small_w,small_h),(small_right,col-GAP-small_w,small_h));natural=large_h+GAP+small_h
+        if tall:
+            each=(col-2*GAP)//3 if row else (col-GAP)//3;large_w=each if row else col-GAP-each
+            natural=int(large_w*1.6)+large.header.sizeHint().height();upper=natural if row else (natural-GAP)//2
+            sizes=((large,large_w,natural),(small_left,each,upper),(small_right,col-2*GAP-2*each if row else each,natural if row else natural-GAP-upper))
+        for tile,width,height in sizes:
             tile.setFixedSize(width,height)
             tile.header.adapt(width)
-        natural=large_h+GAP+small_h
         self.camera_content.setMinimumHeight(natural)
         self.camera_scroll.setMinimumHeight(0)
         self.log.hide()
@@ -895,7 +947,9 @@ class ScanPage(QWidget):
         m = self.model.geometry(); w = min(m.width() - 24, 760)
         h = self.banner.heightForWidth(w) if self.banner.hasHeightForWidth() else self.banner.sizeHint().height()
         self.banner.setGeometry(m.x() + (m.width() - w) // 2, m.y() + 52, w, max(h, self.banner.sizeHint().height()))
-        self.banner.raise_(); self._place_card()                              # and the build card moves under it
+        self.banner.raise_()
+        if self.build_card.isVisible(): self._show_build_card()             # and the build card moves under it, its globe smaller
+        else: self._place_card()
 
     def place_rewind(self):
         """The rewind bar centred at the foot of the model panel; lifted over the coverage key (bottom left, about 280 px

@@ -70,6 +70,19 @@ def globe_side(view_h):
     return int(min(CARD_GLOBE, max(100, view_h - 52 - 20 - 400)))                  # 400 = the card's text, log, bar and button
 
 
+def merge_rows(events):
+    """Rows in a row with the same step and outcome ("Delete done, needs a look" four times) become one row, "Delete (4)",
+    with each one's detail lines under it once. Running rows are not merged."""
+    out = []
+    for stamp, kind, title, note in events:
+        head, _, rest = str(note or "").partition("\n")
+        if out and kind != "start" and out[-1][1] == kind and out[-1][4] == title and out[-1][5] == head:
+            last = out[-1]; lines = last[6] + [x for x in rest.split("\n") if x and x not in last[6]]
+            out[-1] = (stamp, kind, last[2], last[3] + 1, title, head, lines)
+        else: out.append((stamp, kind, title, 1, title, head, [x for x in rest.split("\n") if x]))
+    return [(stamp, kind, title if n == 1 else "%s (%d)" % (title, n), "\n".join([head] + lines)) for stamp, kind, title, n, _t, head, lines in out]
+
+
 class ProgressCard(QFrame):
     stop = Signal()
     status = Signal(str, float)            # a one-line summary and the fraction (-1 = unknown) for the top bar's compact strip
@@ -176,7 +189,7 @@ class ProgressCard(QFrame):
             self._seen[nid] = st
             if prev is None and st in ("stale", "waiting", "cached", "off", "done", "warn", "check"): continue     # the plan's starting state: steps already built are not this run's
             if st not in self.LOG_MARK: continue
-            title = (self.words(nid) if self.words else "") or step_words(n) or nid; note = ""
+            title = (self.words(nid) if self.words else "") or W.plain_step(n) or step_words(n) or nid; note = ""
             if st == "done": note = "done in %d s" % round(n["secs"]) if n.get("secs") else "done"
             elif st == "start":
                 note = n.get("text") or "started"
@@ -220,7 +233,7 @@ class ProgressCard(QFrame):
                 T["ink3"], escape(stamp), color, escape(mark), escape(title), escape(lines[0]))
             more = "".join("<tr><td></td><td></td><td style='color:%s'>%s</td></tr>" % (color if mark in ("!", "\u2717") else T["ink3"], escape(x)) for x in lines[1:] if x)
             return head + more
-        rows = [row(st, *self.LOG_MARK[kind][:1], T[self.LOG_MARK[kind][1]], title, note) for st, kind, title, note in self._events[-150:]]
+        rows = [row(st, *self.LOG_MARK[kind][:1], T[self.LOG_MARK[kind][1]], title, note) for st, kind, title, note in merge_rows(self._events[-150:])]
         if self._live: rows.append("<tr><td width=34></td><td width=14 style='color:%s'><b>&#9654;</b></td><td style='color:%s'>%s</td></tr>" % (T["accent_hi"], T["ink"], escape(self._live)))
         html = "<table cellspacing=0 cellpadding=1 width='100%%'>%s</table>" % "".join(rows)
         if html == self._shown: return
@@ -241,8 +254,13 @@ class ProgressCard(QFrame):
         current_step = headline(nodes, self.words) or (what if what and not what.lower().startswith("starting") else "")
         self.title.setText(current_step or title)
         if current_step and (not what or what.lower().startswith("starting")): what = current_step
-        if frac is None: self.bar.setRange(0, 0)
-        else: self.bar.setRange(0, 1000); self.bar.setValue(int(1000 * max(0.0, min(1.0, frac))))
+        # never Qt's busy mode: its sliding chunk wraps around and, with the app busy building, repaints in jumps that
+        # leave a trail (user, 2026-11-28). A step with no percent shows how many steps are done instead.
+        import re as _re
+        m = _re.search(r"(\d+)\D+(\d+)", overall or "")
+        bar_frac = frac if frac is not None else ((int(m.group(1)) - 1) / max(1, int(m.group(2))) if m else None)
+        self.bar.setRange(0, 1000)
+        if bar_frac is not None: self.bar.setValue(int(1000 * max(0.0, min(1.0, bar_frac))))
         self._log_nodes(nodes, elapsed); self._log_line(what, elapsed, nodes); self._render_log()
         self.l1.setText("" if what and what == (current_step or title) else (what or W.PROGRESS["starting"] + "..."))   # not the title twice
         self.l2.setText(params if params and params.lower() not in (what or "").lower() else "")   # not the headline twice
@@ -377,7 +395,7 @@ class BuildViewPanel(QWidget):
         self.before_all_versions = menu.addAction(text); self.before_all_versions.triggered.connect(lambda _=False, x=k: self.before_picked.emit(x))
         self.before_btn.clicked.connect(lambda: menu.exec(self.before_btn.mapToGlobal(self.before_btn.rect().bottomLeft())))
         self.rebuild = Bar("RebuildBar", W.REBUILD_BAR["button"], W.REBUILD_BAR["model_note"]); self.rebuild.clicked.connect(self.rebuild_clicked.emit)
-        self.notice = Bar("NoticeBar")
+        self.notice = Bar("NoticeBar", "Show me", "Opens the first thing to check"); self.notice.btn.hide()   # the button shows only on a notice that has somewhere to go
         for b in (self.rebuild, self.notice): b.setParent(self.area); b.hide(); b.changed.connect(self._place)
         # the float buttons whose text changes are as wide as their longest text (the others do not slide along)
         fit_width(self.compare, [W.VIEW["compare"] + " ✓"], 28)

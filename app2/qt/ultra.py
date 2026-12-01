@@ -149,7 +149,9 @@ class UltraSheet(QDialog):
         own = recipe_pictures.existing(self.page.host_root or "").get("today" if key == "auto" else key)
         path, tag = (own[0], "Your part") if own else (os.path.join(os.path.dirname(__file__), "assets", "presets", key + ".png"), "Example")
         pix = QPixmap(path)
-        if not pix.isNull(): pix = pix.scaled(222, 126, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation).copy(0, 0, 222, 126)
+        if not pix.isNull():                                      # cropped from the middle (it was the top-left corner)
+            pix = pix.scaled(222, 126, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+            pix = pix.copy((pix.width() - 222) // 2, (pix.height() - 126) // 2, 222, 126)
         return pix, tag
 
     def _card(self, key, name, lines, pick=False):
@@ -253,19 +255,35 @@ class UltraSheet(QDialog):
             h.addWidget(QLabel({"done": "built", "now": "building now...", "wait": "waiting"}[state])); self.grid.addWidget(f, r, 0)
         self.grid.setRowStretch(len(keys), 1)
         self.go_b.setEnabled(False); self.go_b.setText(U["running_button"])
-        self.note.setText(U["running"].format(done=done, n=n, current=current or ""))
+        cur = current or (_name(keys[done]) if done < len(keys) else "")              # "Now: ." when nothing was passed
+        self.note.setText(U["running"].format(done=done, n=n, current=cur) if cur else U["running"].replace(" Now: {current}.", "").format(done=done, n=n))
 
     # ---------------- after: flip between the results
     def show_results(self, results, stopped=False):
         self._clear()
         self._set_step(4, "Step 4 of 4. " + U["results_intro"])
+        self._result_cards = {}
         for i, res in enumerate(results):
             facts = ["%s  ·  %s triangles  ·  %s" % (_min(res["secs"]), "{:,}".format(res["faces"]) if res.get("faces") else "-", _mb(res["bytes"]) if res.get("bytes") else "-")] if res["ok"] else [U["failed"]]
             f, v = self._card(res["preset"], _name(res["preset"]), facts)
-            b = button(U["show"], "quiet"); b.setEnabled(res["ok"]); b.clicked.connect(lambda _c=False, k=res["preset"]: self.page.show_recipe(k))
-            v.addWidget(b); self._place(i, f)
+            b = button(U["show"], "quiet"); b.setEnabled(res["ok"]); b.clicked.connect(lambda _c=False, k=res["preset"]: self._show(k))
+            v.addWidget(b); self._place(i, f); self._result_cards[res["preset"]] = (f, b, res["ok"])
+        snap = getattr(self.page, "snap", None)
+        self._mark_shown(getattr(self, "_shown_key", None) or ((snap.recipe or {}).get("preset") if snap else None))
         self.note.setText(U["stopped"] if stopped else U["done"])
         self.go_b.setEnabled(True); self.go_b.setText(U["again"])
+
+    def _show(self, key):
+        """Show: that result goes in the view, and its card stays lit as the one showing."""
+        if self.page.running() or self.page.busy_call is not None: return
+        self.page.show_recipe(key); self._mark_shown(key)
+
+    def _mark_shown(self, key):
+        self._shown_key = key
+        for k, (f, b, ok) in getattr(self, "_result_cards", {}).items():
+            on = k == key
+            f.setProperty("on", on); f.style().unpolish(f); f.style().polish(f)
+            b.setText(U["showing"] if on else U["show"]); b.setEnabled(ok and not on)
 
     def _again(self):
         UltraSheet.open_for(self.page)

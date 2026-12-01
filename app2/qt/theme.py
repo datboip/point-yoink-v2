@@ -212,8 +212,8 @@ QFrame[role="card"] { background: %(raised)s; border: 1px solid %(line)s; border
 QFrame[role="card"]:hover { border-color: %(ink3)s; }
 QFrame[role="card"][picked="true"] { border: 2px solid %(accent)s; background: #262d38; }
 QFrame[role="card"][live="true"] { border: 2px solid %(kept)s; background: #24302a; }
-QLabel[role="badge-bed"] { color: %(platter)s; border: 1px solid #5b4386; border-radius: 8px; padding: 0 6px; }
-QLabel[role="badge-auto"] { color: %(ink2)s; border: 1px solid %(line)s; border-radius: 8px; padding: 0 6px; }
+QLabel[role="badge-bed"] { color: %(platter)s; border: 1px solid #5b4386; border-radius: 9px; padding: 0px 8px; font-size: 11px; }   /* room above and below the words (user, 2026-11-28); the size is in the rule: a picked card restyled the tag smaller and cut it */
+QLabel[role="badge-auto"] { color: %(ink2)s; border: 1px solid %(line)s; border-radius: 9px; padding: 0px 8px; font-size: 11px; }
 QLabel[role="lost"] { color: %(lost)s; }
 QLabel[role="live"] { color: %(kept)s; font-weight: 600; }
 

@@ -102,16 +102,45 @@ class Graph:
         raise KeyError("no stage %r" % token)
 
 
-def default_ops(method):
-    return [dict({"id": "default-%d" % (k + 1), "on": True}, **copy.deepcopy(o))
-            for k, o in enumerate(getattr(method, "default_ops", []) or [])]
+MATCH_HINT = "fused.ops.match_cleaned_sides"      # a capture profile's build hint: the default "match the cleaned sides" tool is on, with these settings
 
 
-def op_list(recipe, list_key, method=None):
+def default_ops(method, hints=None):
+    ops = [dict({"id": "default-%d" % (k + 1), "on": True}, **copy.deepcopy(o))
+           for k, o in enumerate(getattr(method, "default_ops", []) or [])]
+    want = (hints or {}).get(MATCH_HINT)
+    if isinstance(want, dict):
+        for o in ops:
+            if o["tool"] != "match_cleaned_sides": continue
+            known = [q.name for q in PR.tool_params(o["tool"], method.produces)]       # points have no loose pieces setting
+            try: p = PR.resolve_tool(o["tool"], method.produces, {k: v for k, v in want.items() if k in known})
+            except Exception: continue                                  # a value out of range: the tool stays as it is
+            o["on"] = True; o["params"] = dict(o.get("params") or {}, **{k: p[k] for k in want if k in known})
+    return ops
+
+
+def op_list(recipe, list_key, method=None, hints=None):
     ops = recipe.get("ops", {})
     if list_key in ops: return ops[list_key]
-    if list_key.startswith("fused.") and method is not None: return default_ops(method)
+    if list_key.startswith("fused.") and method is not None: return default_ops(method, hints)
     return []
+
+
+def side_build_hints(capture):
+    """The build settings one side's capture profile asks for: this app's own for the scanner the side names (so a side
+    scanned with an older version gets today's settings), else the ones saved with the side."""
+    from app2.scan.scan_mode import device_profile
+    now = device_profile(capture.get("scanner")).get("build") if capture.get("scanner") else None
+    saved = capture.get("build")
+    return now if isinstance(now, dict) else saved if isinstance(saved, dict) else {}
+
+
+def capture_build(project, recipe):
+    """What every active side's capture profile asks for, with the same value: a project that mixes scanners keeps the defaults."""
+    from app2.scan.scan_mode import read as scan_profile
+    leave = set(recipe.get("sides", {}).get("leave_out", []))
+    asked = [side_build_hints(scan_profile(project.folder(s.id))) for s in project.sides(leave_out=leave) if s.active]
+    return {k: v for k, v in (asked[0] if asked else {}).items() if all(a.get(k) == v for a in asked)}
 
 
 def build(project, recipe, with_params=None):
@@ -122,9 +151,10 @@ def build(project, recipe, with_params=None):
     g.sides = sides; g.active = [s for s in sides if s.active]
     if not g.active and sides: raise ValueError("every side is left out")
 
+    hints = {}                                       # the capture profiles' build hints, filled before the Fused stage's tools are added
     def add_ops(list_key, parent, group, kind, side=None, n=None, frame="model", method=None):
         ids = []; prev = parent
-        for k, op in enumerate(op_list(recipe, list_key, method)):
+        for k, op in enumerate(op_list(recipe, list_key, method, hints)):
             tool = get_tool(op["tool"], kind)
             st = Step(id="%s#%s" % (list_key, op["id"]), kind="op", group=group, side=side, n=n, method=tool,
                       inputs={"parent": prev}, store=list_key + ".ops", op=op, list_key=list_key, index=k, produces=kind,
@@ -149,11 +179,13 @@ def build(project, recipe, with_params=None):
     color_mode=PR.resolve(recipe,"fused",PR.method_of(recipe,"fused",wp),None,wp)["color"]
     color_actual="off" if color_mode=="off" or (color_mode=="auto" and not all(side_has_color(s) for s in g.active)) else "on"
     side_depth={}                                    # per-side depth limit when it is not the default (Far mode raises it): the points path needs it too
+    asked={}                                         # per active side: the build settings its capture profile asks for (a RANGE scan is coarser than a MIRACO one)
     for s in sides:
         m = get_method("side.fuse", PR.method_of(recipe, "side.fuse", wp))
         fuse_params=PR.resolve(recipe,"side.fuse",m.name,s.id,wp)
         from app2.scan.scan_mode import read as scan_profile
         capture=scan_profile(project.folder(s.id))
+        if s.active: asked[s.id]=side_build_hints(capture)
         spec=next(p for p in PR.COMMON['side.fuse'] if p.name=='voxel')
         explicit=recipe.get('sides',{}).get('params',{}).get(s.id,{}).get('side.fuse',{})
         global_explicit=recipe.get('params',{}).get('side.fuse',{})
@@ -228,6 +260,9 @@ def build(project, recipe, with_params=None):
                      inputs={"lineup": "lineup.adjust"}, leaf={"frames": {s.id: project.frames_fp(s.id) for s in g.active},
                                                                   "side_deletes": side_deletes, **({"max_depth": side_depth} if side_depth else {})},
                      store="fused", produces=fm.produces))
+    # only what every active side asks for, with the same value: a project that mixes scanners keeps the defaults
+    hints.update({k:v for k,v in next(iter(asked.values()),{}).items() if all(a.get(k)==v for a in asked.values())})
+    PR.capture_hints(recipe,"fused",fm.name,fst.params,hints,wp)
     fst.params["color"]=color_actual
     # an absent fused.<method> list means the method's default_ops (they live in code until the first edit)
     tools_end = add_ops("fused." + fm.name, "fused", "fused", fm.produces, method=fm)
@@ -243,6 +278,7 @@ def build(project, recipe, with_params=None):
     m = get_method("meshed", mm)
     mst = g.add(Step(id="meshed", kind="meshed", group="meshed", method=m, params=PR.resolve(recipe, "meshed", mm, None, wp),
                      inputs={"fused": g.final("fused")}, store="meshed", produces="mesh"))
+    PR.capture_hints(recipe, "meshed", mm, mst.params, hints, wp)
     mst.params["fused_kind"] = fm.produces
     mst.alias = m.static_alias(mst, g)
     g.finals["meshed"] = add_ops("meshed", "meshed", "meshed", "mesh")

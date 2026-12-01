@@ -35,8 +35,8 @@ def parse(argv=None):
     from app2.version import APP_TITLE
     ap = argparse.ArgumentParser(prog="app2", description=APP_TITLE)
     ap.add_argument("--version", action="version", version=APP_TITLE)
-    ap.add_argument("--param", default=None, help="calibration folder copied into every new side (explicit Small part export; otherwise use its stored calibration)")
-    ap.add_argument("--far-param", default=None, help="explicit Large part calibration folder from this scanner")
+    ap.add_argument("--param", default=None, help="calibration folder copied into every new side (explicit Up close export; otherwise use its stored calibration)")
+    ap.add_argument("--far-param", default=None, help="explicit Distance scan calibration folder from this scanner")
     ap.add_argument("--root", default=None, help="where new projects go (default: the Scans folder in ~/PointYoink, set in Preferences)")
     ap.add_argument("--near", type=float, default=None, help="mm, closer than this is cut")
     ap.add_argument("--far", type=float, default=None, help="mm, further than this is cut")
@@ -94,12 +94,23 @@ def probe_gl():
 
 
 TK_PARAM = os.environ.get("POINTYOINK_PARAM", "")      # an extra calibration folder to fall back on (developer setups)
-NO_CALIBRATION = ("The app has no camera files yet. On the MIRACO itself (not PC mode), scan anything with Small part and save it, "
+NO_CALIBRATION = ("The app has no camera files yet. On the MIRACO itself (not PC mode), scan anything in Near mode (Up close in this app) and save it, "
                   "then plug in USB File Transfer and use File, Import scanner projects. That import brings the camera's "
-                  "files, and the app keeps a copy. Do the same with Large part once to scan large parts.")
+                  "files, and the app keeps a copy. Do the same in Far mode once for Distance scan.")
 
 
 def has_cal(folder): return bool(folder) and os.path.exists(os.path.join(folder, "Pl.bin"))
+
+
+def depth_size(param):
+    """The depth picture a calibration folder is for: 640x400 for a RANGE (its Pl.bin says so), otherwise the MIRACO's
+    800x600. A project and the scanner it is opened with must agree on it."""
+    from app2.scan import fmt
+    from fuse import calib_size
+    try:
+        with open(os.path.join(param, "Pl.bin"), "rb") as f: size = calib_size(f.read(4))
+    except OSError: size = None
+    return size if size == (640, 400) else (fmt.W, fmt.H)
 
 
 def side_params(project):
@@ -128,18 +139,43 @@ def find_param(given, project, root, fallback=None):
     return None
 
 
-def offline_safe_source(**kw):
-    """A LiveSource that opens without a scanner: with none attached (or POINTYOINK_NO_DEVICE=1) starting the stream
+NO_RANGE_CALIBRATION = ("The RANGE's camera files could not be read. Unplug the RANGE, plug it in again, wait 10 seconds, "
+                        "then open the project again.")
+
+
+def scanner_for(project, replay_param=None):
+    """'miraco' or 'range': the scanner a session is for. A project with sides (or a replay) stays with the scanner
+    that made it; a new project takes the one that is plugged in."""
+    from app2.scan.usb_mode import scanner_model
+    for p in ([replay_param] if replay_param else side_params(project)):
+        return "range" if depth_size(p) == (640, 400) else "miraco"
+    return scanner_model() or "miraco"
+
+
+def range_calibration(config_folder):
+    """The RANGE's calibration folder on this PC: read from the scanner when it is plugged in (0.2 s, it changes
+    nothing on the scanner), else the copy kept from last time. None when there is neither."""
+    from app2.scan import range_device
+    folder = os.path.join(str(config_folder), "calibrations", "range", "param")
+    try: range_device.read_calibration(folder, range_device.nodes().get("depth"))
+    except (range_device.RangeError, OSError) as e: print("RANGE calibration not read: %s" % e, flush=True)
+    return folder if depth_size(folder) == (640, 400) else None
+
+
+def offline_safe_source(cls=None, **kw):
+    """A LiveSource (cls: which one, the MIRACO's by default) that opens without a scanner: with none attached (or POINTYOINK_NO_DEVICE=1) starting the stream
     fails, and the session carries on with no frames (the watchdog then says "not connected"), so a saved project can
     still be built, edited and exported. Reconnects when the scanner shows up; nothing is sent to it before that."""
     from app2.scan.sources import LiveSource, no_device
 
-    class OfflineSafeSource(LiveSource):
+    class OfflineSafeSource(cls or LiveSource):
         offline = False
 
         def present(self): return not no_device() and super().present()
 
         def gone_text(self):
+            from app2.scan.sources import other_scanner
+            if self.model != "miraco" or other_scanner(self.depth_dev): return super().gone_text()   # a RANGE's own words
             from app2.scan.usb_mode import help_text
             return help_text()                     # says File Transfer mode when the scanner is plugged in that way
 
@@ -171,24 +207,35 @@ def session_factory(a, model_view):
             from app2 import general_prefs
             last = bool(general_prefs.get("open_last"))                   # Preferences, General: start on the newest project
         if last and not project: project = Project.newest(a.root); last = False
-        param = find_param(a.param, project, a.root)
+        from app2.scan import settings
         if a.replay:
             src = ReplaySource(a.replay, sides=parse_sides(a.replay_sides) if a.replay_sides else None, fps=a.fps)
-            if not a.param and src.folders: param = os.path.join(src.folders[0], "param")
+            replay_param = os.path.join(src.folders[0], "param") if not a.param and src.folders else a.param
+            model = scanner_for(None, replay_param); settings.use(model)
+            param = replay_param or find_param(a.param, project, a.root)
             if project and (inside(project, a.replay) or inside(a.replay, project)):
                 raise ValueError("that is the project being replayed; it is never written to")
-        else: src = offline_safe_source()
+        else:
+            model = scanner_for(project); settings.use(model)
+            if model == "range":
+                from app2.scan.sources import RangeSource
+                src = offline_safe_source(RangeSource)
+                param = a.param or range_calibration(settings.path().parent) or next(iter(side_params(project)), None)
+                if not has_cal(param): raise ValueError(NO_RANGE_CALIBRATION)
+            else: src = offline_safe_source(); param = find_param(a.param, project, a.root)
         if not has_cal(param): raise ValueError(NO_CALIBRATION if not a.param else "No calibration (Pl.bin) in %s." % a.param)
         os.makedirs(a.root, exist_ok=True)
-        cfg = ScanConfig(a.root, param, project=project, last=last, near=a.near, far=a.far, model_view=model_view,
+        w, h = depth_size(param)
+        cfg = ScanConfig(a.root, param, project=project, last=last, near=a.near, far=a.far, model_view=model_view, w=w, h=h, model=model,
                          replay_settings=a.replay_settings, build_backend={"stages": StagesBuild, "run": StagesRun}.get(a.build, LegacyBuild)())
-        if not a.replay:
-            from app2.scan.settings import load as settings_load,path as settings_path,save as settings_save
+        from app2.scan.settings import path as settings_path, save as settings_save
+        if not a.replay and model == "miraco":
+            from app2.scan.settings import load as settings_load
             from app2.scan.calibration import store
             if a.param:
                 selected=store(a.param,settings_path().parent,'near');cfg.near_param=selected['folder'];settings_save(near_param=cfg.near_param)
             else:cfg.near_param=settings_load().get('near_param')
-        if getattr(a,'far_param',None):                  # registered like --param: Settings, Camera setup owns it from then on
+        if getattr(a,'far_param',None) and model == "miraco":                  # registered like --param: Settings, Camera setup owns it from then on
             from app2.scan.calibration import store_far
             selected=store_far(a.far_param,settings_path().parent,(cfg.w,cfg.h));cfg.far_param=selected['folder'];settings_save(far_param=cfg.far_param)
         return ScanSession(cfg, src, bridge, bed=load_bed_hook())

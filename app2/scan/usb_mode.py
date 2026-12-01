@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Which mode the MIRACO is plugged in with, from the USB ids in sysfs (no device access, nothing sent): the scanner
-changes its USB identity with its mode, so "plugged in but in File Transfer" can be told from "not plugged in"."""
+"""Which scanner is plugged in and in which mode, from the USB ids in sysfs (no device access, nothing sent): the
+MIRACO changes its USB identity with its mode, so "plugged in but in File Transfer" can be told from "not plugged in";
+the RANGE has one identity and is always ready to scan."""
 import os
 
 VENDOR = "2207"                                     # Rockchip, the MIRACO's board
@@ -11,11 +12,9 @@ TEXT = {
                  "The scanner is plugged in with File Transfer on. Choose PC mode on the scanner to scan, or use Import to copy its projects."),
     "pc": ("Scanner starting", "The scanner is in PC mode. Waiting for its cameras..."),
     None: ("Scanner not connected",
-           "Scanner not connected. Connect the USB cable and choose PC mode on the scanner to scan. Saved sides can still be built, edited and exported."),
+           "Scanner not connected. Connect the USB cable to scan. A MIRACO must also be in PC mode. Saved sides can still be built, edited and exported."),
 }
-
-RANGE_LATER = ("RANGE: coming in 2.0.7",
-               "A Revopoint RANGE is plugged in. This version scans with the MIRACO only, so nothing is sent to the RANGE. RANGE support comes in PointYoink 2.0.7.")
+RANGE_READY = ("Scanner starting", "The RANGE is plugged in. Waiting for its cameras...")     # a RANGE has no PC mode to choose
 
 wifi_alive = False                                  # set by the motion panel: the scanner is sending motion over Wi-Fi right now
 HUNG = ("Scanner not on USB",
@@ -71,7 +70,7 @@ def camera_model(node, root="/sys/class/video4linux"):
 
 def _text(i):
     m = usb_mode()
-    if m == "pc" and scanner_model() == "range": return RANGE_LATER[i]
+    if m == "pc" and scanner_model() == "range": return RANGE_READY[i]
     return HUNG[i] if m is None and wifi_alive else TEXT.get(m, TEXT[None])[i]
 
 

@@ -70,11 +70,19 @@ COLORS={'strong depth':'#55c27c','good depth':'#69b5e6','usable depth':'#c4b45d'
 LABELS={'strong depth':'Strong','good depth':'Good','usable depth':'Usable','sparse depth':'Sparse','unmeasured':'Unmeasured','no part depth':'No part depth'}
 
 
+MODEL='miraco'
+def use(model):
+    """Which scanner's distance zones the guides use from here on (a session says so when it starts)."""
+    global MODEL;MODEL=model or 'miraco'
+
+
+def measured_profile(mode):return _measured(MODEL,mode)
 @lru_cache(maxsize=None)
-def measured_profile(mode):
+def _measured(model,mode):
     import json
     from pathlib import Path
-    return json.loads(Path(__file__).with_name('camera_profiles.json').read_text())['miraco']['modes'][mode]
+    modes=json.loads(Path(__file__).with_name('camera_profiles.json').read_text())[model]['modes']
+    return modes.get(mode) or next(iter(modes.values()))   # a scanner with one camera mode has one set of zones
 
 
 def from_scene(depth,mode,scene,profile=None):
@@ -192,7 +200,10 @@ def distance_action(guide):
     z=guide.get('center_mm');zones=guide.get('zones',[])
     best=[x for x in zones if x.get('state') in ('strong depth','good depth') and not x.get('live')]
     if z is None:return 'Show the part'
-    if not best:return 'No best band measured'
-    if any(b['lo']<=z<=b['hi'] for b in best):return 'Good distance'
+    good='Good distance'
+    if not best:                                          # a scanner with no best band measured yet: steer to its OK zone
+        best=[x for x in zones if x.get('state')=='usable depth' and not x.get('live')];good='Distance OK'
+        if not best:return 'No best band measured'
+    if any(b['lo']<=z<=b['hi'] for b in best):return good
     target=min([edge for b in best for edge in (b['lo'],b['hi'])],key=lambda edge:abs(z-edge));delta=target-z
     return 'Move about %g cm %s' % (max(1,round(abs(delta)/10)),'back' if delta>0 else 'closer')

@@ -21,6 +21,8 @@ AUTO_REBUILD_MS = 4000          # quiet time after the last delete before its re
 TRACE = bool(os.environ.get("POINTYOINK_TRACE"))       # developer: print how long host calls, status and view loads take
 import numpy as np
 from PySide6.QtCore import Qt, QTimer, QEvent, QFileSystemWatcher, Signal
+ONE_SHOT_SHOW_S = 0.8       # a preview or check shorter than this shows no card
+CARD_GRACE_MS = 1500          # the build card waits this long after a run before it goes, in case another run follows
 from PySide6.QtGui import QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QWidget, QFrame, QLabel, QHBoxLayout, QVBoxLayout, QScrollArea, QStackedWidget, QSizePolicy,
                                QApplication)
@@ -30,6 +32,7 @@ from app2 import library_dir
 from app2.qt import build_words as W
 from app2.qt.stage_bridge import StageBridge
 from app2.qt.stage_list import InfoBlock, StageList, Pager
+from app2.qt.check_list import CheckList, to_check, WORDS as CHECK_WORDS
 from app2.qt.tool_panel import EXTRA_QSS, AppliedList, big_button, CurrentStack
 from app2.qt.stage_panels import StagePanel
 from app2.qt.lineup_panel import LineupPanel
@@ -121,6 +124,8 @@ def run_overview(prog):
     return text, (W.PROGRESS["doing"].format(stages=names) if names else "")
 
 
+CAMERA_SIDE_MM = 50.0                      # a camera nearer the spots' plane than this: too close to tell its side
+
 class BuildKeysSheet(KeysSheet):
     KEYS = W.KEYS
 
@@ -166,16 +171,16 @@ class BuildStepPage(QWidget):
         self.info = InfoBlock(); self.stages = StageList(); self.pager = Pager()
         self.rail_scroll = QScrollArea(); self.rail_scroll.setWidgetResizable(True); self.rail_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.rail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff); self.rail_scroll.setWidget(self.stages)
-        self.rail_scroll.setStyleSheet("QScrollArea {background: transparent;} QScrollArea > QWidget > QWidget {background: transparent;}"
-                                       "QScrollBar:vertical {background: transparent; width: 10px; margin: 2px 0 2px 4px; border: none;}"
-                                       "QScrollBar::handle:vertical {background: #3a434e; border-radius: 3px; min-height: 30px;}"
-                                       "QScrollBar::handle:vertical:hover {background: #4b5663;}"
-                                       "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height: 0;}"
-                                       "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {background: none;}")
-        sb = self.rail_scroll.verticalScrollBar()                # its room stays reserved: the rail keeps one width with or without the bar
-        keep = lambda *_: self.rail_scroll.setViewportMargins(0, 0, 0 if sb.maximum() > 0 else sb.sizeHint().width(), 0)
-        sb.rangeChanged.connect(keep); keep()
-        lv.addWidget(self.info); lv.addWidget(self.rail_scroll, 1); lv.addWidget(self.pager)       # the rail scrolls up and down when it is taller than the window
+        self.rail_scroll.setStyleSheet("QScrollArea {background: transparent; border: none;} QScrollArea > QWidget > QWidget {background: transparent;}")
+        self.stages.setProperty("role", "plain")                 # the box is drawn around the scroll area now, so its edges never scroll away
+        from app2.qt.widgets import boxed_scroll
+        self.rail_row = boxed_scroll(self.rail_scroll)
+        self.check = CheckList(); self.check.go.connect(self._check_go); self._announce_check = False
+        self.check.act.connect(self._check_act)
+        self.check.thumb_for = lambda sid: os.path.join(self.host_root or "", "data", sid, "thumb_model.png") if self.host_root else None
+        inset = self.rail_row.bar.width()                         # the buttons under the lists line up with the boxes, not the scroll bars' gutter
+        cw = QVBoxLayout(); cw.setContentsMargins(0, 0, inset, 0); cw.addWidget(self.pager)      # the card keeps the full width: its scroll bar uses the gutter
+        lv.addWidget(self.info); lv.addWidget(self.rail_row, 1); lv.addWidget(self.check); lv.addLayout(cw)       # the rail scrolls up and down when it is taller than the window
         outer.addWidget(self.left)
         # ---- centre
         self.vp = BuildViewPanel(gl); outer.addWidget(self.vp, 1)
@@ -213,7 +218,13 @@ class BuildStepPage(QWidget):
         self._one_shot_jobs={}
         self.panels.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         iv.addWidget(self.panels, 0, Qt.AlignmentFlag.AlignTop); self.applied = AppliedList(); iv.addWidget(self.applied, 1)
-        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded); self.scroll.setWidget(inner); rv.addWidget(self.scroll, 1)
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded); self.scroll.setWidget(inner)
+        # a line under YOLO Yoink while the cards are scrolled: the cut card's edge reads as "more above", not a broken box
+        # (user, 2026-11-28)
+        self.scroll_edge = QFrame(); self.scroll_edge.setFixedHeight(1); self.scroll_edge.setStyleSheet("background: %s;" % T["line"])
+        sp = self.scroll_edge.sizePolicy(); sp.setRetainSizeWhenHidden(True); self.scroll_edge.setSizePolicy(sp); self.scroll_edge.hide()
+        self.scroll.verticalScrollBar().valueChanged.connect(lambda v: self.scroll_edge.setVisible(v > 0))
+        rv.addWidget(self.scroll_edge); rv.addWidget(self.scroll, 1)
         from app2.qt.widgets import quiet_scrollbar
         quiet_scrollbar(self.scroll.verticalScrollBar())
         self.utilities = QWidget(); utility_layout = QVBoxLayout(self.utilities)
@@ -245,7 +256,7 @@ class BuildStepPage(QWidget):
         lp_ = self.log_pop; self.bar, self.pct, self.result, self.engine, self.log = lp_.bar, lp_.pct, lp_.result, lp_.engine, lp_.log
         self.scrim = Scrim(self); self.scrim.hide(); self.onetap_dlg = OneTapDialog(self)
         # ---- wiring
-        self.stages.picked.connect(self._pick_stage); self.pager.step.connect(self.step_side)
+        self.stages.picked.connect(self._pick_stage); self.stages.picked.connect(self._row_check); self.pager.step.connect(self.step_side)
         self.onetap.clicked.connect(self.open_onetap)
         self.onetap_dlg.preset_changed.connect(self._ask_onetap); self.onetap_dlg.cancel.connect(self.close_onetap)
         self.onetap_dlg.ultra.connect(lambda: (self.close_onetap(), self.open_ultra()))
@@ -268,7 +279,7 @@ class BuildStepPage(QWidget):
         self.applied.apply_pending.connect(self._confirm_pending_edits)
         vp = self.vp
         vp.compare_clicked.connect(self.toggle_compare); vp.home_clicked.connect(self.home); vp.home_set_clicked.connect(self.set_home_view); vp.home_reset_clicked.connect(self.reset_home_view); vp.stop_clicked.connect(self.stop)
-        vp.rebuild_clicked.connect(self.rebuild_rest); vp.pause_clicked.connect(self.pause_build); vp.tool_picked.connect(self.set_tool); vp.through_toggled.connect(self.set_through)
+        vp.rebuild_clicked.connect(self.rebuild_rest); vp.notice.clicked.connect(lambda: (getattr(self, '_notice_action', None) or (lambda: None))()); vp.pause_clicked.connect(self.pause_build); vp.tool_picked.connect(self.set_tool); vp.through_toggled.connect(self.set_through)
         vp.delete_clicked.connect(self.delete_selection); vp.invert_clicked.connect(self.invert); vp.clear_clicked.connect(self.clear_selection)
         vp.before_picked.connect(self.pick_before); vp.before_version_picked.connect(self.compare_version); vp.colour_picked.connect(self.pick_colour)
         if gl:
@@ -435,6 +446,7 @@ class BuildStepPage(QWidget):
         m = os.path.join(self.host_root or "", "model.ply")
         self.published = m if (n.get("status") not in DONE_STATES and self.host_root and os.path.exists(m)) else None
         self.show_stage("meshed", keep_published=True)
+        self._refresh_check()                                # "Built. 2 things to check", after the running-build notice went
         QTimer.singleShot(0, self._finish_in_sight)
 
     def _finish_in_sight(self):
@@ -487,14 +499,16 @@ class BuildStepPage(QWidget):
     def eventFilter(self, obj, e):
         """B held = see Before (a shortcut gives no release)."""
         from PySide6.QtWidgets import QLineEdit, QAbstractSpinBox
-        if isinstance(QApplication.focusWidget(), (QLineEdit, QAbstractSpinBox)): return super().eventFilter(obj, e)
+        # False, not super().eventFilter: the app-wide filter is also handed layout items, which that call refuses with a
+        # TypeError (the "Something went wrong" notice, 2026-11-28); the base filter only ever says False
+        if isinstance(QApplication.focusWidget(), (QLineEdit, QAbstractSpinBox)): return False
         t = e.type()
         if t in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease) and e.key() == Qt.Key.Key_B and not e.isAutoRepeat() \
                 and not (e.modifiers() & ~Qt.KeyboardModifier.KeypadModifier) and self.isVisible() and self.window().isActiveWindow():
             down = t == QEvent.Type.KeyPress
             if down != self._b_down: self._b_down = down; self.set_peek(down)
             return True
-        return super().eventFilter(obj, e)
+        return False
 
     # ================================================================ engine host
     def _ensure_host(self, force=False):
@@ -627,6 +641,7 @@ class BuildStepPage(QWidget):
             elif self._stopped: self.notice(W.NOTICE["stopped"])
             elif prog.failed: self.notice(prog.failed); self.vp.card.show_failed(prog.failed, prog.elapsed())
         self._stopped = False; self.prog = None
+        if prog is not None and prog.done and mine is not None: self.check.forget_seen(); self._announce_check = True
         if prog is not None and prog.done:
             if getattr(prog, "model", None) or getattr(mine, "publish", False): self._orientation_prompt_ready = True
             self._drop_host(); self._ensure_host(force=True)
@@ -636,6 +651,10 @@ class BuildStepPage(QWidget):
         if getattr(self, "_ultra", None) and getattr(mine, "what", None) == "onetap": self._ultra_done(bool(prog is not None and prog.done and not was_stopped))
         if getattr(mine, "onetap_phase", 0) == 1 and prog is not None and prog.done and not was_stopped: self._onetap_check()
         elif (getattr(mine, "what", None) == "onetap" or getattr(mine, "land", False)) and prog is not None and prog.done and not was_stopped: self.show_built()   # YOLO / Build it done: the model, not side 1's raw frames
+        q = getattr(self, "_queued", None)
+        if q is not None and not was_stopped and getattr(mine, "onetap_phase", 0) != 1:      # YOLO's first part goes on by itself
+            self._queued = None; QTimer.singleShot(0, lambda: self.start_run(q) if not self._busy() else self._queue_run(q))
+        elif was_stopped: self._queued = None
         if prog is not None and prog.done and getattr(prog, "model", None):
             self._quality = {}
             self.show_built()
@@ -719,11 +738,111 @@ class BuildStepPage(QWidget):
     # ================================================================ refresh
     def _refresh_all(self):
         self._refresh_rows(); self._refresh_info(); self._refresh_panel(); self._refresh_applied(); self._refresh_footer()
-        self._refresh_rebuild(); self._refresh_tools(); self._refresh_progress(); self._refresh_chips()
+        self._refresh_rebuild(); self._refresh_tools(); self._refresh_progress(); self._refresh_chips(); self._refresh_check()
 
     def _nodes(self, group):
         g = self.snap.group(group) if self.snap else None
         return g["nodes"] if g else []
+
+    def _refresh_check(self):
+        """The To check card: sides whose base the build could not settle, and sides left out. After a build of ours ends
+        the notice says how many there are, with a button to the first."""
+        s = self.snap
+        if s is None or not s.sides: self.check.set_items([]); return
+        if self.prog is not None: return                       # a build is running: the list waits for what it finds
+        model = (s.node(s.final("meshed")) or s.node("meshed") or {})
+        stats = (model.get("stats") or model.get("last_stats") or {}) if model.get("status") in DONE_STATES else None
+        self.check.set_items(to_check(self._nodes("side"), self._nodes("lineup"), s.sides, self._auto_out_load() if self.host_root else None, stats,
+                                      self._deletes_off()))
+        if self._announce_check and not self.want_built:
+            self._announce_check = False; n = len(self.check.items)
+            if n: self.notice(CHECK_WORDS["built_one"] if n == 1 else CHECK_WORDS["built"].format(n=n), secs=40, action=self._check_first)
+
+    def _deletes_off(self):
+        """Deletes whose replay took a different amount than when they were made (status check): [{num, removed, drift, tok, oid}]."""
+        s = self.snap; out = []; ok = self._deletes_ok()
+        for tok, chain in ((s.chains or {}).items() if s else []):
+            num = 0
+            for lk, _j, o in chain:
+                if o.get("tool") != "delete": continue
+                num += 1; node = s.node("%s#%s" % (lk, o.get("id"))) or {}; st = node.get("stats") or {}
+                if node.get("status") == "check" and int(st.get("removed") or 0) and o.get("on", True) and ok.get(o.get("id")) != int(st["removed"]):
+                    out.append(dict(num=num, removed=int(st["removed"]), drift=st.get("drift"), tok=tok, oid=o.get("id"), stage=lk))
+        return out
+
+    def _show_delete(self, item):
+        """Show me on a delete that is off: the faces it was made on drawn red (a small cross each), its number on them,
+        and the camera turned to them. The red goes with the next stage change."""
+        import numpy as np
+        op = next((o for _lk, _j, o in ((self.snap.chains or {}).get(item.get("tok"), []) if self.snap else []) if o.get("id") == item.get("oid")), None)
+        try: P = np.load(os.path.join(self.host_root or "", "stages", op["region"]))["dead"].astype(float)
+        except Exception: P = None
+        view = self.vp.view
+        if P is None or not len(P): self.notice("This delete has no saved area to show."); return
+        if len(P) > 30000: P = P[np.random.default_rng(0).choice(len(P), 30000, replace=False)]
+        d = 0.8                                                   # each deleted face as a small red cross: the patch it took shows red
+        seg = np.concatenate([np.stack([P - e, P + e], 1) for e in (np.array([d, 0, 0]), np.array([0, d, 0]), np.array([0, 0, d]))]).astype(np.float32)
+        lo, hi = np.percentile(P, 5, 0), np.percentile(P, 95, 0)    # the aim skips a few far-off bits
+        centre = (lo + hi) / 2; r = max(30.0, float(np.linalg.norm(hi - lo)))
+        view.set_lines([(seg, (1.0, 0.25, 0.2, 1.0))]); view.set_markers([(centre.tolist(), "#ff5a4a", str(item.get("num") or ""))])
+        cam = view.cam
+        V = cam.view.copy(); V[:3, 3] = -V[:3, :3] @ centre; V[2, 3] -= 2.2 * r; cam.view = V; cam.pivot = centre
+        view.update(); self._delete_shown = True
+
+    def _deletes_ok(self):
+        """{op id: faces it took} of deletes answered Looks fine (stages/check_ok.json): they stay answered over restarts
+        and rebuilds, until the delete takes a different amount again."""
+        import json
+        p = os.path.join(self.host_root or "", "stages", "check_ok.json")
+        try: key = (p, os.path.getmtime(p))
+        except OSError: return {}
+        cached = self.__dict__.get("_ok_cache")
+        if cached and cached[0] == key: return dict(cached[1])
+        try:
+            with open(p) as f: ok = dict(json.load(f).get("deletes") or {})
+        except (OSError, ValueError, AttributeError): ok = {}
+        self._ok_cache = (key, ok); return dict(ok)
+
+    def _delete_ok(self, item):
+        import json
+        if not self.host_root: return
+        ok = self._deletes_ok(); ok[item["oid"]] = int(item.get("removed") or 0)
+        try:
+            p = os.path.join(self.host_root, "stages", "check_ok.json"); tmp = p + ".tmp"
+            with open(tmp, "w") as f: json.dump({"deletes": ok}, f)
+            os.replace(tmp, p)
+        except OSError: pass
+        self._refresh_rows()
+
+    def _check_first(self):
+        item = self.check.first()
+        if item: self.check._pick(item)
+
+    def _check_go(self, go):
+        """A To check row was clicked: its place opens (Cut base, or Raw frames, on that side)."""
+        kind, n = go
+        if kind in ("meshed", "fused"): self.show_stage(kind); return           # a delete that is off: its stage, with the deletes listed
+        if kind == "model": self.show_built(); return
+        self._pick_stage("base" if kind == "base" else "raw"); self._goto_side(n)
+
+    def _check_act(self, item, action):
+        """A To check answer. use: Use back on, the line-up runs again (as ticking it in Line-up does); fixbase: the
+        same, then Cut base on that side, built by that run; mark: Cut base on that side; fine: nothing to do."""
+        if action == "deepclean": self.do_onetap("revo-device"); return              # the whole model: Deep Clean and build again
+        if action == "editmodel": self.show_built(); self.edit_requested.emit(); return
+        if action == "fine" and item.get("kind") == "delete_off": self._delete_ok(item); return
+        if action == "showdel": self._check_go(item["go"]); QTimer.singleShot(300, self, lambda: self._show_delete(item)); return
+        if action == "deloff": self._op_call("toggle_op", item["tok"], item["oid"]); return
+        n = item["n"]; sid = item.get("sid") or next((x["id"] for x in (self.snap.sides if self.snap else []) if x["n"] == n), None)
+        out = sid is not None and any(x["id"] == sid and not x["active"] for x in (self.snap.sides if self.snap else []))
+        if (action in ("use", "fixbase") or (action in ("manual", "edit") and out)) and sid is not None:
+            self.apply_sides([(sid, True)])                       # by hand needs the side built: it goes back in
+        if action in ("fixbase", "mark", "manual"): self._check_go(("base", n))
+        if action == "manual":                                    # Cut base opens on By hand, ready for the spots
+            ctl = self._ctl(self.panel["side"].bodies["Platter"], "platter.method")
+            if ctl is not None and ctl.value() != "manual": ctl.pick("manual")
+        if action == "edit":                                      # the Edit page on that side, to click the extra bits off
+            self.show_stage("side"); self._goto_side(n); self.edit_requested.emit()
 
     def _pager_note(self, k=None):
         """"left out" beside the side number when the shown side is not part of the model."""
@@ -769,10 +888,17 @@ class BuildStepPage(QWidget):
         if not st: return "", None, None, True
         if "failed" in st: return W.ROW_STATE["failed"]["text"], "lost", None, False
         if any(n.get("retry") for n in nodes): return W.ROW_STATE["built_retry"]["text"], "warn", " ".join(W.plain_warning(x) for x in next(n for n in nodes if n.get("retry")).get("warn") or []), False
-        if "check" in st:
-            n = next(n for n in nodes if n["status"] == "check"); s = n.get("stats") or {}
-            if int(s.get("removed") or 0) == 0: return W.ROW_STATE["gone"]["text"], "ink3", W.ROW_STATE["gone"]["tip"], False
-            return W.ROW_STATE["check"]["text"], "warn", W.ROW_STATE["check"]["tip"].format(now=s.get("removed", "?"), was=(n.get("params") or {}).get("recorded", "?")), False
+        ok = self._deletes_ok() if "check" in st else {}
+        chk = [n for n in nodes if n["status"] == "check" and ok.get(str(n["id"]).split("#")[-1]) != int((n.get("stats") or {}).get("removed") or 0)]
+        if chk:                                                   # deletes answered Looks fine are not counted again
+            off = [n for n in chk if int((n.get("stats") or {}).get("removed") or 0)]
+            if not off: return W.ROW_STATE["gone"]["text"], "ink3", W.ROW_STATE["gone"]["tip"], False
+            def line(n):
+                st = n.get("stats") or {}; took = "took %s faces" % format(int(st.get("removed") or 0), ",")
+                return took + (", %d%% off what it took when you made it" % round(100 * float(st["drift"])) if st.get("drift") is not None else "")
+            lines = [line(n) for n in off[:6]]
+            return (W.ROW_STATE["check"]["text"].format(n=len(off), s="" if len(off) == 1 else "s"), "warn",
+                    W.ROW_STATE["check"]["tip"].format(list="\n".join("\u2022 " + x for x in lines)), False)
         if "stale" in st and self._never_built(): return W.ROW_STATE["waiting"]["text"], "ink3", W.ROW_STATE["new"]["tip"], False   # never built: nothing to "rebuild"
         if "stale" in st: return W.ROW_STATE["stale"]["text"], "warn", W.ROW_STATE["stale"]["tip"], False
         if "waiting" in st: return W.ROW_STATE["waiting"]["text"], "ink3", W.ROW_STATE["waiting"]["tip"], True
@@ -789,8 +915,8 @@ class BuildStepPage(QWidget):
             return "Per side, before the line-up"
         if sid == "lineup":
             act = sum(1 for x in s.sides if x["active"]); base = self._base_n(); out = [str(x["n"]) for x in s.sides if not x["active"]]
-            return "%d side%s in%s%s" % (act, "" if act == 1 else "s", (", %d left out (side %s)" % (len(out), ", ".join(out))) if out else "",
-                                         (", base side %s" % base) if base else "")
+            parts = ["%d side%s in" % (act, "" if act == 1 else "s")] + (["%d left out (side %s)" % (len(out), ",\u00a0".join(out))] if out else []) + (["base side %s" % base] if base else [])
+            return ", ".join(x.replace(" ", "\u00a0") for x in parts)        # a narrow row breaks the line after a comma, never inside "base side 3"
         if sid == "fused":
             n = s.node("fused") or {}; pd = (n.get("params") or {}).get("point_distance")
             ntools = sum(1 for lk, j, o in (s.chains or {}).get("fused", []) if o.get("on", True))
@@ -1417,7 +1543,8 @@ class BuildStepPage(QWidget):
         self.spot_list = QWidget(); QVBoxLayout(self.spot_list).setContentsMargins(0, 0, 0, 0); self.spot_list.layout().setSpacing(3); v.addWidget(self.spot_list)
         row = QHBoxLayout(); row.setSpacing(6)
         self.spot_undo = button(W.SPOTS["undo"], None); self.spot_clear = button(W.SPOTS["clear"], None)
-        for b_ in (self.spot_undo, self.spot_clear): b_.setMinimumHeight(32); row.addWidget(b_)
+        self.spot_flip = button(W.SPOTS["flip"], None, W.SPOTS["flip_tip"])     # the violet on the wrong side: keep the other side
+        for b_ in (self.spot_undo, self.spot_clear, self.spot_flip): b_.setMinimumHeight(32); row.addWidget(b_)
         v.addLayout(row)
         self.spot_set = big_button(W.SPOTS["setbase"], "apply"); v.addWidget(self.spot_set)
         nrow = QHBoxLayout(); nrow.setSpacing(6)
@@ -1427,6 +1554,7 @@ class BuildStepPage(QWidget):
         self.spot_allh = button(W.SPOTS["allh"], None, W.SPOTS["allh_tip"]); self.spot_allh.setMinimumHeight(30); v.addWidget(self.spot_allh)
         self.spot_prev.clicked.connect(lambda: self._spot_next(-1)); self.spot_next.clicked.connect(lambda: self._spot_next(1)); self.spot_allh.clicked.connect(self._spot_height_all)
         self.spot_undo.clicked.connect(self._spot_undo); self.spot_clear.clicked.connect(self._spot_clear); self.spot_set.clicked.connect(self._spot_set)
+        self.spot_flip.clicked.connect(self._spot_flip_side); self._spot_flipped = set()
         ctl = self._ctl(body, "platter.method")                   # right under Auto / Manual, where the Manual hint says what to click
         body.v.insertWidget(body.v.indexOf(ctl) + 1 if ctl is not None else max(0, body.v.count() - 1), box)
         self.spot_box = box; self._spots = {}; self._spots_built = set(); box.hide()
@@ -1490,6 +1618,7 @@ class BuildStepPage(QWidget):
             n = len(pts); self.spot_count.setText((W.SPOTS["count_need"] if n < 3 else W.SPOTS["count"]).format(n=n, s="" if n == 1 else "s"))
             self._fill_spot_list(self.spot_list, pts, self._spot_remove)
             self.spot_undo.setEnabled(n > 0); self.spot_clear.setEnabled(n > 0); self.spot_set.setEnabled(n >= 3 and getattr(self, "_tools_on", False))
+            self.spot_flip.setEnabled(n >= 3)
             self.spot_allh.setEnabled(n >= 3 and getattr(self, "_tools_on", False))
             sd = self._side()
             if (not self._display_path() and sd["active"] and sd["id"] not in self._spots_built
@@ -1555,9 +1684,15 @@ class BuildStepPage(QWidget):
         side = self._side()
         if side is not None: self._spots[side["id"]] = []; self._spots_view()
 
+    def _spot_flip_side(self):
+        """Flip side: the plane stays, the other side of it goes (the violet moves to the other side)."""
+        side = self._side()
+        if side is None: return
+        self._spot_flipped ^= {side["id"]}; self._spots_view()
+
     def _spots_plane(self, quiet=True):
         """The base plane {n, d, margin, keep_above} fitted through the picked spots (the side's own frame), or None while there are
-        fewer than 3 or they are almost in a line. The part's side is the bigger side of the plane."""
+        fewer than 3 or they are almost in a line. The part's side is the camera's side (else, the camera on the plane, the bigger side)."""
         side = self._side(); pts = np.asarray(self._spots.get(side["id"], []) if side else [], float)
         if len(pts) < 3: return None
         c = pts.mean(0); u, sv, vt = np.linalg.svd(pts - c)
@@ -1565,9 +1700,15 @@ class BuildStepPage(QWidget):
             if not quiet: self.notice(W.SPOTS["flat"])
             return None
         n = vt[2] / np.linalg.norm(vt[2]); V = self.vp.view.elements[0] if self.vp.view.elements else None
-        if V is not None and len(V):
+        if abs(float(n @ c)) > CAMERA_SIDE_MM:
+            # the side's frame is its first camera's: the scanner looked at the part from above the base, so the part is on
+            # the camera's side. The bigger share was wrong on a RANGE: its wide view takes in more turntable and desk
+            # than part, and Manual cut the part away (2026-11-24)
+            if n @ c > 0: n = -n
+        elif V is not None and len(V):
             S = np.asarray(V[::max(1, len(V) // 50000)], float); h = (S - c) @ n
             if (h > 0).sum() < (h < 0).sum(): n = -n
+        if side["id"] in getattr(self, "_spot_flipped", ()): n = -n                  # the user's Flip side
         mc = next((x for x in self.panel["side"].bodies["Platter"].controls if x.c.get("path") == "side.platter.margin"), None)
         return {"n": [float(x) for x in n], "d": float(n @ c), "margin": float(mc.value()) if mc is not None else 1.0, "keep_above": True}
 
@@ -1757,6 +1898,13 @@ class BuildStepPage(QWidget):
         self._orient_save(None); self._orient_spots = []; self._orient_view(); self.notice(W.ORIENT["cleared"])
 
     ROW_TABS = {s["id"]: (s["stage"], s["tab"]) for s in W.STAGES if s.get("tab")}          # a rail row -> (stage, its tab)
+
+    def _row_check(self, sid):
+        """A stage row that says some deletes are off was clicked: To check opens on the first of them."""
+        if sid not in ("fused", "meshed"): return
+        item = next((i for i in getattr(self.check, "items", []) if i.get("kind") == "delete_off" and i["go"][0] == sid
+                     and i["key"] not in self.check.done), None)
+        if item is not None: QTimer.singleShot(0, self, lambda: self.check._pick(item))
 
     def _pick_stage(self, sid):
         """A rail row was clicked. A step row opens its stage's panel on that tab; Orient jumps to its block."""
@@ -2095,7 +2243,7 @@ class BuildStepPage(QWidget):
                     else: runs.append([n, n])
                 names = ", ".join(str(a) if a == b else "%d-%d" % (a, b) for a, b in runs)
                 lines.append(W.PANELS["raw"]["tabs"][0]["apart" if len(ns) == 1 else "apart_many"].format(n=names, ns=names, gap=gap_text))
-            p.body("").set_sides(rows); p.body("").set_note("\n".join(lines))
+            p.body("").set_sides(rows); p.body("").set_note("")      # no "scanned hours apart" warning: the rows carry a soft mark
         if sid == "side":
             side = self._side(); b = p.bodies["Platter"]
             self._refresh_cut_status()
@@ -2200,7 +2348,7 @@ class BuildStepPage(QWidget):
             node = s.node("%s#%s" % (lk, o.get("id"))) or {}; st = node.get("stats") or {}
             label = tool_words(o["tool"], o.get("params"), kind) if o["tool"] != "delete" else "Delete %s" % o.get("shape", "")
             stats = W.operation_stats(o["tool"], st, kind) if node.get("status") in DONE_STATES else ""
-            chk = (W.APPLIED["gone"] if not int(st.get("removed") or 0) else W.APPLIED["check"]).format(now=st.get("removed", "?"), what=what, was=(o.get("recorded") or {}).get("count", "?")) if node.get("status") == "check" else None
+            chk = (W.APPLIED["gone"] if not int(st.get("removed") or 0) else W.APPLIED["check"]).format(now=format(int(st.get("removed") or 0), ","), what=what, off=("%d%% off what it took before" % round(100 * float(st["drift"]))) if st.get("drift") is not None else "not what it took before") if node.get("status") == "check" else None
             rows.append(dict(id=o.get("id"), recipe_key=repr((self.host_root, o)), cached=node.get("status") in DONE_STATES and o.get("on", True), label=label, stats=stats, on=o.get("on", True), editable=o["tool"] not in ("delete", "cut_plane"), check=chk,
                              editing=bool(self.editing and self.editing[2] == o.get("id")), _del=lk == "fused"))
         if sid == "fused" and s.parked:
@@ -2310,6 +2458,8 @@ class BuildStepPage(QWidget):
     # ---------------- progress card
     def _refresh_progress(self):
         vp = self.vp
+        t = self.__dict__.get("_card_hide")
+        if t is not None and t.isActive() and (self.running() or self.busy_call or getattr(self, "_one_shot_jobs", None)): t.stop()
         if self.running():
             if self.run_mine is None:
                 prog = self.prog                       # a build started from the Scan step: the same card as there
@@ -2336,16 +2486,30 @@ class BuildStepPage(QWidget):
                                overall=overall, doing=doing, nodes=getattr(prog, "nodes", None))
         elif self.busy_call and self.busy_call.get("name") in ("h_detect", "h_side_detect", "h_mask_delete", "delete", "h_onetap_", "preview",
                                                                "h_export_stl", "h_export") and not (
-                self.busy_call.get("name") == "h_mask_delete" and time.time() - self.busy_call["since"] < 6):      # the delete is only recorded; the rebuild after it has the card, so one card, not two
+                self.busy_call.get("name") == "h_mask_delete" and time.time() - self.busy_call["since"] < 6) and (
+                vp.card.isVisible() or time.time() - self.busy_call["since"] >= ONE_SHOT_SHOW_S):      # the delete is only recorded; the rebuild after it has the card, so one card, not two
             vp.card.show_state(W.PROGRESS["processing"], {"h_detect": "Detect", "h_side_detect": "Detect", "h_mask_delete": "Delete",
                                                           "delete": "Delete", "preview": "Preview",
                                                           "h_export_stl": W.EXPORT["title"], "h_export": W.EXPORT_SHEET["title"]}.get(self.busy_call["name"], ""), "", None,
                                time.time() - self.busy_call["since"], 0)
-        elif getattr(self, "_one_shot_jobs", None):               # What is left, quality, a preview: the card in the view, not only the side line
-            purpose, since = next(iter(self._one_shot_jobs.values()))
+        elif getattr(self, "_one_shot_jobs", None) and (vp.card.isVisible() or time.monotonic() - min(v[1] for v in self._one_shot_jobs.values()) >= ONE_SHOT_SHOW_S):
+            purpose, since = next(iter(self._one_shot_jobs.values()))   # What is left, quality, a preview: the card in the view, not only the side line
             vp.card.show_state(W.PROGRESS["processing"], purpose, "", None, time.monotonic() - since, 0)
-        else: vp.card.hide()
+        else:
+            if getattr(self, "_one_shot_jobs", None) or self.busy_call:     # a quick job (a preview) gets no card: it would only flash
+                QTimer.singleShot(int(ONE_SHOT_SHOW_S * 1000) + 50, self, self._refresh_progress)     # tied to self: never fires after it is gone
+            # idle: wait a moment first, so back-to-back runs (YOLO's two parts,
+            t = self.__dict__.get("_card_hide")                   # a queued build, a delete then its rebuild) keep one card up
+            if t is None:
+                t = self._card_hide = QTimer(self); t.setSingleShot(True); t.setInterval(CARD_GRACE_MS)
+                t.timeout.connect(lambda: self._refresh_progress() if self._card_idle() else None)
+            if t.isActive(): return
+            if vp.card.isVisible() and not getattr(self, "_card_grace_over", False): t.start(); return
+            self._card_grace_over = False; vp.card.hide()
         vp._place()
+
+    def _card_idle(self):
+        self._card_grace_over = True; return True
 
     def _run_overview(self, prog): return run_overview(prog)
 
@@ -2382,8 +2546,11 @@ class BuildStepPage(QWidget):
         if self.notice_until and time.time() > self.notice_until: self.notice_until = 0; self.vp.notice.show_text(None)
 
     # ---------------- notices
-    def notice(self, text, level="warn", secs=8):
-        n = self.vp.notice
+    def notice(self, text, level="warn", secs=8, action=None, button_text=None):
+        """action: what the notice's button does (no button without one); button_text: its words (Show me by default)."""
+        n = self.vp.notice; self._notice_action = action if text else None
+        if n.btn is not None:
+            n.btn.setText(button_text or "Show me"); n.btn.setVisible(bool(self._notice_action))
         if n.property("level") != level:
             n.setProperty("level", level); n.style().unpolish(n); n.style().polish(n)
         n.show_text(text); self.notice_until = time.time() + secs if text else 0
@@ -2395,6 +2562,7 @@ class BuildStepPage(QWidget):
 
     # ================================================================ stages and sides
     def show_stage(self, sid, keep_published=False):
+        if self.__dict__.pop("_delete_shown", False): self.vp.view.set_lines([]); self.vp.view.set_markers([])     # Show me's box on a delete
         if hasattr(self, "fin"): self.fin.clear(); self.slice_tool.clear()
         if hasattr(self, "drill"): self.drill.clear()
         if sid not in STAGE_IDS: return
@@ -3270,7 +3438,11 @@ class BuildStepPage(QWidget):
         """Explain the downstream rebuild before changing an applied edit."""
         if not (0 <= k < len(self._applied_ids)) or self.running() or self.busy_call: return
         tok, oid = self._applied_ids[k]
-        if tok is None or oid is None or self.snap is None: return
+        self._op_call(name, tok, oid, k)
+
+    def _op_call(self, name, tok, oid, k=0):
+        """Turn off / on or remove one recorded edit (tok: its chain, oid: its id), after the rebuild is explained."""
+        if tok is None or oid is None or self.snap is None or self.running() or self.busy_call: return
         import copy
         from app2.qt.rebuild_confirm import RebuildConfirm
         chain = self.snap.chains.get(tok, [])
@@ -3422,7 +3594,7 @@ class BuildStepPage(QWidget):
         now.update(dict(changes))
         if now and not any(now.values()): self.notice(W.NOTICE["one_side"]); return      # refused before anything is left out
         self.last_changed = "lineup"
-        run = lambda: self.start_run(StagesRun(to="lineup.adjust", publish=False))
+        run = lambda: self._queue_run(StagesRun(to="lineup.adjust", publish=False)) if self._busy() else self.start_run(StagesRun(to="lineup.adjust", publish=False))
         after = (lambda _r=None: self._set_then_run({"lineup.place.hints": hints}, "lineup", StagesRun(to="lineup.adjust", publish=False))) if hints is not None else (lambda _r=None: run())
         if not changes: after(); return
         calls = [("include" if use else "leave_out", (sid,), None) for sid, use in changes]
@@ -3820,8 +3992,17 @@ class BuildStepPage(QWidget):
         self.call("h_apply", calls, then=lambda _r: then(),
                   fail=lambda e: self.notice(W.NOTICE["one_side"] if "at least one side" in str(e) else str(e).splitlines()[0]))
 
+    def _queue_run(self, run):
+        """A build asked for while one runs waits and starts when that one ends (clicks during a build did nothing: the user
+        clicked Rebuild again and again, 2026-11-29). A full build queued wins over a line-up one."""
+        q = getattr(self, "_queued", None)
+        if q is None or (getattr(q, "to", None) and not getattr(run, "to", None)): self._queued = run
+        self.notice(W.NOTICE["queued"], level="info", secs=8)
+
+    def _busy(self): return self.running() or self.run_mine is not None
+
     def rebuild_rest(self):
-        if self.running(): return
+        if self._busy(): self._queue_run(StagesRun()); return
         if getattr(self, "pending_edits", 0): self.flush_pending_edits(); return   # the strip's Rebuild while deletes wait
         run = StagesRun(); run.land = self._never_built()                    # "Build it": open on the model after
         self._with_pending_sides(lambda: self.start_run(run))
@@ -4258,7 +4439,9 @@ class BuildStepPage(QWidget):
     def start_ultra(self, keys, sheet):
         """Build each picked recipe in turn (preset, then a full run); results go to the sheet as they finish."""
         if self.running() or self.busy_call is not None or self.ultra_running(): return
-        self._ultra = dict(queue=list(keys), all=list(keys), results=[], sheet=sheet, cur=None)
+        try: view_R = self.vp.view.cam.view[:3, :3].copy()          # the pictures are drawn from the angle you are looking at now
+        except Exception: view_R = None
+        self._ultra = dict(queue=list(keys), all=list(keys), results=[], sheet=sheet, cur=None, view_R=view_R)
         self._ultra_next()
 
     def _ultra_next(self):
@@ -4280,7 +4463,8 @@ class BuildStepPage(QWidget):
         if not project or not os.path.isfile(model): return
         if key is None:
             k, _n, edited = self._recipe_info(); key = "custom" if edited else k
-        job = threading.Thread(target=recipe_pictures.save, args=(project, key, model), daemon=True, name="recipe-picture"); job.start()
+        view_R = (getattr(self, "_ultra", None) or {}).get("view_R")      # Ultra Yoink: drawn from the angle the view had when it started
+        job = threading.Thread(target=recipe_pictures.save, args=(project, key, model, view_R), daemon=True, name="recipe-picture"); job.start()
         if wait: job.join(20)
 
     def _ultra_done(self, ok):
@@ -4411,7 +4595,8 @@ class BuildStepPage(QWidget):
         narrow = self.window().width() < 1280 if self.window() is not None else self.width() < 1100
         self.left.setFixedWidth(200 if narrow else 248); self.right.setFixedWidth(330 if narrow else 400)
         self.info.set_narrow(narrow)
-        self.stages.set_compact(self.window().height() <= 900)
+        self.stages.set_compact(self.window().height() <= 900); self.check.set_max_rows(2 if self.window().height() <= 900 else 3)
+        self.check.set_max_px(int(self.left.height() * .4) - 40)     # the card's rows get at most ~40% of the column; the rest scroll
         from app2.qt.icons import icon
         from PySide6.QtGui import QIcon
         for b, name in ((self.log_b, "captures"), (self.hist_b, "history"), (self.vers_b, "save-version")):

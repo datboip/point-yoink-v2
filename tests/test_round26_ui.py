@@ -105,7 +105,7 @@ def test_camera_mismatch_has_one_click_fix_on_the_camera_view(page):
     app,p,s=page;calls=[];p.session=NS(switch_camera_match=lambda:calls.append('switch'))
     s.scan_mode='far';s.mode_evidence=dict(mode='near');p.on_state(s)
     for _ in range(4):app.processEvents()
-    assert p.camera_match.isVisible() and p.camera_match.text()=='Use Small part'
+    assert p.camera_match.isVisible() and p.camera_match.text()=='Use Up close'
     assert p.camera_match.parentWidget() is p.model
     p.camera_match.click();assert calls==['switch']
     s.scan_mode='near';p.on_state(s);assert p.camera_match.isHidden()

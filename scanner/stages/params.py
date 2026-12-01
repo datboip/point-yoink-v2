@@ -98,7 +98,7 @@ TSDF_PARAMS = [
     P("min_weight", "float", 3.0, 1, 20, 1, "views", help="drop voxels seen by fewer frames (GPU path)", legacy_flag="--min-weight"),
     P("filter", "float", 0.0, 0, 10, 0.5, "mm", help="drop depth pixels at jumps bigger than this (0 = off; 3 softened a 2.3 mm recess to 2.1 on 3 test scans, 2026-10-12)", legacy_flag="--filter", script_default=3.0),
     P("grazing", "float", 80.0, 45, 89, 1, "deg", help="drop pixels seen more edge-on than this", legacy_flag="--grazing"),
-    P("max_depth", "float", 600.0, 200, 1000, 10, "mm", help="ignore farther pixels", legacy_flag="--max-depth"),
+    P("max_depth", "float", 600.0, 200, 1500, 10, "mm", help="ignore farther pixels", legacy_flag="--max-depth"),
 ]
 
 COMMON = {
@@ -260,7 +260,8 @@ TOOL_PARAMS = {
     ],
     ("delete", "mesh"): [],
     ("delete", "points"): [],
-    ("match_cleaned_sides", "mesh"): [P("distance_mm", "float", 1.5, 0.2, 10, 0.1, "mm")],
+    ("match_cleaned_sides", "mesh"): [P("distance_mm", "float", 1.5, 0.2, 10, 0.1, "mm"),
+                                      P("loose_min_sides", "int", 1, 1, 4, 1, "", help="a loose piece stays only when this many sides saw it (1 = every piece stays)")],
     ("match_cleaned_sides", "points"): [P("distance_mm", "float", 1.5, 0.2, 10, 0.1, "mm")],
     ("cut_plane", "mesh"): [P("nx", "float", 0.0, -1, 1, 0.0001, ""), P("ny", "float", 0.0, -1, 1, 0.0001, ""), P("nz", "float", 1.0, -1, 1, 0.0001, ""),
                             P("d", "float", 0.0, -100000, 100000, 0.01, "mm"), P("margin", "float", 1.5, 0, 40, 0.1, "mm"),
@@ -517,6 +518,26 @@ def resolve(recipe, node, method, side=None, with_params=None):
         if k in wp: v = wp[k]
         out[p.name] = p.coerce(v)
     return out
+
+
+def capture_hints(recipe, node, method, params, hints, with_params=None):
+    """Build settings the scans' own capture profile asks for (property.rvproj, pointyoink_scan.build, for example
+    {"fused.point_distance": 1.0}): each replaces a default the user has not touched. A value saved in the recipe or
+    given for this run always wins. Changes `params` in place and returns the paths it applied."""
+    pr = recipe.get("params", {}).get(node, {}); wp = with_params or {}; used = []
+    mp = pr.get(method, {}) if isinstance(pr.get(method), dict) else {}
+    for path, value in sorted((hints or {}).items()):
+        if path in wp or not path.startswith(node + "."): continue
+        rest = path[len(node) + 1:].split(".")
+        if len(rest) == 1: specs, saved, name = COMMON.get(node, []), pr, rest[0]
+        elif len(rest) == 2 and rest[0] == method: specs, saved, name = METHOD_PARAMS.get((node, method), []), mp, rest[1]
+        else: continue
+        spec = next((p for p in specs if p.name == name), None)
+        if spec is None or name in saved or params.get(name) != spec.default: continue
+        try: params[name] = spec.coerce(value)
+        except (TypeError, ValueError): continue
+        used.append(path)
+    return used
 
 
 def all_paths():

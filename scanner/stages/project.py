@@ -163,7 +163,10 @@ class Project:
         dph = self._scan(sid)["dph"]
         if dph:
             px = os.path.getsize(dph[0]) // 2
-            for w, h in ((800, 600), (400, 300), (640, 480), (1280, 800), (320, 240)):
+            import sys
+            sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+            from fuse import KNOWN_SIZES
+            for w, h in KNOWN_SIZES:
                 if w * h == px: return [w, h]
         return [800, 600]
 

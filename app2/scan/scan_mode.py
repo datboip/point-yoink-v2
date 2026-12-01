@@ -21,8 +21,21 @@ def write(folder,profile):
     temp=path.with_suffix('.mode.tmp');temp.write_text(json.dumps(data,indent=1));temp.replace(path)
 
 
+def device_profile(name):
+    """The capture profile a scanner model's sides are saved with (camera_profiles.json, "scan"), or {}: its distance
+    range, detail and the build settings that fit it. 'range' is the Revopoint RANGE."""
+    try:return dict(json.loads(Path(__file__).with_name('camera_profiles.json').read_text())[name]['scan'])
+    except (OSError,ValueError,KeyError,TypeError):return {}
+
+
+def device_controls(name):
+    """Where a scanner model's live controls start when nothing is saved yet (camera_profiles.json, "controls"), or {}."""
+    try:return dict(json.loads(Path(__file__).with_name('camera_profiles.json').read_text())[name]['controls'])
+    except (OSError,ValueError,KeyError,TypeError):return {}
+
+
 def profile(mode,cal,depth=None,near=100,far=450):
-    if mode not in ('near','far'):raise ValueError('Choose Small part or Large part.')
+    if mode not in ('near','far'):raise ValueError('Choose Up close or Distance scan.')
     result=dict(mode=mode,near=int(near),far=int(far),hardware_switch=False)
     if mode=='near':return result
     z=np.asarray(depth) if depth is not None else np.zeros(0)

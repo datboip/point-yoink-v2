@@ -130,10 +130,12 @@ class TabBody(QWidget):
             card = QFrame(); card.setObjectName("SideCard"); cv = QVBoxLayout(card); cv.setContentsMargins(10, 6, 10, 7); cv.setSpacing(1)
             c = QCheckBox(title); c.setChecked(n in keep); c.setFont(ui_font(13, QFont.Weight.DemiBold)); c.setMinimumHeight(24)
             d = QLabel(detail); d.setWordWrap(True); d.setFont(ui_font(12)); d.setContentsMargins(24, 0, 0, 0)
-            col = T["warn"] if flagged else "#8b95a1"
-            if flagged: c.setStyleSheet("QCheckBox {color: %s;}" % T["warn"])
-            d.setStyleSheet("color: %s;" % col)
-            card.setStyleSheet("QFrame#SideCard {background: #1d2229; border: 1px solid #2b333d; border-radius: 8px;}")
+            d.setStyleSheet("color: #8b95a1;")
+            # scanned at another time: only a soft mark, not a warning. The same part scanned hours later is fine
+            # (user, 2026-11-28)
+            card.setStyleSheet("QFrame#SideCard {background: #1d2229; border: 1px solid #2b333d; border-radius: 8px;%s}"
+                               % (" border-left: 3px solid %s;" % T["accent"] if flagged else ""))
+            if flagged: card.setToolTip("Scanned at another time than the rest. Fine if it is the same part.")
             cv.addWidget(c); cv.addWidget(d)
             c.toggled.connect(self._sides_ticked); self.sides_v.addWidget(card); self.side_boxes[n] = c
         self._sides_ticked()

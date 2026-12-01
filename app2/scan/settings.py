@@ -9,9 +9,19 @@ def path():
     return Path(os.environ.get("POINTYOINK_CONFIG") or Path.home()/".config/pointyoink/config.json")
 
 
+SECTION="scan"
+
+
+def use(model):
+    """Which scanner's controls load() and save() work on from now on: the MIRACO's ("scan") or another model's own
+    set ("scan_range"), so a RANGE session never changes the range, gain or calibration saved for the MIRACO."""
+    global SECTION
+    SECTION="scan" if model in (None,"miraco") else "scan_"+str(model)
+
+
 def load():
     try:
-        data=json.loads(path().read_text()).get("scan", {})
+        data=json.loads(path().read_text()).get(SECTION, {})
         return data if isinstance(data,dict) else {}
     except (OSError,ValueError,TypeError): return {}
 
@@ -21,8 +31,8 @@ def save(**values):
     try: data=json.loads(p.read_text())
     except (OSError,ValueError): data={}
     if not isinstance(data,dict): data={}
-    current=data.get("scan", {})
+    current=data.get(SECTION, {})
     if not isinstance(current,dict): current={}
-    current.update(values);data["scan"]=current
+    current.update(values);data[SECTION]=current
     p.parent.mkdir(parents=True,exist_ok=True)
     tmp=p.with_suffix(".scan.tmp");tmp.write_text(json.dumps(data,indent=2));tmp.replace(p)

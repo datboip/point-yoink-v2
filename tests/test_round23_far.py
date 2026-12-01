@@ -42,7 +42,7 @@ def test_far_selects_the_explicit_bundle_before_the_tracker(tmp_path):
 def test_missing_far_calibration_blocks_start_without_recording_a_side(tmp_path):
     s,_,_=bare_session(tmp_path,False)
     s._set_scan_mode('far')
-    assert 'Large part camera' in s.calibration_error
+    assert 'Distance scan camera' in s.calibration_error
     made=[];s._new_side=lambda:made.append(True)
     s._go()
     assert not made and not s.recording
@@ -114,7 +114,8 @@ def test_far_warning_disables_capture_even_for_shots():
     from app2.scan.ui_model import ScanState,buttons
     state=ScanState(scan_mode='far',calibration_error='Far calibration is unavailable.',capture_mode='single',
                     recording=False,busy=False,building=False,learning=False,picked=None,n_sides=0)
-    assert buttons(state)['go'][2] is False
+    b=buttons(state)                            # no capture: the button opens Camera setup instead (it did nothing, 2026-11-29)
+    assert b.get('go_action')=='open_camera_setup' and b['go'][0]=='Choose camera calibration'
 
 
 def test_copy_rebuild_refuses_an_existing_output_before_modifying_it(tmp_path):
@@ -214,7 +215,7 @@ def test_missing_far_calibration_blocks_board_learning(tmp_path):
     s,_,_=bare_session(tmp_path,False);s.gain=4;called=[]
     s.bed.learn_toggle=lambda *args:called.append(args)
     s._set_scan_mode('far');s._learn('fixture board')
-    assert not called and 'Large part camera' in s.messages[-1]
+    assert not called and 'Distance scan camera' in s.messages[-1]
 
 
 def test_missing_far_disables_learn_but_keeps_stop_learning():
@@ -240,3 +241,26 @@ def test_legacy_side_cannot_inherit_far_without_far_provenance(tmp_path,monkeypa
     assert s.scan_mode=='far' and s.calibration_error
     assert 'copy' in s.calibration_error.lower()
     s._go();assert not s.recording
+
+
+def test_a_miraco_scan_from_the_other_camera_is_refused(tmp_path):
+    # 2026-11-29: scan_device "1" is Near (zoomed, focal 1143), "0" Far (wide, focal 749, Excellent at 41-48 cm)
+    from app2.scan.calibration import load, CalibrationUnavailable
+    near_scan = parameters(tmp_path, 1143., 'near-scan'); far_scan = parameters(tmp_path, 749., 'far-scan')
+    for folder, device in ((near_scan, '1'), (far_scan, '0')):
+        prop = folder.parent/'property.rvproj'; j = json.loads(prop.read_text()); j['scan_device'] = device; prop.write_text(json.dumps(j))
+    with pytest.raises(CalibrationUnavailable, match='far camera'):
+        load(far_scan, 'near')
+    assert load(near_scan, 'near')['source']['hardware_mode_verified'] is True
+    assert load(far_scan, 'far')['intrinsics'][0] == pytest.approx(749.)
+    with pytest.raises(CalibrationUnavailable, match='near camera'):
+        load(near_scan, 'far')
+
+
+def test_each_camera_keeps_its_own_range():
+    # 2026-12-01: one shared Range carried Large part's 350-655 mm into Small part, and Auto Range never found the part
+    from app2.scan.session import ScanSession, DEFAULT_RANGES
+    s = ScanSession.__new__(ScanSession); s._mode_ranges = {}; s.scan_mode = 'far'; s.near, s.far = 350, 655
+    s._mode_ranges[s.scan_mode] = (s.near, s.far)
+    assert s._mode_ranges.get('near', DEFAULT_RANGES['near']) == (150, 350)
+    assert s._mode_ranges['far'] == (350, 655)

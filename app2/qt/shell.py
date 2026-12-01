@@ -40,7 +40,7 @@ SCAN_KEYS = (("Space", "key_space"), ("N", "key_new"), ("Up", lambda p: p.key_st
 
 
 SEP = (None, None)                                              # a separator in the menu tables
-ALWAYS_ON = ("close", "prefs", "guide", "keys", "report", "update", "about", "fullscreen")   # work on every page, the Import page too
+ALWAYS_ON = ("close", "prefs", "guide", "keys", "report", "update", "scanner_test", "about", "fullscreen")   # work on every page, the Import page too
 
 class MainWindow(QMainWindow):
     _prepare_done = Signal(object)
@@ -145,7 +145,7 @@ class MainWindow(QMainWindow):
         self.motion_panel = TelemetryPanel(self); self.motion_panel.hide()
         self.scan.model.motion_provider=self.motion_panel.client.snapshot
         from app2.qt.motion_link import MotionLink
-        self.motion_link = MotionLink(self.motion_panel, lambda: self._streaming and not self._crashed, self)
+        self.motion_link = MotionLink(self.motion_panel, lambda: self._streaming and not self._crashed and self.has_motion(), self)
         self.motion_link.need_address.connect(self.show_motion)
         self.header.motion.hide()                                   # Motion lives in the scanner panel now
         from app2.qt.app_menu import AboutCard, GuideCard
@@ -248,7 +248,7 @@ class MainWindow(QMainWindow):
                      ("prefs","Preferences..."),("cleanup","Clean up temporary files"),SEP,("close","Quit")),
             "Edit": (("undo","Undo"),("redo","Redo"),SEP,("edit","Edit model"),("delete_selection","Delete selected")),
             "View": (("compare","Compare"),("home","Home view"),SEP,("perspective","Perspective"),("orthographic","Orthographic"),SEP,("front","Set this view as Front"),("top","Set this view as Top"),SEP,("picture","Use this view as the project picture"),SEP,("motion","Scanner motion"),("fullscreen","Full screen")),
-            "Help": (("guide","Getting started"),("scan_steps","First scan steps on the Scan page"),("keys","Keyboard shortcuts"),SEP,("update","Check for updates..."),("report","Report a problem..."),("about","About PointYoink")),
+            "Help": (("guide","Getting started"),("scan_steps","First scan steps on the Scan page"),("keys","Keyboard shortcuts"),SEP,("update","Check for updates..."),("scanner_test","Test a scanner..."),("report","Report a problem..."),("about","About PointYoink")),
         }
         self.menu_actions = {}; self.menus = {}
         for name, entries in groups.items():
@@ -292,7 +292,7 @@ class MainWindow(QMainWindow):
                     front=self._active_cube() is not None, top=self._active_cube() is not None,
                     picture=editing and not imported and not busy and bool(project and os.path.isdir(project)) and bool(self.build.gl),
                     perspective=self._active_view() is not None, orthographic=self._active_view() is not None,
-                    motion=True, keys=True, update=True, about=True, guide=True, scan_steps=not imported, fullscreen=True)
+                    motion=True, keys=True, update=True, scanner_test=True, about=True, guide=True, scan_steps=not imported, fullscreen=True)
 
     def _refresh_menus(self):
         for key, enabled in self._menu_states().items(): self.menu_actions[key].setEnabled(enabled)
@@ -358,10 +358,22 @@ class MainWindow(QMainWindow):
             done = save_scene_preview(getattr(self.state, "project", None), self.build.vp.view)
             self.build.notice("Saved this view as the project picture." if done else "Could not save the picture. Open the model in Build first.", level="info")
         elif action == "update": self.check_for_updates()
+        elif action == "scanner_test":
+            if self.session is not None and not self._crashed:   # it would open the cameras the scan streams from (2026-12-01)
+                st = self.state
+                if st is not None and (st.recording or st.building or st.busy):
+                    self.say("Pause the scan and let the build finish, then open Test a scanner."); return
+                self.say("Saving the scan and letting go of the scanner for the test...", level="info")
+                self._closing = True; self.session.close(then="scanner_test"); return
+            self._open_scanner_test()
         elif action == "about":
             self.guide_card.dismiss()
             self.keys.hide(); self.scrim.hide()
             self.about_card.show(); self.about_card.raise_(); self._focus_changed(None, QApplication.focusWidget())
+
+    def _open_scanner_test(self):
+        from app2.qt.scanner_test import ScannerTest
+        self.scanner_test = ScannerTest(self); self.scanner_test.show()
 
     def auto_update_check(self, latest=None, now=None):
         """At start: once a day (Preferences can turn it off), look for a newer release on a worker thread and say so once per
@@ -486,7 +498,12 @@ class MainWindow(QMainWindow):
         if dp.proc: self.say(MSG["import_running"]); return True
         self._after_import = then; dp.dismiss(); return True
 
+    def has_motion(self):
+        """The Wi-Fi motion stream is a MIRACO thing: a RANGE has no Wi-Fi, so nothing looks for it or asks for an address."""
+        return getattr(getattr(self.session, "cfg", None), "model", "miraco") == "miraco"
+
     def show_motion(self):
+        if not self.has_motion(): return
         self.guide_card.dismiss()
         self.about_card.dismiss()
         self.workspace.usage.open_panel('SCANNER', tab='Motion')     # the scanner panel's second tab
@@ -650,6 +667,9 @@ class MainWindow(QMainWindow):
         """A short message on whatever page is shown."""
         if text and str(text).startswith('Opening project'):
             self.scan.status.setToolTip(text);self.scan.status.hint.setText(text);return
+        if text and self.stack.currentWidget() in (self.build_slot, self.edit) and self.build.isVisible():
+            # one notice place on Build and Edit: the view's top-right notice, not a second box in the middle (user, 2026-11-28)
+            self.toast.hide(); self.build.notice(text, level, secs, action[1] if action else None, action[0] if action else None); return
         self.toast.say(text, level, secs, action)
 
     def open_timelapse(self):
@@ -953,7 +973,13 @@ class MainWindow(QMainWindow):
             except (RuntimeError, TypeError): pass
             self.imported_models.shutdown()
             self._prepare_executor.shutdown(wait=False, cancel_futures=True)
-            self.motion_link.shutdown(); self.motion_panel.shutdown(); e.accept(); return
+            self.motion_link.shutdown(); self.motion_panel.shutdown(); e.accept()
+            # Qt quits when the last window closes: a Camera setup or Scanner details window still open kept the app
+            # running with no main window (2026-11-29). They all go with it.
+            for w in QApplication.topLevelWidgets():
+                if w is not self and w.isVisible(): w.close()
+            QTimer.singleShot(0, QApplication.instance().quit)
+            return
         e.ignore()
         if self._closing: self._close_after = True; return        # the session is saving for New / Open project
         s = self.state
@@ -981,6 +1007,8 @@ class MainWindow(QMainWindow):
         if then == "captures":
             self.session=None;self._captures_paused=True;self.scan.set_ended();self.build.set_ended()
             self.header.set_source('USB File Transfer','accent');self.captures.connect_usb();return
+        if then == "scanner_test":
+            self.session = None; self.scan.set_ended(); self.build.set_ended(); self._open_scanner_test(); return
         if then == 'projects_import':
             self.session = None; self._projects_paused = True; self.scan.set_ended(); self.build.set_ended()
             self.header.set_source('Scanner transfer', 'accent'); self.device_projects.start_transport(); return

@@ -46,7 +46,7 @@ def test_contrary_capture_result_pauses_and_never_auto_switches(monkeypatch):
     s,sig=session(monkeypatch,recording=True);s.mode_detector.result=evidence('far',sig)
     s._check_camera_mode(frame(1));assert 'paused' in s.events and not s.recording
     assert not any(x.startswith('switched') for x in s.events)
-    assert 'Large part' in s._capture_calibration_error()
+    assert 'Distance scan' in s._capture_calibration_error()
     assert any('Evidence:' in x for x in s.events)
 
 

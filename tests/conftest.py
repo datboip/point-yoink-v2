@@ -34,3 +34,35 @@ def advanced_controls(request, monkeypatch):
         from app2.qt import ui_level
         monkeypatch.setattr(ui_level, "saved", lambda: "Advanced")
     yield
+
+
+@pytest.fixture(autouse=True, scope="session")
+def theme_first():
+    """The style sheet goes on once, before any test makes a window, as the app does at start. Installed later by
+    whichever test asks first, it re-polished windows earlier tests left half deleted and crashed the run (app_menu,
+    edit_tools, then lineup_points: a segfault in theme.install, 2026-11-28)."""
+    try:
+        from PySide6.QtWidgets import QApplication
+        from app2.qt import theme
+    except Exception: yield; return
+    app = QApplication.instance() or QApplication([]); theme.install(app)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _no_real_scanner(tmp_path_factory, monkeypatch):
+    """Tests never see the scanners plugged into this PC: device lookups read empty folders unless a test passes its own
+    (with a MIRACO or RANGE plugged in, the scanner pill and rewind tests failed now and then, and the Test a scanner
+    tests opened the real camera nodes to read their formats; 2026-12-01)."""
+    empty = str(tmp_path_factory.mktemp("no_devices"))
+    import importlib
+    for mod, names in (("app2.scan.usb_mode", ("usb_mode", "scanner_model", "camera_model")),
+                       ("app2.scanner_check", ("usb_devices", "video_nodes", "device_inputs"))):
+        try: m = importlib.import_module(mod)
+        except Exception: continue
+        for name in names:
+            fn = getattr(m, name, None)
+            if fn is None or not fn.__defaults__: continue
+            d = list(fn.__defaults__)
+            d = [empty if isinstance(v, str) and v.startswith("/sys/") else v for v in d]
+            monkeypatch.setattr(fn, "__defaults__", tuple(d))

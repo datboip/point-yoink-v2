@@ -6,8 +6,8 @@ The ribbon reads **Projects, Import, Scan, Build, Edit, Export**. Build, Edit an
 
 The MIRACO is calibrated at the factory. The app only needs a copy of its camera files, once per camera.
 
-1. On the scanner itself, not PC mode, scan anything with **Small part** and save it.
-2. Do the same with **Large part**.
+1. On the scanner itself, not PC mode, scan anything in **Near** mode and save it.
+2. Do the same in **Far** mode.
 3. Plug in USB, pick **File Transfer** on the scanner, then **File → Import scanner projects** and import both.
 
 **Settings → Camera setup** on the Scan page shows which camera is set up.

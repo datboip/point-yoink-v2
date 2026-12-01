@@ -61,16 +61,41 @@ elif support.get('verified'):
     if context is not None:
         _,_,u,v,center,_,_=context
         cut_plane.update(centre=(center[0]*u+center[1]*v-d*n).tolist(),radius_mm=support['radius_mm'])
+m.compute_vertex_normals(); level = np.abs(np.asarray(m.vertex_normals) @ n) > 0.94
+near = float(np.mean((h_all < -5.0) & (h_all > -60.0)))
+far = h_all[level & (h_all <= -60.0)]; desk = 0.0; desk_mm = None   # the broad layer the stand rises from (the desk, 10 to 14% on RANGE sides)
+if len(far) > 10:
+    e = np.arange(far.min() - 3.0, far.max() + 3.0, 1.0); c = np.convolve(np.histogram(far, bins=e)[0], np.ones(3), "same")
+    desk = float(c.max()) / len(V); desk_mm = float(e[c.argmax()] + 0.5)
+# a found outline keeps everything beside the turntable (overhangs); a RANGE then kept the desk around it as a ring (sides 5 and
+# 6 of 2026-11-24: radius 199 and 208 mm, part hiding the rest). With the desk seen far below and nothing near under the top,
+# what lies over half way down to the desk goes too: an overhang cannot hang that low
+if not a.plane and 'centre' in cut_plane and desk >= 0.05 and near <= 0.03:
+    cut_plane['outside_below_mm'] = round(-desk_mm / 2, 1)
 keep_v = ~removed(V,cut_plane)
 removed_share = float(np.mean(~keep_v))
 # a plane through the part leaves part of the side well below it; the right plane only takes a thin flat layer (the plate), however
 # much of the view that layer fills. Measured (2026-10-06 scan): right planes 0 to 3% more than 5 mm below while removing 46 to 60%;
 # the same planes pushed 25 mm into the part 65 to 76%. The old test (removed > 40%) refused right cuts on plate-heavy sides.
 deep_share = float(np.mean((h_all < -5.0) & ~keep_v))
+# a scanner that sees wide (a RANGE, a MIRACO from far) also sees the table the turntable stands on, well below the right plane. So a
+# plane that lies on a broad flat layer of its own is right when that layer is clearly broader than any flat layer under it. Measured
+# on 31 sides of 5 projects (2026-11-23): right planes hold 11 to 68% of the side in that layer; the same planes pushed 5 to 25 mm
+# into the part 0 to 6%, with the real bed (13 to 68%) under them.
+on_plane = float(np.mean(level & (np.abs(h_all) < 1.5))); under = 0.0
+low = h_all[level & (h_all < -5.0)]
+if len(low):
+    under = float(np.convolve(np.histogram(low, bins=np.arange(low.min() - 3.0, -2.0, 1.0))[0], np.ones(3), "same").max()) / len(V)
+own_layer = on_plane >= 0.10 and on_plane >= 2 * under
+# a RANGE sees the desk ~100 mm under a turntable with a plain top (no dots, so no live plane): that broad layer counted as the
+# bed under a wrong plane. The right plane has nothing within 60 mm under it, flat or not; a plane 5 to 60 mm into the part has
+# 6 to 20% flat and 10 to 33% of the side there (6 sides of 2026-11-23/24, plane moved up by hand)
+own_layer = own_layer or (on_plane >= 0.10 and near <= 0.03)
+print("STAGE plane_check " + json.dumps({"on_plane": round(on_plane, 4), "near_under": round(near, 4), "desk": round(desk, 4)}), flush=True)
 print("STAGE turntable_support " + json.dumps(support), flush=True)
-if deep_share > 0.10 and not support['verified']:
+if deep_share > 0.10 and not support['verified'] and not own_layer:
     print("STAGE wrong_plane " + json.dumps({"removed_share": round(removed_share, 4), "deep_share": round(deep_share, 4),
-                                               "margin": a.margin}), flush=True)
+                                               "on_plane": round(on_plane, 4), "under": round(under, 4), "margin": a.margin}), flush=True)
 T = np.asarray(m.triangles)
 m.remove_triangles_by_mask(~keep_v[T].all(1)); m.remove_unreferenced_vertices()
 if not m.has_triangles():

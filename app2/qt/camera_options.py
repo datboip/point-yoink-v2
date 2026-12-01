@@ -122,6 +122,12 @@ class CameraOptions(QWidget):
             self.menu.setMaximumHeight(area.height()-self.fontMetrics().lineSpacing())
             self.menu.adjustSize()
             position=self.show.mapToGlobal(QPoint(0,self.show.height()))
+            # beside the picture, not over it: the list covered the marks it switches, so a change could not be seen
+            tile=getattr(self.show.parentWidget(),'tile',None)
+            if tile is not None:
+                left=tile.mapToGlobal(QPoint(0,0)).x();right=left+tile.width()
+                if right+self.menu.width()<=area.right()+1:position.setX(right)
+                elif left-self.menu.width()>=area.left():position.setX(left-self.menu.width())
             position.setX(max(area.left(),min(position.x(),area.right()-self.menu.width()+1)))
             position.setY(max(area.top(),min(position.y(),area.bottom()-self.menu.height()+1)))
             self.menu.move(position)
@@ -130,7 +136,7 @@ class CameraOptions(QWidget):
         self.show.clicked.connect(open_marks)
         self.turn = TurnReadout() if turn else None
         self.notice = QLabel('')
-        self.edge_key = QLabel('Dashed line: where depth stops. Pink: no depth there.')
+        self.edge_key = QLabel('Dashed line: depth ends. Pink: no depth.')   # short: the longer line was cut off in a narrow column
         self.edge_key.setToolTip('Dashed line: where depth stops on the part. Pink: the part is there but has no depth, usually dark, shiny or steep surfaces. Try another angle or more IR gain. These marks are only drawn on screen.')
         self.edge_key.setWordWrap(False)
         self.edge_key.setMinimumWidth(1)

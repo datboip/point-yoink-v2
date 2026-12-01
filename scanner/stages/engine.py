@@ -360,17 +360,22 @@ class Engine:
             s = self.p.resolve_side(token.split("@", 1)[1]); return "side.keep@" + s.id
         raise ValueError("no op list %r (fused, meshed, side@<side>, lineup.fix, lineup.adjust)" % token)
 
+    def _build_hints(self, r):
+        """The capture profiles' build hints for this recipe's active sides ({} when they cannot be read)."""
+        try: return G.capture_build(self.p, r)
+        except Exception: return {}
+
     def chain_ops(self, token, r=None):
         """[(list key, index in that list, op)] of the ops a list token shows, in the order they apply: fused = the
         current method's tools, then the Fused stage's manual deletes and base cuts. Indices given to drop / toggle / set count here."""
         r = r if r is not None else self.recipe()
         if token == "fused":
             m = PR.method_of(r, "fused"); lk = "fused." + m
-            tools = G.op_list(r, lk, G.get_method("fused", m))
+            tools = G.op_list(r, lk, G.get_method("fused", m), self._build_hints(r))
             return [(lk, i, o) for i, o in enumerate(tools)] + [("fused", i, o) for i, o in enumerate(r.get("ops", {}).get("fused", []))]
         lk = self.list_key(token, r)
         meth = G.get_method("fused", lk.split(".", 1)[1]) if lk.startswith("fused.") else None
-        return [(lk, i, o) for i, o in enumerate(G.op_list(r, lk, meth))]
+        return [(lk, i, o) for i, o in enumerate(G.op_list(r, lk, meth, self._build_hints(r) if meth else None))]
 
     def parked(self, r=None):
         """[(list key, index, op)] of fused tool lists of the methods not in use (kept for when you switch back)."""
@@ -395,7 +400,7 @@ class Engine:
         if lk not in ops:
             if lk.startswith("fused."):
                 m = G.get_method("fused", lk.split(".", 1)[1])
-                ops[lk] = [dict({"on": True}, **copy.deepcopy(o)) for o in m.default_ops]
+                ops[lk] = [{k: v for k, v in o.items() if k != "id"} for o in G.default_ops(m, self._build_hints(r))]     # with what the scanner's profile asks for
                 for o in ops[lk]: o["id"] = self._new_id(r)
             else: ops[lk] = []
         return ops[lk]

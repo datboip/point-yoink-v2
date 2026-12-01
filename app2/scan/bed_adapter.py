@@ -58,15 +58,18 @@ def learned_text(b):
     return t
 
 
+HINT_REST_S = .3
+
 class SideState:
     """What the bed keeps per side (Side.bed). sb: the side's SideBed; dots_seen: the most table dots one frame showed;
     off_pass: the pass the finder was too slow in (no more jobs in it); moved_pass: the pass the part moved on the table
     in; seed_tried: a provisional bed was asked for from this side; src: what the last save wrote ("bed", "auto", None)."""
-    __slots__ = ("sb", "dots_seen", "off_pass", "moved_pass", "seed_tried", "src", "pose_guide", "find_miss", "miss_said", "rim_bad", "fresh")
+    __slots__ = ("sb", "dots_seen", "off_pass", "moved_pass", "seed_tried", "src", "pose_guide", "find_miss", "miss_said", "rim_bad", "fresh", "hint_t")
 
     def __init__(self, sb):
         self.sb = sb; self.dots_seen = 0; self.off_pass = None; self.moved_pass = None; self.seed_tried = False; self.src = None
         self.pose_guide=None; self.find_miss = 0; self.miss_said = None    # finder results in a row with dots in view and no match; the pass it was said in
+        self.hint_t = float("-inf")                                      # the frame time of the last look at the dots for a far scan's hint
         self.rim_bad = 0; self.fresh = None                                # hits in a row off this pass's camera bed; the newest matched hit (ps, idx, Hit)
 
 
@@ -159,6 +162,15 @@ class ScannerBed:
         """The project's own copy of the bed wins (builds and replays repeat exactly); else the config dir's, shared by
         every project on this turntable. Then the finder starts."""
         self.project, self.param, self.cal, self.log = project, param_dir, cal, log
+        # opened again after a close (a change of camera files does close, then open): alive again. closing stayed set, so
+        # on every Large part side Learn bed and the Bed list did nothing and said nothing, and the color observer's
+        # worker was gone (2026-11-23, a RANGE: every side is Large part)
+        self.closing = False; self.closed = False
+        if getattr(getattr(self,'color_observer',None),'closed',False):
+            from app2.scan.color_tracking import ColorObserver
+            from app2.scan.color_bed import solve_pose
+            from app2.scan.preview import Composer
+            self.color_observer=ColorObserver(Composer.COVER_S,solve_pose,interval=self.color_sync_s)
         if hasattr(self,'color_observer'):self.color_observer.clear()
         self.color_packet=None
         try: bedlib.migrate_profiles(lambda m: print(m, flush=True))
@@ -270,7 +282,7 @@ class ScannerBed:
             self._msg = "Bed %s is not learned yet, so this side scans without it. Take the part off and press Learn bed first." % pending.name
 
     # ------------------------------------------------------------------ every frame (scan worker)
-    def before_step(self, side, d, irl, tracker, last):
+    def before_step(self, side, d, irl, tracker, last, t=None):
         """On the first frame of a Continue, or after a lost frame: place the camera from the table dots
         (B_scan @ inv(B_cam)) and let ICP start there. Much faster than the feature search; ICP must still fit, within
         the guard (a fit far from the dots' pose is refused). tracker: the session's TrackerHost."""
@@ -291,7 +303,15 @@ class ScannerBed:
                 if flat_scene(d,self.cal,st.pose_guide.last_hit,st.sb.bed):
                     tracker.marker_required=True
                     return
-        if not (far or (side.ps > 0 and side.idx == 0) or (last is not None and not last["ok"])): return
+        needed = (side.ps > 0 and side.idx == 0) or (last is not None and not last["ok"])
+        if not (far or needed): return
+        # a tracked far scan: one look at the dots every HINT_REST_S at most. A MIRACO's 3 frames a second all still get
+        # one; a RANGE's 10 a second each paid for a full dot search and the side kept 4 of them (2026-11-23). t: the
+        # frame's time (None: no pacing).
+        if not needed and t is not None:
+            rest = getattr(self, "hint_rest_s", HINT_REST_S)
+            if rest is None or 0 <= t - st.hint_t < rest: return
+        if t is not None: st.hint_t = t
         Tn = st.sb.hint_pose(d, irl, self.cal, side.ps)
         if Tn is not None:
             quality=getattr(st.sb,'last_hint_quality',None)

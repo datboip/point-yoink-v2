@@ -47,7 +47,13 @@ class EditPage(QWidget):
             b.clicked.connect(lambda checked=False, k=key: self.pick_stage(k)); self.stage_row.addWidget(b); self.stage_buttons[key] = b
         layout.addLayout(self.stage_row)
         self.carry = QLabel(""); self.carry.setWordWrap(True); self.carry.setFixedHeight(32); self.carry.setFont(ui_font(11)); self.carry.setProperty("role", "hint"); layout.addWidget(self.carry)
-        self.reason=QLabel(""); self.reason.setWordWrap(True); self.reason.setMinimumHeight(22); layout.addWidget(self.reason)
+        self.reason=QLabel(""); self.reason.setWordWrap(True); self.reason.setFixedHeight(2 * self.reason.fontMetrics().lineSpacing() + 4)     # two lines always: the tools below never jump
+        # Clear right by the count: the one in Adjust the selection is scrolled out of sight (user, 2026-11-28)
+        from app2.qt.widgets import button as _button
+        self.clear_top=_button("Clear selection","quiet","Clears the selection. The model is not changed."); self.clear_top.hide()
+        self.clear_top.clicked.connect(lambda:self.clear_button.click())
+        reason_row=QHBoxLayout(); reason_row.setContentsMargins(0,0,0,0); reason_row.addWidget(self.reason,1); reason_row.addWidget(self.clear_top,0)
+        layout.addLayout(reason_row)
         from PySide6.QtWidgets import QFrame
         def section(number, text):
             card = QFrame(); card.setObjectName("EditStep"); card.setStyleSheet("#EditStep {background:#1b2027; border:1px solid #2c343f; border-radius:8px;}")
@@ -185,8 +191,10 @@ class EditPage(QWidget):
         if hasattr(build, "right"):
             self.set_tools_expanded(False)
         build.left.layout().insertWidget(1, self.palette, 1)
-        if hasattr(build, "rail_scroll"): build.rail_scroll.hide()      # the whole rail box, or its empty box shares the column with the tools
+        if hasattr(build, "rail_scroll"): getattr(build, "rail_row", build.rail_scroll).hide()      # the whole rail box, or its empty box shares the column with the tools
         build.stages.hide(); self.palette.show()
+        if hasattr(build, "check"):                                   # Edit's tools come first: the card folds to one line here,
+            self._check_was = build.check.collapsed; build.check.set_collapsed(True); build.check.keep_folded = True   # a click opens it (user, 2026-11-28)
         # Keep the result selected in Build: side, fused and meshed all support
         # selection edits, and switching to Meshed silently edits the wrong one.
         if getattr(build, 'stage', None) not in ("side", "fused", "meshed"):
@@ -218,8 +226,9 @@ class EditPage(QWidget):
                 if stage in ("side", "fused", "meshed"): panel.show_tab({"side": "Platter", "fused": "Fusion", "meshed": "Mesh"}[stage])
         build.set_tool("orbit"); self._view_setting("selection_mode", "add")
         build.left.layout().removeWidget(self.palette); self.palette.hide(); self.palette.setParent(self)
-        if hasattr(build, "rail_scroll"): build.rail_scroll.show()
+        if hasattr(build, "rail_scroll"): getattr(build, "rail_row", build.rail_scroll).show()
         build.stages.show(); self.box.removeWidget(build); build.setParent(None)
+        if hasattr(build, "check"): build.check.keep_folded = False; build.check.set_collapsed(getattr(self, "_check_was", False))
         self.build = None
         return build
 
@@ -267,11 +276,29 @@ class EditPage(QWidget):
         if self.build is not None: self.build.set_tool(tool)
 
     def find_loose(self):
-        if self.build is None or not self.build.gl or self.build.running(): return
-        got = self.build.vp.view.select_loose(self.loose_pct.value())
-        if got is None: self.build.notice("Loose pieces works on a mesh.\nPick Side or Meshed."); return
+        """The face graph of a big mesh takes seconds: it runs on a thread, the button says Finding... meanwhile."""
+        if self.build is None or not self.build.gl or self.build.running() or getattr(self, "_loose_busy", False): return
+        view = self.build.vp.view; job = view.loose_job()
+        if job is None: self.build.notice("Loose pieces works on a mesh.\nPick Side or Meshed."); return
+        import threading
+        self._loose_busy = True; b = self.loose_button; b.setEnabled(False); b.setText("Finding loose pieces...")
+        box = {}; pct = self.loose_pct.value()
+        def run():
+            try: box["result"] = job["work"]()
+            except Exception as e: box["error"] = e
+        th = threading.Thread(target=run, daemon=True, name="loose-pieces"); th.start()
+        def poll():
+            if th.is_alive(): QTimer.singleShot(100, self, poll); return
+            self._loose_busy = False; b.setText("Find loose pieces"); b.setEnabled(True)
+            if "error" in box: self.build.notice("Could not find loose pieces: %s" % box["error"]); return
+            got = view.apply_loose(job, box["result"], pct)
+            if got is None: return
+            self._loose_done(got, pct)
+        QTimer.singleShot(100, self, poll)
+
+    def _loose_done(self, got, pct):
         pieces, faces = got
-        self.build.notice("No loose pieces up to %d%% of the model.\nRaise the size to look for bigger ones." % self.loose_pct.value() if not pieces
+        self.build.notice("No loose pieces up to %d%% of the model.\nRaise the size to look for bigger ones." % pct if not pieces
                           else "%s loose piece%s selected (%s faces).\nLook %s over, then press Delete selected." % (format(pieces, ","), "" if pieces == 1 else "s", format(faces, ","), "it" if pieces == 1 else "them"), level="info")
 
     def topology(self, operation):
@@ -328,6 +355,7 @@ class EditPage(QWidget):
             self.delete_button.setStyleSheet("QPushButton {padding: 3px 2px; background: #7a2a2a; border: 1px solid #d9534f; color: white;} QPushButton:hover {background: #943333;}" if armed
                                              else "QPushButton {padding: 3px 2px;} QPushButton:checked {background: #274a78; border: 1px solid #639feb; color: white; font-weight: normal;}")
         kind = 'points' if build and getattr(build, 'shown', {}).get('kind') == 'points' else 'faces'
+        self.clear_top.setVisible(bool(ready and count))
         self.reason.setText(("%s %s selected" % (format(count, ","), kind) if count else "Red marks the selection.") if ready else "Wait for the build to finish." if build and getattr(build, "running", lambda:False)() else "Build the result first.")
         for target, original in ((self.undo_button, "undo_b"), (self.redo_button, "redo_b")):
             source = getattr(build, original, None)

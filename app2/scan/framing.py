@@ -8,7 +8,10 @@ from track import REGISTRATION_MIN_POINTS
 
 
 def depth_noise(depth, mask):
-    z=depth.astype(float)*.1
+    # every k-th row, in float32: about the same 40k+ samples the spread was cut to anyway, without converting the
+    # whole frame twice a frame (8 of the framing check's 17 ms on a RANGE frame, 2026-11-28)
+    k=max(1,int(np.count_nonzero(mask))//80000);depth=depth[::k];mask=mask[::k]
+    z=depth.astype(np.float32)*np.float32(.1)
     ok=mask[:,2:]&mask[:,1:-1]&mask[:,:-2]
     values=(z[:,2:]-2*z[:,1:-1]+z[:,:-2])[ok]
     if len(values)>40000:values=values[::max(1,len(values)//40000)]   # a spread from 40k samples is as good, at a tenth of the time
@@ -21,6 +24,33 @@ def bounds(mask,trim=False):
     if len(u)<REGISTRATION_MIN_POINTS:return None
     if trim:return np.array([np.percentile(u,1),np.percentile(v,1),np.percentile(u,99),np.percentile(v,99)],float)
     return np.array([u.min(),v.min(),u.max(),v.max()],float)
+
+
+JUMP_MM=25.0
+BED_FAR_MARGIN_MM=30.0
+
+
+def bed_far_mm(geo,margin=BED_FAR_MARGIN_MM):
+    """How far the bed's far edge is from the camera (mm, along the view), plus margin; None without a placed bed.
+    Nothing on the turntable lies much past it: Auto Range stops there, so a wall or the floor behind the bed never
+    stretches the window (RANGE, 2026-11-28: 500-900 mm and "Part 1267 mm" with the part at 700)."""
+    if geo is None:return None
+    n,_,center,rim=geo
+    if center is None or rim is None:return None
+    radius=float(rim) if isinstance(rim,(int,float,np.floating)) else getattr(rim,'reach',None)
+    if radius is None:return None
+    n=np.asarray(n,float);n=n/max(np.linalg.norm(n),1e-9);c=np.asarray(center,float)
+    return float(c[2]+radius*np.sqrt(max(0.,1.-n[2]*n[2]))+margin)
+
+
+def depth_steps(depth,valid):
+    """The farther pixel of each depth step of more than JUMP_MM between valid neighbors (all 8 directions, as the
+    components are 8-connected): the background side of an edge, so the nearer surface (the part) keeps its outline.
+    One 3x3 minimum filter: a pixel is the far side when its nearest valid neighbor is more than JUMP_MM nearer. The same
+    pixels as the eight shifted compares it replaced, 1.2 ms instead of 7.6 (live scan falling behind, 2026-11-28)."""
+    z=depth.astype(np.float32)*.1;zi=np.where(valid,z,np.float32(1e9))
+    near=cv2.erode(zi,np.ones((3,3),np.uint8),borderType=cv2.BORDER_CONSTANT,borderValue=1e9)
+    return valid&(z-near>JUMP_MM)
 
 
 def analyze(depth,cal,geo=None,cut=None,dots=None,ir=None):
@@ -43,6 +73,10 @@ def analyze(depth,cal,geo=None,cut=None,dots=None,ir=None):
         if dots is not None:
             for x,y,radius in np.asarray(dots).reshape(-1,3):
                 cv2.circle(mask.view(np.uint8),(round(x),round(y)),int(np.ceil(radius)),0,-1)
+        # A depth step between neighbors splits the picture: a wall behind the part touches it in the image only, and
+        # through that edge it joined the part, so Auto Range reached out to the wall (RANGE, 2026-11-28: 470-940 mm
+        # for a part at 520). A real surface, even a steep one, steps far less than JUMP_MM from pixel to pixel.
+        mask&=~depth_steps(depth,valid)
         # All well-supported components touching the known bed are retained. The
         # registration minimum is reused as the minimum support for a useful box.
         count,labels,stats,_=cv2.connectedComponentsWithStats(mask.astype(np.uint8),8)

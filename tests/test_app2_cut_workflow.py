@@ -202,3 +202,29 @@ def test_attach_clears_all_cut_and_orientation_picks():
     assert probe._cspots == {"fused": [], "meshed": []} and probe._orient_spots == []
     assert not probe._orientation_prompt_ready and probe._orientation_prompt is None
     assert rejected==[True] and probe._memory_pending is None and probe._memory_dialog is None
+
+
+def test_hand_marked_base_keeps_the_cameras_side_even_when_the_table_is_bigger():
+    # a RANGE side: much more turntable and desk under the plane than part above it; Manual cut the part (2026-11-24)
+    import numpy as np
+    from types import SimpleNamespace
+    table = np.c_[np.random.default_rng(1).uniform(-300, 300, (9000, 2)), np.full(9000, 700.0)]     # far from the camera
+    part = np.c_[np.random.default_rng(2).uniform(-50, 50, (1000, 2)), np.full(1000, 600.0)]         # nearer the camera
+    under = np.c_[np.random.default_rng(3).uniform(-300, 300, (9000, 2)), np.full(9000, 760.0)]       # the desk
+    probe = SimpleNamespace(_spots={"s": [[0, 0, 700], [200, 0, 700], [0, 200, 700]]}, _side=lambda: {"id": "s"},
+                            vp=SimpleNamespace(view=SimpleNamespace(elements=[np.r_[table, part, under]])),
+                            panel={"side": SimpleNamespace(bodies={"Platter": SimpleNamespace(controls=[])})}, notice=lambda *a: None)
+    pl = B.BuildStepPage._spots_plane(probe)
+    n, d = np.asarray(pl["n"]), pl["d"]
+    assert n @ [0, 0, 600.0] - d > 0 and n @ [0, 0, 760.0] - d < 0         # the part is kept, the desk goes
+
+
+def test_flip_side_keeps_the_other_side_of_the_marked_plane():
+    import numpy as np
+    from types import SimpleNamespace
+    probe = SimpleNamespace(_spots={"s": [[0, 0, 700], [200, 0, 700], [0, 200, 700]]}, _side=lambda: {"id": "s"},
+                            vp=SimpleNamespace(view=SimpleNamespace(elements=[])), _spot_flipped=set(),
+                            panel={"side": SimpleNamespace(bodies={"Platter": SimpleNamespace(controls=[])})}, notice=lambda *a: None)
+    a = np.asarray(B.BuildStepPage._spots_plane(probe)["n"]); probe._spot_flipped = {"s"}
+    assert np.allclose(np.asarray(B.BuildStepPage._spots_plane(probe)["n"]), -a)
+    assert B.W.SPOTS["flip"] == "Flip side"

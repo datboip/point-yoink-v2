@@ -357,8 +357,7 @@ def main():
     dphs = [p for p in dphs if frame_key(p) and os.path.exists(p[:-4] + ".inf")][::max(1, a.every)]
     if len(dphs) < 2: emit("error", msg="too few frames to track (%d)" % len(dphs)); return 2
     W, H = frame_size(a.frames, dphs)
-    cal = read_calib(a.calib)
-    if W != 800: cal = tuple(c * W / 800.0 for c in cal)        # Pl.bin is for the 800x600 frames
+    cal = read_calib(a.calib, (W, H))                           # Pl.bin says which frame size it is for
     emit("frames", count=len(dphs), size="%dx%d" % (W, H), device=str(dev))
 
     # start where the scanner started, so the result sits in the scan's own coordinate frame

@@ -23,7 +23,7 @@ def page(tmp_path):
 
 def test_object_choice_has_job_names_and_compatible_keys(page):
     c=page.controls.scan_mode
-    assert [(c.itemText(i),c.itemData(i)) for i in range(2)]==[('Small part','near'),('Large part','far')]
+    assert [(c.itemText(i),c.itemData(i)) for i in range(2)]==[('Up close','near'),('Distance scan','far')]
 
 
 def test_idle_progress_collapses_to_the_build_button(page):

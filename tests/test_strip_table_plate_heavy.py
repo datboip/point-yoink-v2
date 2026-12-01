@@ -39,3 +39,18 @@ def test_a_plane_through_the_part_is_refused(tmp_path):
     scan, mesh, _ = _scan(tmp_path)
     out = _cut(tmp_path, scan, mesh, 25.0)
     assert "wrong_plane" in out and "deep_share" in out, out
+
+
+def test_the_right_plane_with_a_table_under_the_turntable_is_not_refused(tmp_path):
+    """A RANGE sees the table the turntable stands on: 5 to 20% of the side lies well below the right plane (2026-11-23,
+    sides 4 and 6 were left uncut and kept their tape). The plane lies on its own broad flat layer, so it is right."""
+    scan, mesh, m = _scan(tmp_path)
+    table = o3d.geometry.TriangleMesh.create_box(300, 60, 0.5).subdivide_midpoint(4); table.translate((-150, 110, -30.5))
+    both = m + table; o3d.io.write_triangle_mesh(str(mesh), both)
+    assert np.mean(np.asarray(both.vertices)[:, 2] < -5) > 0.10
+    out = _cut(tmp_path, scan, mesh, 0.0)
+    assert "wrong_plane" not in out, out
+    out = _cut(tmp_path, scan, mesh, 25.0)                       # through the part: still refused
+    assert "wrong_plane" in out, out
+    out = _cut(tmp_path, scan, mesh, 50.0)                       # on the part's flat top, a small layer over a broad bed: refused
+    assert "wrong_plane" in out, out

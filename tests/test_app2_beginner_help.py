@@ -26,3 +26,13 @@ def test_plain_help_fits_reserved_card(title):
 def test_isolation_help_warns_about_inner_surfaces():
     text=help_for({'label':'Loose piece size'})
     assert 'connected pieces' in text and 'inner cavity' in text and 'before Delete' in text
+
+
+def test_long_help_grows_the_card_to_its_whole_text():
+    # 2026-12-01: the Object help was cut at the top and bottom
+    app=QApplication.instance() or QApplication([])
+    parent=QWidget(); parent.resize(1280,800); button=HelpButton('Object','How far is the scanner? Up close (the MIRACO\'s Near mode): close for fine detail. Distance scan (its Far mode): farther back so a bigger part fits. The app checks that the camera matches your pick and offers to switch when it does not.',parent=parent)
+    button.open_help(); card=parent._help_card
+    bounds=QFontMetrics(card.text.font()).boundingRect(QRect(0,0,316,1000),Qt.TextFlag.TextWordWrap,card.text.text())
+    assert bounds.height()<=card.text.height() and card.height()>154
+    parent.close()

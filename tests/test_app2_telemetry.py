@@ -1,3 +1,4 @@
+from PySide6.QtCore import QPoint, QRect
 """Motion stream tests use loopback only and an isolated settings file."""
 import os
 import tempfile
@@ -92,7 +93,7 @@ def test_panel_is_a_tab_page_with_stable_fields_and_no_second_window():
     app=_qapp()
     parent=QWidget(); parent.resize(1280,800)
     client=TelemetryClient(); panel=TelemetryPanel(parent,client); panel.resize(480,560)
-    parent.show(); panel.show(); app.processEvents()
+    parent.show(); panel.show(); panel.raw_toggle.setChecked(True); app.processEvents()      # the raw numbers sit behind a toggle
     sizes=[w.size() for row in panel.fields.values() for w in row]
     assert not panel.isWindow()
     with client._lock:
@@ -101,7 +102,7 @@ def test_panel_is_a_tab_page_with_stable_fields_and_no_second_window():
     panel.refresh(); app.processEvents()
     assert sizes==[w.size() for row in panel.fields.values() for w in row]
     for widget in (panel.age,panel.status,panel.connect_button,*[cell for row in panel.fields.values() for cell in row]):
-        assert panel.rect().contains(widget.geometry())
+        assert panel.rect().contains(QRect(widget.mapTo(panel, QPoint(0, 0)), widget.size()))     # in panel coordinates (the raw numbers sit in their own box)
     panel.toggle_connection(); assert panel.manual_off and client.snapshot()[0]=='Disconnected'
     panel.shutdown(); parent.close()
 
@@ -166,7 +167,7 @@ def test_motion_link_connects_by_itself_and_asks_once_when_nothing_answers(tmp_p
     for _ in range(50):
         app.processEvents(); time.sleep(.01)
         if asked: break
-    assert asked==[1] and 'Could not find' in panel.notice.text()
+    assert asked==[1] and 'Not found yet' in panel.notice.text()
     link._next=0.; answers.append(''); link.tick()
     for _ in range(50): app.processEvents(); time.sleep(.01)
     assert asked==[1]                                   # asks once per run

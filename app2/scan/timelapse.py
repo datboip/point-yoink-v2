@@ -108,13 +108,11 @@ class SidePlay:
         self.folder = folder; self.cache = os.path.join(folder, "cache")
         saved = fmt.read_side(folder)
         self.entries = saved[0] if saved else []
-        self.cal = read_calib(os.path.join(folder, "param", "Pl.bin"))
         from register import frame_size
         depths = [os.path.join(self.cache, fmt.frame_name(ps, idx) + ".dph") for ps, idx, _ in self.entries]
         depths = [path for path in depths if os.path.isfile(path)]
         self.size = frame_size(self.cache, depths) if depths else (fmt.W, fmt.H)
-        scale = self.size[0] / 800.0
-        self.cal = tuple(value * scale for value in self.cal)
+        self.cal = tuple(read_calib(os.path.join(folder, "param", "Pl.bin"), self.size))
         # (n, d, keep_above) of table_plane.json (fuse.py keeps x . n >= d + margin): the model view's Remove base cut
         self.plane = None; self.margin = LOW_MM; self.plane_source = None
         cached = None; self.final_surface = None; self.final_voxel_mm = None

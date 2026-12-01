@@ -37,3 +37,14 @@ def test_a_noisy_side_that_sits_on_the_others_is_not_flagged():
                                   9: {"alone": 0.193, "agree": 0.78, "points": 1000},      # a fifth of it lies where no side is: out
                                   10: {"alone": 0.03, "agree": 0.70, "points": 1000}})     # some alone and low agree: out
     assert flag_bad(res, base_n=1) == [10, 9]
+
+
+def test_a_noisy_scanner_keeps_every_side_of_a_good_line_up():
+    """A RANGE scan, 2026-11-29: a good 12-side line-up measured 39 to 79 % agree at 1 mm; the old fixed bar left out 3 sides."""
+    from scanner.side_agreement import flag_bad
+    got = {1: (79, 0.0), 4: (57, 0.1), 5: (55, 2.7), 6: (68, 0.0), 7: (64, 0.1), 8: (64, 0.0), 9: (57, 1.8), 10: (58, 6.9),
+           11: (49, 0.9), 12: (46, 1.4), 13: (50, 0.7), 14: (39, 1.6)}
+    res = {n: {"agree": a / 100, "alone": b / 100, "points": 1000} for n, (a, b) in got.items()}
+    assert flag_bad(res, base_n=8) == []
+    res[5] = {"agree": 0.20, "alone": 0.12, "points": 1000}                                    # one really off: still found
+    assert flag_bad(res, base_n=8) == [5]

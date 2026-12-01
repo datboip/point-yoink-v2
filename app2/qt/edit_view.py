@@ -372,12 +372,27 @@ class EditView(QOpenGLWidget):
     def select_loose(self, max_pct=5.0):
         """Select every floating piece: the pieces other than the biggest one that hold at most max_pct % of the faces.
         Returns (pieces, faces) selected, or None when this item is not a mesh."""
+        job = self.loose_job()
+        if job is None: return None
+        return self.apply_loose(job, job["work"](), max_pct)
+
+    def loose_job(self):
+        """The slow part of select_loose (the face graph) as a job that can run off the GUI thread: {"faces", "work"}."""
         import mesh_ops
         item = self.items.get(self.edit_key, {})
         if item.get("kind") != "mesh" or not self.tools_on: return None
-        faces = item["F"]
-        if self._face_graph_cache is None: self._face_graph_cache = mesh_ops.FaceGraph(faces)
-        _, inverse, counts = np.unique(self._face_graph_cache.components(), return_inverse=True, return_counts=True)
+        faces = item["F"]; cache = self._face_graph_cache
+        def work():
+            graph = cache if cache is not None else mesh_ops.FaceGraph(faces)
+            return graph, graph.components()
+        return {"faces": faces, "work": work}
+
+    def apply_loose(self, job, result, max_pct=5.0):
+        """Use a finished loose_job; None when the model changed meanwhile."""
+        item = self.items.get(self.edit_key, {})
+        if item.get("kind") != "mesh" or item.get("F") is not job["faces"] or not self.tools_on: return None
+        graph, comps = result; self._face_graph_cache = graph; faces = job["faces"]
+        _, inverse, counts = np.unique(comps, return_inverse=True, return_counts=True)
         loose = counts <= max(1, len(faces) * float(max_pct) / 100.0); loose[int(np.argmax(counts))] = False
         mask = loose[inverse]
         if self.gone is not None and len(self.gone) == len(mask): mask = mask & ~self.gone

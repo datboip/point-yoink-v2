@@ -57,7 +57,7 @@ class NullBed:
     def side_opened(self, side, saved): side.bed = None
     def side_loaded(self, side): pass
     def pass_started(self, side): pass
-    def before_step(self, side, d, irl, tracker, last): pass
+    def before_step(self, side, d, irl, tracker, last, t=None): pass
     def after_step(self, side, d, irl, r, T_mm): return [], None     # (log lines, why the pass must pause or None)
     def every10(self, side): return []
     def platter(self, side): return None

@@ -3,8 +3,10 @@
 alignment, or a plate nobody else saw) does not. Measured on the cleaned side meshes placed by the line-up, so it needs no scan frames.
 
 agreement(sides, root) -> {side n: {"alone": share with no other side within `near` mm, "agree": share within `close` mm of one, "points": n}}
-flag_bad(result, base_n) -> [side n] that clearly do not agree: alone > 5 %, or agree < 85 % with alone > 1 %; never the base side, at
-most a quarter of the sides. A side with almost nothing alone sits on the others everywhere (within 3 mm): a low agree there means it is
+flag_bad(result, base_n) -> [side n] that clearly do not agree, judged against the other sides of the same scan (a RANGE side is
+noisier than a MIRACO one, so a fixed bar threw out the 3 worst sides of every RANGE scan: 2026-11-29, all 12 sides of a good
+line-up had 39 to 79 % agree): agree 20 points under the sides' median with alone > 1 %, or alone > 8 % with agree under the median.
+Never the base side, at most a quarter of the sides. A side with almost nothing alone sits on the others everywhere (within 3 mm): a low agree there means it is
 noisier or scanned at another gain, not misplaced, so it stays in. Measured on the 12-side project: side 11 had 72 % agree and 10.4 %
 alone; every other side 91 to 100 % and 0 to 0.1 %. On the 10-side scan of 2026-10-06 YOLO left out sides at 68 to 83 % agree with
 0 % alone: they were fine, and the model lost their coverage."""
@@ -12,8 +14,8 @@ import os
 
 import numpy as np
 
-AGREE_MIN = 0.85
-ALONE_MAX = 0.05
+AGREE_GAP = 0.20                                    # this far under the median side's agree, with some of it alone: misplaced
+ALONE_MAX = 0.08                                    # this much where no other side is, and below the median: misplaced
 ALONE_SOME = 0.01                                   # under this, a side is on the others everywhere: a low agree is noise, not a bad placement
 
 
@@ -42,6 +44,8 @@ def agreement_of_points(pts, near=3.0, close=1.0):
 
 def flag_bad(result, base_n=None):
     if len(result) < 4: return []                                  # too few sides to say which one is the odd one
-    bad = [(r["agree"], n) for n, r in result.items() if n != base_n and (r["alone"] > ALONE_MAX or (r["agree"] < AGREE_MIN and r["alone"] > ALONE_SOME))]
+    med = float(np.median([r["agree"] for r in result.values()]))
+    bad = [(r["agree"], n) for n, r in result.items() if n != base_n and ((r["alone"] > ALONE_MAX and r["agree"] < med)
+           or (r["agree"] < med - AGREE_GAP and r["alone"] > ALONE_SOME))]
     bad.sort()
     return [n for _a, n in bad[:max(1, len(result) // 4)]]

@@ -9,7 +9,15 @@ from track import REGISTRATION_MIN_POINTS
 
 def profiles(mode):return json.loads(Path(__file__).with_name('surface_profiles.json').read_text())[mode]
 
-def preset(mode,name):return dict(profiles(mode)['presets'][name])
+def preset(mode,name,model="miraco"):
+    """The Surface preset's starting settings. The gains in surface_profiles.json were measured on a MIRACO; a RANGE
+    has its own 15 brightness steps (range_device.BRIGHTNESS), where the MIRACO's Sprayed gain of 1 is a quarter of the
+    exposure and leaves sprayed parts patchy (2026-11-27), so a RANGE takes its step from RANGE_STEP."""
+    value=dict(profiles(mode)['presets'][name])
+    if model=="range":value['gain']=RANGE_STEP[name]
+    return value
+
+RANGE_STEP=dict(Normal=3,Dark=5,Shiny=2,Sprayed=3)       # the user, live on a sprayed part 2026-11-28: 3 is good, 1 and 2 too dim even sprayed
 
 def hint(depth,ir,scene,color_missing=None):
     mask=scene.get('mask')

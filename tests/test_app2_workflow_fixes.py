@@ -160,7 +160,7 @@ def test_calibration_comes_from_the_project_when_the_default_is_missing(tmp_path
     assert find_param(None, None, str(tmp_path), fallback=missing) == os.path.join(side, "param")     # a new project: the newest side's
     empty = tmp_path / "empty-root"; empty.mkdir()
     assert find_param(None, None, str(empty), fallback=missing) is None
-    assert "no camera files yet" in NO_CALIBRATION and "Small part" in NO_CALIBRATION   # the text was rewritten with the device steps (2026-10-24)
+    assert "no camera files yet" in NO_CALIBRATION and "Up close" in NO_CALIBRATION   # the text was rewritten with the device steps (2026-10-24)
 
 
 def test_build_stays_usable_without_a_scanner_and_says_why_when_the_session_stopped(window, tmp_path):
@@ -273,7 +273,7 @@ def test_no_sides_no_rebuild_bar_and_a_reason(window, tmp_path):
     assert b.off_note.isVisible() and b.off_note.text().startswith("No sides yet")
     assert b._stage_sub("raw") == "0 sides, 0 frames"
     win.engines[p].raw = 1; b.host.status(); pump(lambda: b.onetap.isEnabled(), 5)
-    assert b._stage_sub("raw") == "1 side, 10 frames" and b._stage_sub("lineup").startswith("1 side in")
+    assert b._stage_sub("raw") == "1 side, 10 frames" and b._stage_sub("lineup").replace("\u00a0", " ").startswith("1 side in")
 
 
 # ------------------------------------------------------------------------------------------------ 8: YOLO Yoink

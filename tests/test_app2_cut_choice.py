@@ -112,6 +112,17 @@ def test_auto_and_keep_cut_at_once_manual_waits_for_the_spots(app):
 def test_engine_warnings_read_plainly():
     w = W.plain_warning
     assert w("Side 1: the base plane found runs through the part (it would remove 53% of the side), so this side was left uncut.").startswith("Side 1: Auto could not find the base")
-    assert w("plate top rejected (turntable reference is not a broad flat layer); used Auto") == "No plate found under the part, so the turntable was used instead."
+    assert w("plate top rejected (turntable reference is not a broad flat layer); used Auto") == "No plate or riser was found under the part. That is normal when the part stands on the turntable itself."
     assert w("Side 8: its base plane was ignored for placing. 3 of its 3 good fits run through it, so it is probably not the real base.").startswith("Side 8: its base looked wrong")
     assert w("something new") == "something new"                                  # no plain version: the engine's own words
+
+
+def test_the_build_log_names_steps_the_way_the_build_page_does():
+    """The Scan page's own build card showed "Side 7 platter" and "Side 6 keep" (2026-11-23)."""
+    from app2.qt import build_words as W
+    assert W.plain_step({"id": "side.platter@x", "n": 7}) == "Side 7: Cut base"
+    assert W.plain_step({"id": "side.keep@x", "n": 6}) == "Side 6: Isolation"
+    assert W.plain_step({"id": "side.fuse@x", "n": 7}) == "Side 7: Fusion"
+    assert W.plain_step({"id": "lineup.pairs"}) == "Line-up: matching the sides"
+    assert W.plain_step({"id": "fused.plus#default-2", "tool": "isolation"}) == "Isolation"
+    assert W.plain_step({"id": "something.new"}) == ""

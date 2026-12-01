@@ -14,7 +14,11 @@ class LiveBuildSession:
         self._live_fields={};self._live_recent=None
         try:                                                  # the saved Surface's Auto gain bounds and rule apply from the start, not only after a click
             from app2.scan.surface import preset
-            self._apply_auto_gain_rule(preset(getattr(self,'scan_mode','near'),self.surface_name))
+            value=preset(getattr(self,'scan_mode','near'),self.surface_name,getattr(getattr(self,'cfg',None),'model','miraco'))
+            self._apply_auto_gain_rule(value)
+            lo,hi=value['auto_gain_bounds']                   # a saved gain outside them (9 on a sprayed Large part) starts inside
+            if getattr(self,'auto_gain',False) and isinstance(getattr(self,'gain',None),int) and not lo<=self.gain<=hi:
+                self.gain=min(max(self.gain,lo),hi)
         except (KeyError,OSError,ValueError,AttributeError):pass
     def _apply_auto_gain_rule(self,value):
         ag=getattr(self,'autogain',None)
@@ -51,7 +55,7 @@ class LiveBuildSession:
     def _set_surface(self,name):
         if name not in ('Normal','Dark','Shiny','Sprayed') or self.recording or self.busy or self.building:return
         from app2.scan.surface import preset
-        value=preset(self.scan_mode,name);self.surface_name=name;self.surface_start=value
+        value=preset(self.scan_mode,name,self.cfg.model);self.surface_name=name;self.surface_start=value
         self._set(who='the Surface preset %s'%name,gain=value['gain']);self.autogain.reset();
         if self.picked is not None:
             self.picked.scan_profile['surface_start']=value
@@ -231,7 +235,8 @@ class LiveBuildSession:
         if value and value.get('angle_deg') is not None and self.picked is not None:
             profile=getattr(self.picked,'scan_profile',{})
             if self.recording and 'start_angle_deg' not in profile:profile['start_angle_deg']=value['angle_deg'];profile['start_angle_source']=value['source']
-        if self.picked is not None:self._emit_turn(self.picked)
+        # at most 3 a second: on every frame of a RANGE (10 a second) the ring's walk over the side's frames slowed the scan itself
+        if self.picked is not None:self._emit_turn(self.picked,every_frame=True,hold=.3)
         else:
             self._emit('turn',dict(deg=None,coverage=dict(levels=[],degrees=None,live_angle_deg=None if value is None else value.get('angle_deg'),bed_seen=bool(value and value.get('bed_seen')),start_angle_deg=0 if getattr(model,'rim_markers',None) else None)))
     def _live_state(self):

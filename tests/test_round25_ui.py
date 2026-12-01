@@ -57,7 +57,7 @@ def test_measured_zones_live_support_and_old_internal_keys(page):
     assert b.zone_at(900)=='too far' and b.cut==(100,450)
     assert len(set(COLORS[z['state']] for z in b.guide['zones']))>1
     assert [p.controls.scan_mode.itemData(i) for i in range(2)]==['near','far']
-    assert [p.controls.scan_mode.itemText(i) for i in range(2)]==['Small part','Large part']
+    assert [p.controls.scan_mode.itemText(i) for i in range(2)]==['Up close','Distance scan']
     assert p.controls.range.guide is None
 
 
@@ -72,7 +72,7 @@ def test_calibration_chooser_is_setup_only_until_problem(page):
 def test_mismatch_button_explains_and_dispatches_fix_without_capture(page):
     app,p,path=page;s=scene_state(path);s.scan_mode='far';s.mode_evidence=dict(mode='near');s.calibration_error='Frames match Small part.'
     calls=[];p.session=NS(switch_camera_match=lambda:calls.append('fix'),go=lambda:calls.append('capture'))
-    p.on_state(s);settle(app,p);assert p.go.text_now()=='Use Small part' and p.go.isEnabled()
+    p.on_state(s);settle(app,p);assert p.go.text_now()=='Use Up close' and p.go.isEnabled()
     assert p.go.property('kind')=='pause'
     assert p.go.title.fontMetrics().horizontalAdvance(p.go.text_now())<=p.go.title.width()
     p.go.click();assert calls==['fix']

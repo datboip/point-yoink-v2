@@ -56,3 +56,16 @@ def test_switching_simple_and_advanced_moves_nothing(tmp_path, size):
         assert where() == simple
     finally:
         w.close()
+
+
+@pytest.mark.simple_level
+def test_a_range_gets_the_ir_gain_row_but_not_auto_gain_the_light_or_the_camera_modes(tmp_path):
+    from types import SimpleNamespace
+    app = QApplication.instance() or QApplication([])
+    settings.save(ui_level='Advanced')
+    p = ScanPage(SessionBridge(), False); p.resize(1920, 1000); p.show(); p.on_state(scene_state(tmp_path)); settle(app, p)
+    p.session = SimpleNamespace(cfg=SimpleNamespace(model='range')); ui_level.apply(p, 'Advanced'); settle(app, p)
+    c = p.controls
+    assert c.gain_row.isVisible() and c.range_row.isVisible()
+    for hidden in (c.led, c.scan_mode, c.light_during_scans, c.auto_gain): assert not hidden.isVisible()
+    settings.save(ui_level=None)

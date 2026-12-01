@@ -88,19 +88,38 @@ def parse_set_spec(spec):
     deletes = json.load(open(parts[4])) if len(parts) > 4 and parts[4] else None
     return parts[0], parts[1], T, plane, deletes
 
-def read_calib(path):
-    v = struct.unpack("<10f", open(path, "rb").read())
-    return v[1], v[5], v[3], v[6]            # fx, fy, cx, cy
+KNOWN_SIZES = ((800, 600), (400, 300), (640, 400), (640, 480), (1280, 800), (320, 240))   # depth frame sizes, for the file-size guess
+
+
+def calib_size(raw):
+    """The frame size a Pl.bin / Prgb.bin was made for: its first four bytes (two uint16). The MIRACO writes 800x600, the
+    RANGE 640x400. A file without a usable size counts as 800x600."""
+    try: w, h = struct.unpack_from("<HH", raw)
+    except struct.error: return 800, 600
+    return (w, h) if 16 <= w <= 8192 and 16 <= h <= 8192 else (800, 600)
+
+
+def read_calib(path, size=None):
+    """fx, fy, cx, cy of the depth camera. With `size` (W, H of the depth frames in use) the values are scaled from the
+    size the file was made for to that width; without it they are the file's own values."""
+    raw = open(path, "rb").read(); v = struct.unpack("<10f", raw)
+    cal = v[1], v[5], v[3], v[6]             # fx, fy, cx, cy
+    if size is None: return cal
+    k = size[0] / float(calib_size(raw)[0])
+    return tuple(c * k for c in cal) if k != 1.0 else cal
 
 def read_rgb_calib(param_dir):
-    """The color camera of this scanner, from its own calibration folder: K (3x3, Prgb.bin at 800x600) and the depth to
-    color camera transform R (3x3), T (mm) (LC_RT.bin). None when either file is missing or short."""
+    """The color camera of this scanner, from its own calibration folder: K (3x3, for an 800x600 picture) and the depth to
+    color camera transform R (3x3), T (mm) (LC_RT.bin). None when either file is missing or short. A Prgb.bin made for
+    another size (the RANGE writes 640x400) is scaled to 800x600 here, the size every reader of K scales from."""
     import numpy as np
     try:
-        k = struct.unpack("<10f", open(os.path.join(param_dir, "Prgb.bin"), "rb").read(40))
+        raw = open(os.path.join(param_dir, "Prgb.bin"), "rb").read(40); k = struct.unpack("<10f", raw)
         rt = struct.unpack("<12f", open(os.path.join(param_dir, "LC_RT.bin"), "rb").read(48))
     except (OSError, struct.error): return None
-    return np.array(k[1:10]).reshape(3, 3), np.array(rt[:9]).reshape(3, 3), np.array(rt[9:12])
+    K = np.array(k[1:10]).reshape(3, 3); w, h = calib_size(raw)
+    if (w, h) != (800, 600): K[0] *= 800.0 / w; K[1] *= 600.0 / h
+    return K, np.array(rt[:9]).reshape(3, 3), np.array(rt[9:12])
 
 def read_pose(path):
     import numpy as np
@@ -455,6 +474,8 @@ def main():
     ap.add_argument("--trunc", type=float, default=3.0, help="truncation band in voxels (wider merges nearby double surfaces, narrower keeps thin sheets)")
     ap.add_argument("--filter", type=float, default=3.0, help="per-frame clean-up: drop depth pixels at jumps bigger than this many mm and at grazing view angles (0 = off; the scanner does this)")
     ap.add_argument("--set-max-frames", type=int, default=0, help="with several --set: use at most this many frames of each, evenly spread (0 = all). A long set otherwise outvotes the rest: a side of 790 frames, seeing a thin lip edge-on, erased it where 250-frame sides had seen it")
+    ap.add_argument("--range-filter", type=float, default=3.0, help="RANGE frames (640x400) with --filter 0: use this --filter (0 = never)")
+    ap.add_argument("--range-grazing", type=float, default=65.0, help="RANGE frames: drop pixels seen more edge-on than this (deg)")
     ap.add_argument("--grazing", type=float, default=80.0, help="with --filter: drop pixels whose surface tilts more than this many degrees from the view ray")
     # --mode plus (see fuse_plus above); every --plus-* flag is ignored by the classic mode
     ap.add_argument("--mode", default="classic", choices=("classic", "plus"), help="classic: today's TSDF (default); plus: the bake-off's tsdf_plus (sum accumulators, side-gated field smoothing)")
@@ -491,7 +512,7 @@ def main():
             if w and h: return w, h
         except Exception: pass
         px = os.path.getsize(dphs[0]) // 2
-        for w, h in ((800, 600), (400, 300), (640, 480), (1280, 800), (320, 240)):
+        for w, h in KNOWN_SIZES:
             if w * h == px: return w, h
         return a.width, a.height
     for frames, calib, T, P, deletes in sets:
@@ -509,12 +530,16 @@ def main():
         if a.poses != "none" and os.path.exists(pose_path):
             try: gp = read_global_poses(pose_path); own = os.path.basename(pose_path) == "pointyoink_register_pose.pose"
             except Exception as e: emit("warn", msg="global poses unreadable: %r" % (e,)); gp = {}
-        cal = read_calib(calib)
-        if Wf != 800:                                    # Pl.bin is for the 800x600 frames; scale it for the other sizes
-            k = Wf / 800.0; cal = (cal[0] * k, cal[1] * k, cal[2] * k, cal[3] * k)
+        cal = read_calib(calib, (Wf, Hf))                # Pl.bin says which frame size it is for; scaled for the other sizes
         emit("frames", count=len(dphs), global_poses=len(gp), set=os.path.basename(os.path.dirname(frames)), size="%dx%d" % (Wf, Hf))
         jobs += [(d, gp, T, cal, P, (Wf, Hf), own, deletes) for d in dphs]
     dphs = [j[0] for j in jobs]
+    if a.range_filter > 0 and a.filter <= 0 and jobs and all(j[5] == (640, 400) for j in jobs):
+        # A RANGE sees a surface edge-on as ridged stripes, a little off in depth from the other views: kept, they leave
+        # streaks and doubled layers on flat faces. On the 12-side tray (2026-11-29) this cut the roughness 40 % (p90 0.39 to
+        # 0.22 mm) and dropped the loose flaps. MIRACO frames are not touched (the filter softened a recess on them).
+        a.filter = a.range_filter; a.grazing = min(a.grazing, a.range_grazing)
+        emit("note", msg="RANGE scan: dropping depth jumps over %g mm and pixels seen more edge-on than %g deg" % (a.filter, a.grazing))
     from scanner.color_frames import enabled as color_enabled
     use_color=color_enabled(sets,a.color)
     fuse_color=False      # the volume fuses gray; paint() colors the extracted mesh from the photos (it replaced the fused color anyway)

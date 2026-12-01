@@ -115,3 +115,46 @@ def test_cropped_color_bed_does_not_certify_the_whole_map():
     assert not l._full_color_view((K,np.eye(3),np.zeros(3)),(600,800,3))
     l.radius_mm=None
     assert not l._full_color_view((K,np.eye(3),np.zeros(3)),(600,800,3))
+
+
+def test_far_scan_looks_at_the_dots_at_most_every_rest(monkeypatch):
+    # a RANGE delivers 10 frames a second: a full dot search on each one left 4 a second for the side (2026-11-23)
+    from app2.scan import bed_adapter
+    from app2.scan.bed_adapter import ScannerBed, SideState
+    looks=[]
+    sb=NS(bed=object(),hint_pose=lambda *a:looks.append(1))
+    st=SideState(sb);side=NS(ps=0,idx=5,bed=st,scan_profile={'mode':'far'})
+    tracker=NS(hint=lambda *a,**k:None);bed=ScannerBed.__new__(ScannerBed);bed.cal=None;ok=dict(ok=True);rest=bed_adapter.HINT_REST_S
+    for t in (10.0,10.1,10.2,10.0+rest,10.1+rest):bed.before_step(side,None,None,tracker,ok,t)
+    assert len(looks)==2
+    bed.before_step(side,None,None,tracker,dict(ok=False),10.15+rest);assert len(looks)==3      # a lost frame: at once
+    bed.before_step(side,None,None,tracker,ok);assert len(looks)==4                              # no time given: no pacing
+
+
+def test_a_bed_opened_again_after_a_close_can_learn(tmp_path):
+    # a change of camera files closes the bed and opens it again: Learn bed then did nothing, silently (2026-11-23)
+    from app2.scan.bed_adapter import ScannerBed
+    project=tmp_path/'p';project.mkdir();param=tmp_path/'param';param.mkdir()
+    bed=ScannerBed();bed.open(str(project),str(param),None,print)
+    try:
+        bed.close();assert bed.closing and bed.color_observer.closed
+        bed.open(str(project),str(param),None,print)
+        assert not bed.closing and not bed.closed and not bed.color_observer.closed
+        assert 'Learn bed' in bed.learn_toggle(5,False) and bed.learning
+    finally:bed.learner=None;bed.close()
+
+
+def test_the_live_model_is_sent_at_a_pace_and_slower_when_behind():
+    from app2.scan.session import ScanSession
+    s=ScanSession.__new__(ScanSession)
+    assert [s._cloud_due(t) for t in (10.,10.3,10.7,11.7,12.7)]==[True,False,True,True,True]      # a MIRACO's one a second: all sent
+    s._backlog=10
+    assert [s._cloud_due(t) for t in (13.,14.,14.7,15.)]==[False,False,True,False]                # frames wait: 2 s apart
+
+
+def test_a_paced_out_cloud_does_not_fall_back_to_the_picture_view():
+    # 2026-11-23: a skipped cloud drew the flat picture instead, and the live view flipped between the two
+    import inspect
+    from app2.scan.session import ScanSession
+    src=inspect.getsource(ScanSession._record)
+    assert "if self.gl and self._cloud_due" not in src and "if self._cloud_due(t): self._emit_cloud(sd)" in src

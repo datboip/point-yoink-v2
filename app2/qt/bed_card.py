@@ -7,6 +7,7 @@ ui_model.bed_card: how many dots and when they were learned, that a provisional 
 only), that none is learned yet, a flat bed with no dots, or how far Learn bed has got (with an arc round the rim).
 Clicking it shows the same picture big over the model panel (BedView); the page decides when that may happen. Both
 draw from the session's BedInfo (dots in the platter plane, mm) only."""
+import numpy as np
 from PySide6.QtCore import Qt, QRectF, QPointF, Signal
 from PySide6.QtGui import QPainter, QPainterPath, QPen, QColor, QFont, QFontMetrics, QPolygonF
 from PySide6.QtWidgets import QWidget, QFrame, QLabel, QHBoxLayout, QVBoxLayout, QSizePolicy, QComboBox
@@ -47,9 +48,11 @@ def draw_bed(p, r, info, deg=None, big=False):
     if deg is not None:
         arc = QPen(qc("accent"), 4 if big else 2.5); arc.setCapStyle(Qt.PenCapStyle.RoundCap)
         p.setPen(arc); p.setBrush(Qt.BrushStyle.NoBrush); p.drawArc(disc, 90 * 16, -int(deg * 16))     # clockwise from the top
-        return
+        # the dots found so far show while learning too (they only showed once it was done, user 2026-11-28)
     if info is None: return
-    s = R / max(1.0, info.radius)
+    dots = list(getattr(info, "dots", []) or [])
+    far = max([np.hypot(x, y) for x, y in dots] or [0.0]) + (info.dot_mm or 8.0)
+    s = R / max(1.0, info.radius if deg is None else max(info.radius, far))
     rd = max(1.6 if not big else 3.0, (info.dot_mm or 8.0) / 2 * s)
     if big:                                                        # the platter's centre, faint
         p.setPen(QPen(qc("ink3"), 1)); k = 6

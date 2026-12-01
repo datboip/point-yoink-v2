@@ -189,8 +189,8 @@ def test_strong_current_marker_quality_anchors_only_supported_native_hint():
     host=TrackerHost((1,1,0,0),1,1,factory=lambda *a:HintReceiver(),release=lambda:None);host.new(NS(scan_profile={'mode':'near'}))
     quality=dict(inliers=13,runner_up=3,rms_mm=.3,span_mm=50.)
     host.marker_hint(np.eye(4),quality)
-    assert host.trk._marker_anchor and np.isclose(host.trk._guard[1],.9)
-    assert np.isclose(host.trk._guard[2],np.degrees(np.arctan2(.9,50.)))
+    assert host.trk._marker_anchor and np.isclose(host.trk._guard[1],4.0)   # never under HINT_GUARD_MIN_MM (2026-11-30)
+    assert np.isclose(host.trk._guard[2],np.degrees(np.arctan2(4.0,50.)))   # from the 4 mm floor
     for bad in [dict(quality,inliers=4),dict(quality,runner_up=8),dict(quality,rms_mm=float('nan'))]:
         host.marker_hint(np.eye(4),bad);assert not host.trk._marker_anchor
 
@@ -230,3 +230,13 @@ def test_turntable_orbit_constraint_is_installed_in_small_part_mode_too():
     host=TrackerHost((1,1,0,0),1,1,factory=Fake,release=lambda:None);host.new(NS(scan_profile={'mode':'near'},motion_calibration=None))
     host.step(np.ones((1,1)))
     assert isinstance(host.trk.pose_constraint,TurntableOrbit)
+
+
+def test_motion_hints_reach_the_tracker_only_with_a_motion_calibration():
+    # 2026-11-29: uncalibrated Wi-Fi motion made Large part sides wobble 20-40x more
+    from types import SimpleNamespace as NS
+    from app2.scan.session import ScanSession
+    s=ScanSession.__new__(ScanSession)
+    s.cfg=NS(motion_calibration=None); assert not s._motion_calibrated()
+    s.cfg=NS(motion_calibration={}); assert not s._motion_calibrated()
+    s.cfg=NS(motion_calibration={'received_to_depth_offset_s':0.0}); assert s._motion_calibrated()

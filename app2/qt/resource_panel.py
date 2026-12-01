@@ -47,7 +47,7 @@ class ResourcePanel(QDialog):
             # One panel for the scanner: use and limits, and the Wi-Fi motion stream beside it (View > Scanner motion opens the second tab)
             self.tabs=QTabWidget();self.tabs.addTab(self.body_scroll,'Use and limits');outer.addWidget(self.tabs,1)
             motion=getattr(parent,'motion_panel',None)
-            if isinstance(motion,QWidget):
+            if isinstance(motion,QWidget) and getattr(parent,'has_motion',lambda:True)():   # no Motion tab for a scanner without Wi-Fi
                 self.motion_tab=motion;scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setFrameShape(QScrollArea.Shape.NoFrame)
                 scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff);scroll.setWidget(motion);motion.show()
                 self.tabs.addTab(scroll,'Motion')
@@ -106,7 +106,8 @@ class ResourcePanel(QDialog):
         if not usable:self.gpu_note.setText('Builds run on the CPU.')
 
     def showEvent(self,event):
-        super().showEvent(event); QTimer.singleShot(0,self.fit_window)
+        super().showEvent(event)
+        if not getattr(self,'_fitted',False):QTimer.singleShot(0,self.fit_window)     # once: fitted before showing, it does not move again
 
     def fit_window(self):
         parent=self.parentWidget()
@@ -114,7 +115,7 @@ class ResourcePanel(QDialog):
         available=QRect(parent.mapToGlobal(QPoint(0,0)),parent.size()).adjusted(12,12,-12,-12)
         if self.screen() is not None:available=available.intersected(self.screen().availableGeometry().adjusted(12,12,-12,-12))
         self.resize(min(self.size_wanted[0],available.width()),min(self.size_wanted[1],available.height()))
-        self.move(available.center()-self.rect().center())
+        self.move(available.center()-self.rect().center());self._fitted=True
 
     def update_mode(self):
         automatic=self.mode.currentData()=='auto'
@@ -206,7 +207,7 @@ class ResourcePanel(QDialog):
         line+='\nMotion: '+status+('; %d packets'%count if sample is not None else '')
         self.accounting.setText(line);self.graph.floor=6.;self.graph.unit=' fps';self.graph.show();self.legend.show();self.average.hide()
         self._rates=getattr(self,'_rates',[])+([max(0,fps)] if fps is not None else [])
-        self._rates=self._rates[-120:];self.graph.series=[(self._rates,'#4a9dff')];self.graph.update();self.legend.setText('Camera frames per second over the last two minutes. In PC mode about 3 is normal; a drop to 0 means the scanner stopped sending pictures.')
+        self._rates=self._rates[-120:];self.graph.series=[(self._rates,'#4a9dff')];self.graph.update();self.legend.setText('Camera frames per second over the last two minutes. %s a drop to 0 means the scanner stopped sending pictures.'%('About 10 is normal;' if getattr(source,'model',None)=='range' else 'In PC mode about 3 is normal;'))
 
     def show_tab(self,name):
         if self.tabs is None:return

@@ -203,8 +203,7 @@ def main():
     ap.add_argument("--every", type=int, default=1); ap.add_argument("--width", type=int, default=800); ap.add_argument("--height", type=int, default=600)
     a = ap.parse_args()
     cache = os.path.join(a.scan, "cache")
-    cal = read_calib(os.path.join(a.scan, "param", "Pl.bin"))
-    if a.width != 800: cal = tuple(c * a.width / 800.0 for c in cal)
+    cal = read_calib(os.path.join(a.scan, "param", "Pl.bin"), (a.width, a.height))
     gp = read_global_poses(os.path.join(cache, "pointyoink_register_pose.pose"))
     sp = SidePlane()
     for p in sorted(glob.glob(os.path.join(cache, "*.dph")))[::max(1, a.every)]:

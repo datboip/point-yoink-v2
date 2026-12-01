@@ -143,5 +143,66 @@
       }
     },
     "note": "Observed depth fill is not a precision guarantee. Unobserved distances stay unmeasured. Current usable depth is never called too far from a specification alone."
+  },
+  "range": {
+    "version": 1,
+    "source_kind": "one lab build comparison",
+    "source": "Revopoint RANGE turntable recording, 2026-11-15: with these values the staged build matched the lab surface within 2 mm; the MIRACO defaults left holes",
+    "frame_size": [
+      640,
+      400
+    ],
+    "controls": {
+      "gain": 9
+    },
+    "scan": {
+      "mode": "far",
+      "near": 300,
+      "far": 1000,
+      "voxel_mm": 1.0,
+      "hardware_switch": false,
+      "build": {
+        "fused.point_distance": 1.0,
+        "fused.points.step": 1,
+        "meshed.poisson.trim": 1.5,
+        "fused.plus.trunc_mm": 3.0,
+        "fused.plus.smooth_mm": 0.8,
+        "fused.ops.match_cleaned_sides": {"distance_mm": 3.0, "loose_min_sides": 2}
+      }
+    },
+    "note": "Two parts gave good scans: one at 560 to 840 mm (2026-11-15) and one at 325 to 340 mm (2026-11-23, IR gain step 9). Other distances and surfaces are unmeasured.",
+    "modes": {
+      "far": {
+        "source_kind": "working range, not measured yet",
+        "observed_distance_mm": [
+          300,
+          1000
+        ],
+        "fill_quartiles": [
+          0.4,
+          0.6,
+          0.8
+        ],
+        "zones": [],
+        "distance_bands": [
+          {
+            "lo": 300,
+            "hi": 430,
+            "state": "usable depth"
+          },
+          {
+            "lo": 430,
+            "hi": 530,
+            "state": "strong depth"
+          },
+          {
+            "lo": 530,
+            "hi": 650,
+            "state": "usable depth"
+          }
+        ],
+        "note": "2026-11-28, one sprayed part about 8 in long on the big turntable, full turns: 430 mm 0% lost (cleanest), 580 mm 0.9%, 630 mm 0.2%, 690 mm 1.7-2.0% and a doubled part. A first band, not a calibration; redo with a fixed target. The fill levels are still placeholders."
+      }
+    }
   }
 }

@@ -25,3 +25,24 @@ def _send(command, node="/dev/video0"):
 
 def set_fill_led(on):
     _send(led_command(on))
+
+
+# What RevoScan sends when it starts a MIRACO in PC mode (2026-11-25, read off its USB traffic). Without it the depth stream
+# runs at 3 fps and drops anything closer than about 30 cm; with it 7 to 11 fps (faster with more of the view lit) and
+# depth from 10 cm. The settings last until the scanner restarts, so they go out on every connection. 0x707 is the
+# scanner's own depth window in mm (RevoScan's 300 800 cut close parts off): 100 is about as close as it sees, and the
+# far end is the app's live depth limit. Small part / Large part then pick their range inside it, in software.
+START_SEQUENCE = ("0x903 16", "0x910 7000", "0x911 5000", "0x904 0", "0x702 800 600", "0x481 1", "0x911 5000", "0xa05 3",
+                  "0x481 1", "0x707 %d %d", "0x705 10", "0x903 16", "0xa04 0", "0x70a 1 1")
+NEAR_MM = 100
+
+
+def start_commands(far_mm):
+    return ["echo s %s >/dev/rk_preisp" % (c % (NEAR_MM, int(far_mm)) if "%" in c else c) for c in START_SEQUENCE]
+
+
+def send_start(far_mm, node="/dev/video0", pause=0.05):
+    """The start sequence, 50 ms apart as RevoScan sends it. RevoScan also resets the scanner first (selector 8); that
+    stops depth for about 9 s and made no difference on the PC (7.2 fps without it, 7.3 with), so it is left out."""
+    import time
+    for c in start_commands(far_mm): _send(c, node); time.sleep(pause)

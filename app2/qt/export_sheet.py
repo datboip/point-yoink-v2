@@ -10,7 +10,7 @@ from app2.qt.widgets import button, StableLabel, Scrim
 from app2.qt.tool_panel import big_button
 from app2.qt import build_words as W
 
-WIDTH, HEIGHT = 520, 450
+WIDTH, HEIGHT = 520, 490                 # room for the watertight warning on its own lines and its button under it
 
 
 class ExportDialog(QFrame):
@@ -44,7 +44,7 @@ class ExportDialog(QFrame):
         self.closed = StableLabel("", 2, alts=[E["closed_no"].format(n=888888), E["closed_ok"]], grow=True); self.closed.setFont(ui_font(13, QFont.Weight.DemiBold))
         self.watertight_b = button(E["make_watertight"], "build"); self.watertight_b.setFixedHeight(30); self.watertight_b.hide()
         self.watertight_b.clicked.connect(self.watertight.emit)
-        closed.addWidget(self.closed, 1); closed.addWidget(self.watertight_b, 0, Qt.AlignmentFlag.AlignTop); v.addLayout(closed)
+        v.addWidget(self.closed); closed.addWidget(self.watertight_b); closed.addStretch(1); v.addLayout(closed)   # the warning gets the full width, the fix button under it
         self.est = None; self.scan_bytes = None
         self.zip.toggled.connect(lambda _on: self._refresh_file())
         v.addStretch(1)

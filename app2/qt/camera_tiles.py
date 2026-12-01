@@ -71,7 +71,7 @@ class MarksPopup(QFrame):
         self.color_angle.toggled.connect(lambda on:prefs.set_option('color_angle',on))
         layout.addWidget(self.color_angle)
         self.smooth_color=QCheckBox('Smooth color (runs ahead of depth)')
-        self.smooth_color.setToolTip('Off: the color picture and the big view update with the depth frames, so the depth dots sit on the right pixels. On: color runs at its own 26 fps and the dots can trail it.')
+        self.smooth_color.setToolTip('Off: the color picture and the big view update with the depth frames, so the depth dots sit on the right pixels. On: color runs at its own speed and the dots can trail it.')
         self.smooth_color.toggled.connect(lambda on:prefs.set_option('smooth_color',on))
         layout.addWidget(self.smooth_color)
         self.ir_refine=QCheckBox('Refine Both alignment')
@@ -113,7 +113,11 @@ class CameraHeader(QWidget):
         self.tile = tile
         self.setObjectName('CameraHeader')
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground,True)
-        self.setStyleSheet('#CameraHeader {background:#20262e;color:#e7edf5;} QToolButton {background:#29323d;color:#e7edf5;border:1px solid #46515e;border-radius:4px;padding:0.18em;} QToolButton:focus {border-color:#e7edf5;}')
+        # the header's top corners follow the tile's rounded corners inside the ring: square, they covered the ring's
+        # round top corners and the frame looked square on top and round below (user, 2026-11-28)
+        from app2.qt.widgets import RING_WIDTH
+        corner = max(0, int(getattr(tile, 'radius', 10)) - RING_WIDTH)
+        self.setStyleSheet(('#CameraHeader {background:#20262e;color:#e7edf5;border-top-left-radius:%dpx;border-top-right-radius:%dpx;} ' % (corner, corner)) + 'QToolButton {background:#29323d;color:#e7edf5;border:1px solid #46515e;border-radius:4px;padding:0.18em;} QToolButton:focus {border-color:#e7edf5;}')
         self.row = QHBoxLayout(self)
         gap = max(1, self.fontMetrics().lineSpacing()//8)
         side = max(gap, self.fontMetrics().lineSpacing()//3)     # the name and fps sat on the tile edge
@@ -173,7 +177,7 @@ class CameraHeader(QWidget):
     def adapt(self, width):
         # Full controls are used whenever their measured hints fit.
         if self.ir is not None:self.ir.abbreviate(False)
-        self.name.setText(self.kind)
+        self.name.setText(self.kind);self.name.show();self.rate.show()
         if hasattr(self,'marks'):self.marks.setText('Show marks')
         if self.turn is not None:
             self.turn.short=True
@@ -189,6 +193,11 @@ class CameraHeader(QWidget):
             self.name.setText(self.kind[:1])
             if self.ir is not None:self.ir.abbreviate(True)
             if hasattr(self,'marks'):self.marks.setText('M')
+            self.refresh()
+            # still too narrow (a RANGE's tall IR tile at 1366 wide: the picker's buttons ran over each other): the
+            # one-letter name goes (the picker's buttons say which camera it is), then the frame rate
+            if self.ir is not None and self.row.sizeHint().width() > width:self.name.hide()
+            if self.row.sizeHint().width() > width:self.rate.hide()
         self.refresh()
         height = max(self.max_button.sizeHint().height(), self.fontMetrics().lineSpacing()) + self.row.contentsMargins().top()+self.row.contentsMargins().bottom()
         from app2.qt.widgets import RING_WIDTH   # inside the state ring, so its top edge stays visible

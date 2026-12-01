@@ -61,7 +61,7 @@ def test_side_card_keeps_saved_distance_mode_visible(app):
     c = SideCard()
     try:
         c.set_info(dict(no=1, name='side', frames=12, lost=0, picked=True, scan_mode='far'), None)
-        assert c.scan_mode.text() == 'Large part' and not c.scan_mode.isHidden()
+        assert c.scan_mode.text() == 'Distance scan' and not c.scan_mode.isHidden()
         c.set_info(dict(no=1, name='side', frames=12, lost=0, picked=True), None)
         assert c.scan_mode.text() == 'Object not saved'
     finally: c.close()

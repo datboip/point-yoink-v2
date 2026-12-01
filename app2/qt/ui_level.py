@@ -19,16 +19,27 @@ def advanced_widgets(page):
             c.below_bed, c.remove_base, c.gain_row, page.camera_options.ir, page.camera_options.show)
 
 
+def miraco_only(page):
+    """Controls only a MIRACO has: two camera modes (Object), a white light and Auto gain. A RANGE has one camera mode
+    and no light we can switch, and Auto gain made its scans worse (session.py has the note), so these stay hidden
+    for it. Its IR gain is set by hand."""
+    c = page.controls
+    return (c.object_label, c.object_help, c.scan_mode, c.led, c.light_during_scans, c.auto_gain)
+
+
 def apply(page, level):
     advanced = level == 'Advanced'
     page.advanced = advanced
+    miraco = getattr(getattr(page.session, 'cfg', None), 'model', 'miraco') == 'miraco'
+    page.miraco_controls = miraco
+    for widget in miraco_only(page): widget.setVisible(miraco)
     for widget in advanced_widgets(page): widget.setVisible(advanced)
     # Simple: the guide fills the room under the cameras that the setup rows leave; Advanced: top of Sides
     place_guide(page)
     page.live_strip.place_light()
     if not advanced:
         c = page.controls
-        if c.auto_gain.isEnabled() and not c.auto_gain.isChecked(): c.auto_gain.click()   # nobody is left to set it by hand
+        if miraco and c.auto_gain.isEnabled() and not c.auto_gain.isChecked(): c.auto_gain.click()   # nobody is left to set it by hand
         if page.camera_prefs.ir != 'Left': page.camera_prefs.set_ir('Left')               # the picker is hidden: show the plain picture
     for tile in (page.ir, page.depth, page.colour): tile.header.adapt(tile.width())
     page.controls.layout_dirty = True; page._controls_changed()

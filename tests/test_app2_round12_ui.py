@@ -41,7 +41,7 @@ def progress_probe(app):
 def test_local_edit_without_percent_shows_phase_and_elapsed(app):
     p=progress_probe(app);p._refresh_progress();card=p.vp.card
     assert 'Smoothing the area' in card.title.text() and card.pct.text()=='Working...'
-    assert card.bar.maximum()==0 and '0:12' in card.elapsed.text()
+    assert card.bar.maximum()==1000 and '0:12' in card.elapsed.text()
     p.prog.nodes[p.prog.current].update(frac=.5,text='Filling the gap');p.prog.frac=.5;p._refresh_progress()
     assert 'Filling the gap' in card.l2.text() and card.bar.value()==500     # the step's live detail: under the plain headline
     p.state=None;p.snap=None;p.shutdown();p.close()

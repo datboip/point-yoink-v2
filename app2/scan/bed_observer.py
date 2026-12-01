@@ -4,10 +4,12 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from app2.scan.rim import RimFit,RimMarkers,detect_markers,basis
 
+REST_S=.3
+
 
 class BedObserver:
     def __init__(self,cal,model,window):
-        self.cal=cal;self.model=model;self.window=window;self.pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='bed-angle');self.future=None;self.last=None;self.rim=RimFit(window);self.markers=RimMarkers(getattr(model,'rim_markers',None));self.geometry=None;self.seen_at=None
+        self.cal=cal;self.model=model;self.window=window;self.pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='bed-angle');self.future=None;self.submitted=float('-inf');self.last=None;self.rim=RimFit(window);self.markers=RimMarkers(getattr(model,'rim_markers',None));self.geometry=None;self.seen_at=None
     def measure(self,depth,ir,now):
         from scanner.bed import find_bed
         from app2.scan.bed_adapter import _shape
@@ -30,7 +32,9 @@ class BedObserver:
             try:self.last=self.future.result()
             except Exception:self.last=None
             self.future=None
-        if self.future is None:self.future=self.pool.submit(self.measure,depth.copy(),ir.copy(),now)
+        # one look every REST_S at most: back to back on a RANGE (10 frames a second) it took the scan thread's time,
+        # and a side recorded 4 frames a second (2026-11-23). A MIRACO's 3 frames a second are all still looked at.
+        if self.future is None and now-self.submitted>=REST_S:self.submitted=now;self.future=self.pool.submit(self.measure,depth.copy(),ir.copy(),now)
         if self.last is not None and now-self.last['t']<=self.window:return self.last
         return None
     def close(self):self.pool.shutdown(wait=True)

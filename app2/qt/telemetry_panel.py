@@ -105,20 +105,25 @@ class TelemetryPanel(QWidget):
         self.step = 0; self._flat = None; self._error = ''     # Calibrate: 0 idle, 1 waiting for the flat pose, 2 waiting for the pointed-down pose
         self.setObjectName('TelemetryPanel')
         layout = QVBoxLayout(self); layout.setContentsMargins(14,14,14,14); layout.setSpacing(8)
-        title = QLabel('Scanner motion over Wi-Fi'); title.setFixedHeight(26); layout.addWidget(title)
+        title = QLabel('<b>Scanner motion over Wi-Fi</b> (optional)'); title.setTextFormat(Qt.TextFormat.RichText); layout.addWidget(title)
+        intro = QLabel('Lets PointYoink see how the MIRACO is tilted while you scan. You do not need it to scan or build. '
+                       'Two steps: connect, then calibrate.'); intro.setWordWrap(True); intro.setStyleSheet('color:#9aa5b1;'); layout.addWidget(intro)
+        step1 = QLabel('<b>Step 1: Connect</b>'); step1.setTextFormat(Qt.TextFormat.RichText); layout.addWidget(step1)
         row = QHBoxLayout()
         self.address = QLineEdit(configured_ip()); self.address.setPlaceholderText('Scanner IP address'); self.address.setMinimumWidth(180)
         self.connect_button = QPushButton('Connect'); self.connect_button.setFixedWidth(120)
         row.addWidget(self.address, 1); row.addWidget(self.connect_button); layout.addLayout(row)
         self.status = QLabel('Disconnected'); layout.addWidget(self.status)
-        self.notice = QLabel(''); self.notice.setWordWrap(True); self.notice.setStyleSheet('color:#f2b43a;'); self.notice.hide(); layout.addWidget(self.notice)
+        self.notice = QLabel(''); self.notice.setWordWrap(True); self.notice.setStyleSheet('color:#f2b43a;')
+        self.notice.setMinimumHeight(3 * self.notice.fontMetrics().lineSpacing()); self.notice.hide(); layout.addWidget(self.notice)
         self.view = MotionView(); layout.addWidget(self.view)
         legend = QLabel('  '.join('<span style="color:%s">&#9632;</span> %s' % (color, name) for name, color in TRACE_COLORS) + '  (last 10 s)')
         legend.setTextFormat(Qt.TextFormat.RichText); layout.addWidget(legend)
         # Calibration: two steps, each with its own words and button
         box = QFrame(); box.setObjectName('CalibrationBox'); box.setStyleSheet('#CalibrationBox {border:1px solid #3b424b;border-radius:8px;}')
         bv = QVBoxLayout(box); bv.setContentsMargins(14,12,14,12); bv.setSpacing(12)
-        heading = QLabel('<b>Calibrate the angles</b><br>Two quick steps so the app knows which way is up and where the camera points.')
+        self.calib_box = box
+        heading = QLabel('<b>Step 2: Calibrate the angles</b><br>Two quick poses so the app knows which way is up and where the camera points.')
         heading.setTextFormat(Qt.TextFormat.RichText); heading.setWordWrap(True); bv.addWidget(heading)
         self.badges = []; self.step_buttons = []
         for number, title, hint, caption in ((1, 'Stand it up on its base', 'Like it sits on a desk, camera facing forward. Hold it still, then press the button.', 'Capture standing'),
@@ -145,7 +150,9 @@ class TelemetryPanel(QWidget):
                 field.setMinimumWidth(78); grid.addWidget(field,r,c+1); cells.append(field)
             self.fields[label] = cells
         grid.setColumnStretch(0, 1)
-        layout.addLayout(grid)
+        self.raw_toggle = QPushButton('Show the raw numbers'); self.raw_toggle.setCheckable(True); layout.addWidget(self.raw_toggle, 0, Qt.AlignmentFlag.AlignLeft)
+        self.raw = QWidget(); self.raw.setLayout(grid); self.raw.hide(); layout.addWidget(self.raw)
+        self.raw_toggle.toggled.connect(lambda on: (self.raw.setVisible(on), self.raw_toggle.setText('Hide the raw numbers' if on else 'Show the raw numbers')))
         self.age = QLabel('No packets yet'); layout.addWidget(self.age)
         note = QLabel('Connects by itself when the scanner is on the same Wi-Fi as this PC. If it cannot find the scanner, type the address shown in the scanner\'s Wi-Fi settings. '
                       'Angles are relative to where you calibrated, not magnetic north. Device axes and units are not verified.')
@@ -224,7 +231,12 @@ class TelemetryPanel(QWidget):
         from app2.scan import usb_mode; usb_mode.wifi_alive = state == 'Receiving'
         self.connect_button.setText('Disconnect' if active else 'Connect')
         self.address.setEnabled(not active)
-        self.status.setText('Looking for the scanner on Wi-Fi...' if self.searching and not active else state)
+        words = {'Receiving': '\u2713 Connected. Now do step 2.' if self.axes is None else '\u2713 Connected and calibrated.',
+                 'Connecting': 'Connecting...', 'Waiting for data': 'Connected, waiting for the scanner to send...',
+                 'Stale': 'Connected, but nothing new from the scanner for a while.'}
+        self.status.setText('Looking for the scanner on Wi-Fi...' if self.searching and not active else words.get(state, 'Not connected.'))
+        if state == 'Receiving' and self.notice.isVisible(): self.set_notice('')
+        self.calib_box.setEnabled(state == 'Receiving' or self.step != 0)          # nothing to calibrate until it sends angles
         angles = (body_angles(self.axes, sample.acceleration, sample.quaternion, self.zero) if self.axes is not None and sample else
                   sample.angles_from(self.zero) if sample else None)
         self.view.set_angles(angles if state == 'Receiving' else None)
@@ -240,7 +252,8 @@ class TelemetryPanel(QWidget):
         if self.step == 2: note = 'Step 1 done. Now step 2: lay the scanner on its front face, camera side down, then press Capture face down.'
         elif done: note = 'Calibrated. Standing on its base reads 0. Pitch is tilting up or down, roll is tilting sideways, heading is turning left or right.'
         elif self.zero is not None: note = 'Calibrated the old way. Do both steps again for correct pitch and roll.'
-        else: note = 'Not calibrated yet. Start with step 1.'
+        elif state != 'Receiving': note = 'Connect first (step 1). Then these buttons turn on.'
+        else: note = 'Not calibrated yet. Stand it up on its base and press Capture standing.'
         self.zero_note.setText(self._error or note)
         rows = (angles, sample.position, sample.gyro, sample.acceleration) if sample else (None,)*4
         for cells, values in zip(self.fields.values(), rows):

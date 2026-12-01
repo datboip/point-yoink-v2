@@ -39,7 +39,7 @@ def test_detector_needs_repeated_unambiguous_evidence(monkeypatch):
 def test_capture_refuses_contrary_frame_evidence():
     from app2.scan.session import ScanSession
     s=object.__new__(ScanSession);s.scan_mode='far';s.mode_evidence=dict(mode='near',state='matched')
-    assert 'Small part' in s._capture_calibration_error()
+    assert 'Up close' in s._capture_calibration_error()
 
 
 def test_check_in_progress_does_not_start_capture():

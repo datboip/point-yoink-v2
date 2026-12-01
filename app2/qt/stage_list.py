@@ -17,6 +17,7 @@ class InfoBlock(QWidget):
         for i in range(5):                      # sides/frames, camera + size, counts, sizes on disk, STL estimate (2026-10-24: one line each, no eliding)
             l = ElidedLabel(); l.setFont(ui_font(13, QFont.Weight.DemiBold if i == 0 else QFont.Weight.Normal))
             l.setStyleSheet("color: %s;" % (T["ink"] if i == 0 else T["ink2"])); v.addWidget(l); self.lines.append(l)
+            l.setFixedHeight(l.fontMetrics().height() + 2)      # an empty line is as tall as a full one: the panel below never jumps
         self.narrow = False
 
     def set_lines(self, lines):

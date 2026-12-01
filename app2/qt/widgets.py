@@ -89,8 +89,8 @@ def row_label(text, role="section"):
 
 
 CAMERA_SETUP_STEPS=("<b>The scanner is calibrated at the factory.</b> The app only needs a copy of its camera files, once per camera.<br>"
-    "1. On the MIRACO itself (not PC mode), scan anything with <b>Small part</b> and save it. Color on or off, either is fine.<br>"
-    "2. Do the same scan with <b>Large part</b>.<br>"
+    "1. On the MIRACO itself (not PC mode), scan anything in <b>Near</b> mode and save it. Color on or off, either is fine.<br>"
+    "2. Do the same scan in <b>Far</b> mode.<br>"
     "3. Plug the USB in, pick <b>File Transfer</b> on the scanner, then here File, <b>Import scanner projects</b>, and import both.<br>"
     "Each import brings its camera's files. Or press Choose below and pick the <b>param</b> folder inside such a project.")
 
@@ -650,12 +650,13 @@ class Controls(QFrame):
         self.capture_mode = ChoiceGroup(3); self.capture_mode.addItem("Continuous", "continuous"); self.capture_mode.addItem("Single shot", "single"); self.capture_mode.addItem("Burst", "burst"); self.capture_mode.addItem("Smart frames", "smart");self.capture_mode.addItem("Live build", "live")
         mode_row.addWidget(self.capture_mode, 1); v.addLayout(mode_row)
         distance_row = QGridLayout();distance_row.setContentsMargins(0,0,0,0)
-        for col,(name,tip) in enumerate((("Object","How big is the part? Small part: hold the scanner close for fine detail. Large part: hold it farther back so a bigger part fits. The app checks that the camera matches your pick."),("Surface","What does the part look like? Normal: most parts. Dark: black or very dark parts. Shiny: glossy or metal parts that reflect light. Sprayed: parts coated with scanning spray. This picks a good starting brightness. The line below says how well the camera sees the part."))):
-            cell=QHBoxLayout();cell.setSpacing(4);cell.addWidget(QLabel(name));cell.addWidget(HelpButton(name,tip));cell.addStretch(1);distance_row.addLayout(cell,col*2,0,1,2)
+        for col,(name,tip) in enumerate((("Object","How far is the scanner? Up close (the MIRACO's Near mode): close for fine detail. Distance scan (its Far mode): farther back so a bigger part fits. The app checks that the camera matches your pick."),("Surface","What does the part look like? Normal: most parts. Dark: black or very dark parts. Shiny: glossy or metal parts that reflect light. Sprayed: parts coated with scanning spray. This picks a good starting brightness. The line below says how well the camera sees the part."))):
+            cell=QHBoxLayout();cell.setSpacing(4);label=QLabel(name);helper=HelpButton(name,tip);cell.addWidget(label);cell.addWidget(helper);cell.addStretch(1);distance_row.addLayout(cell,col*2,0,1,2)
+            if name=="Object":self.object_label,self.object_help=label,helper   # hidden for a scanner with one camera mode
         self.scan_mode = ChoiceGroup(2); self.scan_mode.setObjectName("ScanDistanceMode")
-        self.scan_mode.addItem("Small part", "near"); self.scan_mode.addItem("Large part", "far")
-        self.scan_mode.setToolTip("Small part: scanner close, finest detail. Large part: scanner farther back, bigger parts fit.")
-        self.scan_mode.setItemTip(0,"Small part: hold the scanner close for the finest detail.");self.scan_mode.setItemTip(1,"Large part: hold the scanner farther back so a bigger part fits.")
+        self.scan_mode.addItem("Up close", "near"); self.scan_mode.addItem("Distance scan", "far")
+        self.scan_mode.setToolTip("Up close: scanner close, finest detail. Distance scan: scanner farther back, bigger parts fit.")
+        self.scan_mode.setItemTip(0,"Up close: hold the scanner close for the finest detail.");self.scan_mode.setItemTip(1,"Distance scan: hold the scanner farther back so a bigger part fits.")
         self.surface=ChoiceGroup(2);self.surface.addItems(("Normal","Dark","Shiny","Sprayed"));[self.surface.setItemTip(i,t) for i,t in enumerate(("Most parts.","Black or very dark parts.","Glossy or metal parts that reflect light.","Parts coated with scanning spray."))];distance_row.addWidget(self.scan_mode,1,0,1,2);distance_row.addWidget(self.surface,3,0,1,2);distance_row.setColumnStretch(0,1);distance_row.setColumnStretch(1,1);v.addLayout(distance_row)
         from app2.qt.status_chip import LiveStatus
         self.surface_note=LiveStatus(lines=2);v.addWidget(self.surface_note)
@@ -669,8 +670,8 @@ class Controls(QFrame):
         self.calibration_tools=QDialog(self);self.calibration_tools.setWindowTitle('Camera setup');cv=QVBoxLayout(self.calibration_tools)
         self.setup_steps=QLabel(CAMERA_SETUP_STEPS);self.setup_steps.setWordWrap(True);self.setup_steps.setStyleSheet('color:#e7edf5;');self.setup_steps.setTextFormat(Qt.TextFormat.RichText);cv.addWidget(self.setup_steps)
         self.setup_status=QLabel('');self.setup_status.setWordWrap(True);self.setup_status.setStyleSheet('color:#e7edf5;');self.setup_status.setTextFormat(Qt.TextFormat.RichText);cv.addWidget(self.setup_status)
-        self.choose_far=button("Choose Large part calibration...");cv.addWidget(self.choose_far)
-        self.rebuild_far=button("Rebuild Large part copy");cv.addWidget(self.rebuild_far)
+        self.choose_far=button("Choose Distance scan calibration...");cv.addWidget(self.choose_far)
+        self.rebuild_far=button("Rebuild Distance scan copy");cv.addWidget(self.rebuild_far)
         self.far_copy_note=QLabel("");self.far_copy_note.setWordWrap(True);cv.addWidget(self.far_copy_note)
         self.calibration_tools.hide()
         def setup_visible(on):
@@ -740,7 +741,10 @@ class Controls(QFrame):
         self.two_rows = False; self.layout_dirty = False; self.compact = False
         self.range.changed.connect(lambda vals: self._show_range(*vals))
         self.range.changed.connect(lambda vals: self.range_changed.emit(*vals))
-        self.gain.changed.connect(lambda vals: (self.gain_row.value.setText(str(vals[0])), self.gain_changed.emit(vals[0])))
+        # the number follows the drag; the scanner gets the gain once, at the end of it: every step on the way was a
+        # send to the scanner, and a drag across the slider slowed the RANGE down (user, 2026-11-28)
+        self.gain.changed.connect(lambda vals: self.gain_row.value.setText(str(vals[0])))
+        self.gain.released.connect(lambda vals: self.gain_changed.emit(vals[0]))
         self.auto_range.toggled.connect(self.auto_range_toggled); self.auto_gain.toggled.connect(self.auto_gain_toggled)
         self.led.toggled.connect(self.led_toggled)
         self.below_bed.toggled.connect(self.below_bed_toggled); self.remove_base.toggled.connect(self.remove_base_toggled)
@@ -926,10 +930,11 @@ class SideCard(QFrame):
         v.addLayout(r1)
         r2 = QHBoxLayout(); r2.setSpacing(8)
         self.base = QLabel(); self.base.setFont(ui_font(11)); self.lost = row_label("", "lost")
-        self.scan_mode = row_label("Small part", "stat")
+        self.base.setAlignment(Qt.AlignmentFlag.AlignCenter); self.base.setFixedHeight(self.base.fontMetrics().height() + 8)   # the words sat on the bottom edge
+        self.scan_mode = row_label("Up close", "stat")
         self.delete = button("Delete", "danger", "Delete this side and its frames (Del)"); self.delete.setFont(ui_font(11)); self.delete.hide()
         self.delete.clicked.connect(lambda: self.delete_asked.emit(self.no))
-        r2.addWidget(self.scan_mode); r2.addWidget(self.base); r2.addWidget(self.lost); r2.addStretch(1); r2.addWidget(self.delete)
+        r2.addWidget(self.scan_mode, 0, Qt.AlignmentFlag.AlignVCenter); r2.addWidget(self.base, 0, Qt.AlignmentFlag.AlignVCenter); r2.addWidget(self.lost); r2.addStretch(1); r2.addWidget(self.delete)
         v.addLayout(r2)
         self._state = None
 
@@ -938,7 +943,7 @@ class SideCard(QFrame):
         # a touch-up side says so when there is room (a narrow card while scanning keeps "Side N")
         self.name.set_texts(*(("Touch up",) if c.get("touch") and not c["frames"] else ("Side %d · touch up" % c["no"],"Touch up") if c.get("touch") else ("Side %d" % c["no"],)))
         self.frames.setText("%d frames" % c["frames"])
-        self.scan_mode.setText({"far": "Large part", "near": "Small part"}.get(c.get("scan_mode"), "Object not saved"))
+        self.scan_mode.setText({"far": "Distance scan", "near": "Up close"}.get(c.get("scan_mode"), "Object not saved"))
         self.lost.setText("%d lost" % c["lost"] if c["lost"] else ""); self.lost.setVisible(bool(c["lost"]))
         base = c.get("base")
         if base:
@@ -982,11 +987,12 @@ class BuildBox(QWidget):
         v.addLayout(r)
         self.progress=QWidget();pv=QVBoxLayout(self.progress);pv.setContentsMargins(0,0,0,0);pv.setSpacing(v.spacing())
         self.bar = QProgressBar(); self.bar.setTextVisible(False); self.bar.setFixedHeight(8); self.bar.setRange(0, 1000)
-        self.step = StableLabel("", 2); self.step.setProperty("role", "stat")
+        # the step on one line (cut with "..." when long, the whole text in its tooltip), percent and time on the line
+        # under it: the step wrapped its last word under itself beside the percent (user, 2026-11-28)
+        self.step = ElidedLabel(); self.step.setProperty("role", "stat")
         sp = self.step.sizePolicy(); sp.setHorizontalPolicy(QSizePolicy.Policy.Ignored); self.step.setSizePolicy(sp)
         self.pct = row_label("", "value")
-        pr = QHBoxLayout(); pr.addWidget(self.step, 1); pr.addWidget(self.pct, 0, Qt.AlignmentFlag.AlignTop)
-        pv.addWidget(self.bar);pv.addLayout(pr);v.addWidget(self.progress)
+        pv.addWidget(self.bar);pv.addWidget(self.step);pv.addWidget(self.pct);v.addWidget(self.progress)
         for w in (self.bar, self.step, self.pct): keep_room(w,False)     # a build starting or ending never moves the cards above
         self.prog = None; self.set_progress(None)
 
@@ -997,7 +1003,7 @@ class BuildBox(QWidget):
         self.progress.setVisible(on)
         for w in (self.bar, self.step, self.pct): w.setVisible(on)
         if on:
-            self.bar.setValue(int(prog.frac * 1000)); self.step.setText(prog.step); self.pct.setText(prog.elapsed_text())
+            self.bar.setValue(int(prog.frac * 1000)); self.step.setText(prog.step); self.step.setToolTip(prog.step); self.pct.setText(prog.elapsed_text())
 
     def tick(self):
         """Once a second while building: the clock moves even when the build is quiet."""
@@ -1338,7 +1344,11 @@ class StatusLine(QFrame):
         self.hint.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.log_btn = button("Log", "quiet", "Show the log"); self.log_btn.hide()
         self.setMinimumHeight(max(40, self.log_btn.sizeHint().height() + 14))
-        h.addWidget(self.pill); h.addWidget(self.stats); h.addWidget(self.hint, 1); h.addWidget(self.log_btn)
+        self.note = QLabel(); self.note.setFont(ui_font(12, QFont.Weight.DemiBold)); self.note.hide()   # why tracking is not plain
+        # the note sits after the numbers: coming and going, it no longer shoves them sideways (user, 2026-11-28)
+        h.addWidget(self.pill); h.addWidget(self.stats); h.addWidget(self.note); h.addWidget(self.hint, 1); h.addWidget(self.log_btn)
+        from app2.qt.steady import Steady
+        self._pill_steady = Steady(self._paint_pill, self); self._note_steady = Steady(self._paint_note, self)
         self._shown = None
         self._context_hint = None
         self._scan_hint = ""
@@ -1348,6 +1358,7 @@ class StatusLine(QFrame):
         self._context_hint = hint
         self.pill.setVisible(hint is None)
         self.stats.setVisible(hint is None)
+        if hint is not None: self.note.hide()
         text = self._scan_hint if hint is None else hint
         if not hasattr(self, "steady"):
             from app2.qt.steady import Steady
@@ -1356,14 +1367,14 @@ class StatusLine(QFrame):
 
     def set_view(self, v, show_auto=False):
         stats = list(v.stats) + ([("{}", v.auto_msg[:1].upper() + v.auto_msg[1:], None)] if (show_auto and v.auto_msg) else [])
-        key = (v.kind, v.pill, tuple(stats), v.hint)
+        note = getattr(v, "note", "") or ""
+        key = (v.kind, v.pill, note, tuple(stats), v.hint)
         if key == self._shown: return
         self._shown = key
-        c = T[KIND_COLOUR.get(v.kind, "ink2")]
-        bg = QColor(c); bg.setAlphaF(0.16)
-        self.pill.setText("●  " + v.pill)
-        self.pill.setStyleSheet("color: %s; background: rgba(%d,%d,%d,%.2f); border-radius: 11px; padding: 3px 12px;"
-                                % (c, bg.red(), bg.green(), bg.blue(), bg.alphaF()))
+        # held 2 s each, so tracking that dips for a frame or two does not flash red and green (user, 2026-11-28); a
+        # pill that is not about a recording side (paused, gone, no frames) shows at once
+        self._pill_steady.offer((v.kind, v.pill), v.kind, v.pill, urgent=v.kind not in ("tracking", "lost"))
+        self._note_steady.offer(note, note, v.kind, urgent=not note and v.kind not in ("tracking", "lost"))
         cells = []
         for tmpl, val, colour in stats:
             val = "<span style='color:%s; font-weight:600'>%s</span>" % (T[colour] if colour else T["ink"], val)
@@ -1373,6 +1384,21 @@ class StatusLine(QFrame):
         self.stats.setText("&nbsp;&nbsp;&nbsp;&nbsp;".join(cells))
         self._scan_hint = v.hint
         self.set_context(self._context_hint)
+
+    def _paint_pill(self, kind, text): _StatusPaint.chip(self.pill, kind, text, "●  ")
+
+    def _paint_note(self, note, kind):
+        if not note: self.note.hide(); return
+        _StatusPaint.chip(self.note, kind, note); self.note.setVisible(self._context_hint is None)
+
+
+class _StatusPaint:
+    @staticmethod
+    def chip(label, kind, text, prefix=""):
+        c = T[KIND_COLOUR.get(kind, "ink2")]; bg = QColor(c); bg.setAlphaF(0.16)
+        label.setText(prefix + text)
+        label.setStyleSheet("color: %s; background: rgba(%d,%d,%d,%.2f); border-radius: 11px; padding: 3px 12px;"
+                            % (c, bg.red(), bg.green(), bg.blue(), bg.alphaF()))
 
 
 class Banner(QFrame):
@@ -1550,3 +1576,32 @@ def quiet_scrollbar(bar):
         bar.style().unpolish(bar); bar.style().polish(bar); bar.update()
     bar.setStyleSheet('QScrollBar[emptyRange="true"]::handle {background:transparent;} QScrollBar[emptyRange="true"]::add-line, QScrollBar[emptyRange="true"]::sub-line {background:transparent;border:none;}')
     bar.rangeChanged.connect(update_range); update_range(bar.minimum(), bar.maximum())
+
+
+GUTTER_BAR_QSS = ("QScrollBar:vertical {background: transparent; width: 10px; margin: 2px 0 2px 4px; border: none;}"
+                  "QScrollBar::handle:vertical {background: #4b5663; border-radius: 3px; min-height: 24px;}"
+                  "QScrollBar::handle:vertical:hover {background: #5b6673;}"
+                  "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height: 0;}"
+                  "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {background: none;}")
+
+
+def boxed_scroll(scroll):
+    """A scroll area in a box that stays put, with its scroll bar outside, in a 10 px gutter on the right. The box was the
+    scrolled content's own border before, so scrolling took its top or bottom edge away, and the bar sat over the rows
+    (user, 2026-11-28). Returns the row widget; .box and .bar are its parts."""
+    from PySide6.QtWidgets import QScrollBar, QSizePolicy
+    row = QWidget(); h = QHBoxLayout(row); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0)
+    box = QFrame(); box.setObjectName("ScrollBox")
+    box.setStyleSheet("QFrame#ScrollBox {background: %s; border: 1px solid %s; border-radius: 10px;}" % (T["panel"], T["line"]))
+    bv = QVBoxLayout(box); bv.setContentsMargins(1, 1, 1, 1); bv.addWidget(scroll)
+    scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    inner = scroll.verticalScrollBar()
+    bar = QScrollBar(Qt.Orientation.Vertical); bar.setStyleSheet(GUTTER_BAR_QSS); bar.setFixedWidth(10)
+    sp = bar.sizePolicy(); sp.setRetainSizeWhenHidden(True); bar.setSizePolicy(sp)
+    def sync(lo, hi):
+        bar.setRange(lo, hi); bar.setPageStep(inner.pageStep()); bar.setSingleStep(inner.singleStep()); bar.setVisible(hi > lo)
+    inner.rangeChanged.connect(sync); inner.valueChanged.connect(bar.setValue); bar.valueChanged.connect(inner.setValue)
+    sync(inner.minimum(), inner.maximum())
+    h.addWidget(box, 1); h.addWidget(bar)
+    row.box = box; row.bar = bar
+    return row

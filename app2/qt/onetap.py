@@ -24,22 +24,7 @@ HINTS = {
     'custom': 'Choose your settings. Save a name to use them on another scan.',
 }
 
-# What each named preset does, in the Custom sheet's own fields: shown on its card, and Custom starts from it.
-def preset_facts(name):
-    from stages import params as PR
-    from stages.methods import get_method
-    from stages.graph import op_list
-    recipe = PR.apply_preset({}, 'today' if name == 'auto' else name)
-    method = PR.method_of(recipe, 'fused')
-    fused = PR.resolve(recipe, 'fused', method)
-    ops = op_list(recipe, 'fused.' + method, get_method('fused', method))
-    cleanup = next((float(o['params']['rate']) for o in ops if o['tool'] == 'isolation' and o.get('on', True)), 0)
-    smooth = next((int(o['params'].get('times', 1)) for o in ops if o['tool'] == 'smooth' and o.get('on', True)), 0)
-    finish = any(o['tool'] == 'finish' and o.get('on', True) for o in recipe.get('ops', {}).get('meshed', []))
-    frames = int(fused.get('frames_per_side') or 1000)
-    quality = int(PR.resolve(recipe, 'meshed', 'poisson')['quality'])
-    return dict(method=method, detail=float(fused['point_distance']), cleanup=cleanup, smooth=smooth, finish=finish,
-                frames=max(50, min(1000, frames)), quality=quality, strength=store.DEFAULTS['strength'])
+from app2.builder.preset_store import preset_facts                     # what each named preset does, in the Custom sheet's own fields
 
 
 from stages import params as _PR
@@ -88,6 +73,13 @@ def recipe_card(text, pix):
     for w in (card.pic, card.text): w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents); row.addWidget(w, 0 if w is card.pic else 1)
     return card
 
+
+def center_crop(pix,w,h):
+    """Fill w x h with the picture's middle: scaled to cover, then cut evenly from both sides. Scaled alone, the label
+    showed the top-left corner and the part sat off to one side (2026-12-01)."""
+    if pix.isNull() or w<=0 or h<=0:return pix
+    pix=pix.scaled(w,h,Qt.AspectRatioMode.KeepAspectRatioByExpanding,Qt.TransformationMode.SmoothTransformation)
+    return pix.copy((pix.width()-w)//2,(pix.height()-h)//2,w,h)
 
 def fit_pix(path_or_pix, w=100, h=69):
     from PySide6.QtGui import QPixmap
@@ -148,7 +140,7 @@ class OneTapDialog(QFrame):
         self.simple_page.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff); self.simple_page.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         cards=QWidget(); self.card_grid=QGridLayout(cards); self.card_grid.setContentsMargins(0,4,0,4); self.card_grid.setSpacing(8)
         self.profile_cards={}
-        subtitles={'auto':'Let the app choose (Classic)', 'custom':'Set your own numbers', **W.RECIPE['card_sub']}
+        subtitles={'auto':'Picks the right one for your scanner', 'custom':'Set your own numbers', **W.RECIPE['card_sub']}
         for key,label,hint in self.choices:
             facts=facts_line(preset_facts(key)) if key in FACTS else ('Start from any preset, then edit' if key=='custom' else (facts_line(dict(store.DEFAULTS, **self.saved[key[6:]])) if key.startswith('saved:') and key[6:] in self.saved else ''))
             fact=W.RECIPE['card_facts'].get('today' if key=='auto' else key,'') or facts
@@ -230,7 +222,7 @@ class OneTapDialog(QFrame):
         for key,card in self.profile_cards.items():
             own=self.pictures.get(key_of(key))
             if own:
-                pix=QPixmap(own[0]).scaled(100,69,Qt.AspectRatioMode.KeepAspectRatioByExpanding,Qt.TransformationMode.SmoothTransformation)
+                pix=center_crop(QPixmap(own[0]),100,69)
                 card.pic.setPixmap(fit_pix(pix)); card.setToolTip(card.toolTip().split('\nYour part')[0]+'\nYour part, built %s' % when(own[1]))
         if self.current: self._refresh_preview(self.current)
 
@@ -318,7 +310,7 @@ class OneTapDialog(QFrame):
         if not key: self.preview.hide(); return
         if not os.path.exists(pic): self._placeholder(key); return
         from PySide6.QtGui import QPixmap
-        self.preview_pic.setPixmap(QPixmap(pic).scaled(self.preview_pic.size(),Qt.AspectRatioMode.KeepAspectRatioByExpanding,Qt.TransformationMode.SmoothTransformation))
+        self.preview_pic.setPixmap(center_crop(QPixmap(pic),self.preview_pic.width(),self.preview_pic.height()))
         label=next((l for k,l,_h in self.choices if k==key),key)
         self.preview_text.setText('<b>%s</b><br>%s<br><br><span style="color:#8b95a1">%s<br>Example: a clip and raised lettering on a test part, built with this recipe. Ultra Yoink builds your own scan every way to compare.</span>'
                                   % (label, HINTS.get(name,''), W.RECIPE['card_facts'].get(name,'')))

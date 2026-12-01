@@ -85,9 +85,7 @@ def iter_frames(sides_json, project_root, max_per_side=300, only_sides=None, max
     for bit, (sid, folder, Tside, plane, size) in enumerate(sides(sides_json, project_root)):
         if only_sides and sid not in only_sides: continue
         W, H = size
-        cache = os.path.join(folder, "cache"); cal = read_calib(os.path.join(folder, "param", "Pl.bin"))
-        if W != 800:
-            k = W / 800.0; cal = (cal[0] * k, cal[1] * k, cal[2] * k, cal[3] * k)
+        cache = os.path.join(folder, "cache"); cal = read_calib(os.path.join(folder, "param", "Pl.bin"), (W, H))
         gp = read_global_poses(os.path.join(cache, "pointyoink_register_pose.pose"))
         for p in pick_frames(sorted(glob.glob(os.path.join(cache, "*.dph"))), max_per_side):
             key = frame_key(p); pose = gp.get(key)

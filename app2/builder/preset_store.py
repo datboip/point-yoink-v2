@@ -83,3 +83,35 @@ def save_preset(name,settings):
     finally:
         if os.path.exists(temp): os.unlink(temp)
     return name
+
+
+def preset_facts(name):
+    """What a named preset does, in the Custom sheet's own fields: shown on its card, and Custom starts from it."""
+    from stages import params as PR
+    from stages.methods import get_method
+    from stages.graph import op_list
+    recipe = PR.apply_preset({}, 'today' if name == 'auto' else name)
+    method = PR.method_of(recipe, 'fused')
+    fused = PR.resolve(recipe, 'fused', method)
+    ops = op_list(recipe, 'fused.' + method, get_method('fused', method))
+    cleanup = next((float(o['params']['rate']) for o in ops if o['tool'] == 'isolation' and o.get('on', True)), 0)
+    smooth = next((int(o['params'].get('times', 1)) for o in ops if o['tool'] == 'smooth' and o.get('on', True)), 0)
+    finish = any(o['tool'] == 'finish' and o.get('on', True) for o in recipe.get('ops', {}).get('meshed', []))
+    frames = int(fused.get('frames_per_side') or 1000)
+    quality = int(PR.resolve(recipe, 'meshed', 'poisson')['quality'])
+    return dict(method=method, detail=float(fused['point_distance']), cleanup=cleanup, smooth=smooth, finish=finish,
+                frames=max(50, min(1000, frames)), quality=quality, strength=DEFAULTS['strength'])
+
+
+RANGE_AUTO = 'revo-device'
+DEEP_CLEAN_SCANNERS = ('range', 'miraco-far')   # the MIRACO's wide Far view too: Classic left the turntable edge as rings in every side (2026-11-30)      # Auto on a RANGE scan: Deep Clean (Classic left bed and stand bits on a 12-side RANGE scan, 2026-11-29)
+
+
+def auto_for(preset, fragment, scanner):
+    """(preset, fragment) to apply: Auto left as it is on a RANGE or MIRACO Far project becomes Deep Clean; anything else is kept."""
+    if preset != 'auto' or scanner not in DEEP_CLEAN_SCANNERS: return preset, fragment
+    if fragment is not None:
+        try: same = validate_fragment(fragment) == recipe_fragment(preset_facts('auto'))
+        except (KeyError, TypeError, ValueError): same = False
+        if not same: return preset, fragment                    # the user changed Auto's numbers: theirs
+    return RANGE_AUTO, None

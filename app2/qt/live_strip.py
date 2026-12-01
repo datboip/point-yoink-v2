@@ -81,7 +81,7 @@ class LiveStrip(QFrame):
             side.insertWidget(row + 1, led)
         elif advanced: self.color_header.addWidget(led)
         else: layout.addWidget(led, 0, Qt.AlignmentFlag.AlignRight)
-        led.show(); self.color_group.setVisible(not self.compact and advanced)
+        led.setVisible(getattr(page, 'miraco_controls', True)); self.color_group.setVisible(not self.compact and advanced)
         layout.invalidate()
 
     def group(self, title, widget):

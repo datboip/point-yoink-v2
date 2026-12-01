@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QWidget, QPushButton
 from app2.qt.theme import T, ui_font
 from app2.disk_usage import nice
 from app2.qt import link_status
-from app2.scan.usb_mode import usb_mode
+from app2.scan.usb_mode import usb_mode, scanner_model
 
 try: import psutil
 except ImportError: psutil = None
@@ -197,6 +197,7 @@ class UsageMeter(QWidget):
         if self.panel is not None: self.panel.close()
         self.panel = ResourcePanel(tile, self.window(), sampler=sampler())
         if tab: self.panel.show_tab(tab)
+        self.panel.fit_window()                     # placed and sized before it shows: it used to open, then jump to its spot
         self.panel.show(); self.panel.raise_()
 
     def refresh(self):
@@ -215,7 +216,7 @@ class UsageMeter(QWidget):
         st = link_status.state; mode = usb_mode()
         if st["wifi"] == "receiving": val, extra = "Wi-Fi", "%.1f MB/s" % (st["rate"] / (1 << 20))
         elif st["wifi"] == "waiting": val, extra = "Wi-Fi", "waiting · code %s" % st["code"]
-        elif mode == "pc": val, extra = "USB", "PC mode"
+        elif mode == "pc": val, extra = "USB", "RANGE" if scanner_model() == "range" else "PC mode"
         elif mode == "transfer": val, extra = "USB", ("File Transfer · %.1f MB/s" % (st["rate"] / (1 << 20))) if st["rate"] else "File Transfer"
         elif mode: val, extra = "USB", "other mode"
         else: val, extra = None, "not connected"

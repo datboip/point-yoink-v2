@@ -54,7 +54,7 @@ ROW_STATE = {
     "failed":  dict(dot="lost", text="Failed", tip="{error}"),
     "retry":   dict(dot="warn", text="Will retry", tip="{warn}"),
     "gone":    dict(dot="warn", text="Already gone", tip="Nothing left to delete here: an earlier delete already took this area."),
-    "check":   dict(dot="warn", text="Check", tip="Look this step over: a delete removed {now} instead of {was}."),
+    "check":   dict(dot="warn", text="{n} delete{s} off", tip="The model changed after you made these deletes, so they took a different amount now:\n{list}\nLook at the model. If too much went, undo the delete in History and delete again."),
     "n/a":     dict(dot=None,   text=""),
 }
 
@@ -135,6 +135,7 @@ HOLES = dict(                                  # Fill holes: the outlines drawn 
 SPOTS = dict(
     info="Click 3 or more spots on the flat base the part sits on, spread apart. The violet shows what will be removed. Then press Remove base.",
     count="{n} spot{s} picked", count_need="{n} of 3 spots picked",
+    flip="Flip side", flip_tip="The violet part is what goes. If the violet is on the part, press Flip side to keep the other side.",
     undo="Undo spot", clear="Clear", setbase="Remove base", prev="\u2039 Previous side", nextb="Next side \u203a", allh="Use this plate height for all sides",
     allh_tip="Sets Margin to this plate's thickness above the turntable and applies it to every side (Auto finds the turntable on each).",
     allh_done="Plate is about {mm} mm thick: Margin set to {m} mm on all sides.", allh_bad="Could not compare with this side's turntable plane. Build the side first.",
@@ -213,7 +214,7 @@ PANELS = {
                    hint="Drops depth at sudden jumps bigger than this, often noise at edges. Raise it if edges look fuzzy. 0 = off."),
             slider("Edge-on limit (deg)", "side.fuse.grazing", lo=45, hi=89, step=1, default=80, advanced=True,
                    hint="Drops spots the camera saw more edge-on than this angle. Lower it if side walls look noisy."),
-            slider("Max depth (mm)", "side.fuse.max_depth", lo=200, hi=1000, step=10, default=600, advanced=True,
+            slider("Max depth (mm)", "side.fuse.max_depth", lo=200, hi=1500, step=10, default=600, advanced=True,
                    hint="Ignores anything farther from the scanner than this. Lower it if the background shows up."),
             slider("Use every Nth frame", "side.fuse.every", lo=1, hi=10, step=1, default=1, advanced=True,
                    hint="Uses one frame in N. Raise it for a faster, rougher build."),
@@ -309,7 +310,7 @@ PANELS = {
                    hint="Drops depth at sudden jumps bigger than this, often noise at edges. Raise it if edges look fuzzy. 0 = off."),
             slider("Edge-on limit (deg)", "fused.tsdf.grazing", lo=45, hi=89, step=1, default=80, advanced=True, show_if="tsdf",
                    hint="Drops spots the camera saw more edge-on than this angle. Lower it if side walls look noisy."),
-            slider("Max depth (mm)", "fused.tsdf.max_depth", lo=200, hi=1000, step=10, default=600, advanced=True, show_if="tsdf",
+            slider("Max depth (mm)", "fused.tsdf.max_depth", lo=200, hi=1500, step=10, default=600, advanced=True, show_if="tsdf",
                    hint="Ignores anything farther from the scanner than this. Lower it if the background shows up."),
             slider("Pixel step", "fused.points.step", lo=1, hi=8, step=1, default=2, advanced=True, show_if="points",
                    hint="Uses every Nth pixel of each frame. Raise it for a faster, rougher build."),
@@ -519,7 +520,7 @@ APPLIED = dict(
     edit="Edit", on="Turn on", off="Turn off", remove="Remove",
     parked="Kept for {method}: {n} tool{s}",     # ops of a fused method not in use (engine: parked)
     deletes="Deletes, kept for every blend method", # the Fused stage's own delete list
-    check="Check: took {now} {what}, was {was}",
+    check="Check: took {now} {what}, {off}",
     gone="Already gone: an earlier delete took this area",
     editing="Editing step {k}: change it and press Update. Later steps run again.",
 )
@@ -638,7 +639,7 @@ RECIPE = dict(
         "revo-device": "Smoothest, most cleanup", "plus": "Closest to the scanner", "print": "Small, closed, ready to slice",
     },
     card_facts={                  # the third line: a measured fact (12-side test scan)
-        "today": "About 50 MB, noisy on many sides", "quick": "About 11 MB, a fraction of the time",
+        "today": "About 50 MB, noisy on many sides", "quick": "About 11 MB, very fast",
         "revo": "About 120 MB, slower", "revo-device": "About 155 MB, slower",
         "plus": "About 45 MB, best on many sides", "print": "About 5 MB, fully closed",
     },
@@ -663,7 +664,7 @@ ULTRA = dict(
     running="Building {done} of {n} done. Now: {current}. You can close this; it keeps going.",
     results_intro="Show one to look at it in the view (it is stored, so it appears in seconds). The one you show last "
                   "stays as the project's recipe.",
-    show="Show", failed="Failed", again="Run again...",
+    show="Show", showing="Showing in the view", failed="Failed", again="Run again...",
     done="All done. Show each one and keep the one you like.",
     stopped="Stopped early. The results built so far are below.",
 )
@@ -763,7 +764,7 @@ NOTICE = dict(
     stopped="Stopped. Nothing half-built was kept.",
     out_of_date="Press Detect again: the view was out of date.",
     home_saved="This view is the Home view now, in every view of this project.", home_reset="Home view is back to the default.", home_not_saved="Could not save the Home view.",
-    auto_out="{who} left out for not lining up with the others ({agree}% match). Often the base was not cut: fix it in Side, Cut base, Manual, then turn Use back on in Line-up.",
+    auto_out="{who} left out: it did not line up ({agree}% match). See To check.",       # the fix is in its To check row (2026-11-28)
     latest_only="Editing works on the latest result",
     run_first="Build up to here first",
     too_big="Too big to edit at full size here: showing a lighter copy. Tools are off.",
@@ -774,6 +775,7 @@ NOTICE = dict(
     no_gl="Tools need the 3D view, which this computer could not open (no OpenGL). This is only a picture.",
     engine_error="The build engine said: {why}",
     tools_off_run="Selection is off while building.",
+    queued="Got it: that build starts when this one ends.",
     loading="Loading the build...",
     no_picture="No picture of this stage yet",
     compare_off="Tools are off while comparing.",
@@ -783,7 +785,7 @@ NOTICE = dict(
     none_yet="None yet.",
     no_versions="No stored versions yet.",
     more_places="and {n} more",
-    out_of_date_chip="Out of date",
+    out_of_date_chip="Old build: settings changed, Rebuild to update",       # was "Out of date": nobody knew what was old (user, 2026-11-28)
 )
 
 # one colour per side (Line-up swatches, the "sides" colour mode); meshes, back faces and points use the theme's mesh,
@@ -818,8 +820,8 @@ def tab_of(panel, name):
 # (pattern, plain words): the engine's own text stays in the build log file; the app shows these. {1}, {2} are the pattern's groups.
 PLAIN_WARN = [
     (r"Side (\d+): the base plane found runs through the part", "Side {1}: Auto could not find the base, so the side was kept uncut. Fix it in Cut base, Manual."),
-    (r"plate top rejected \(", "No plate found under the part, so the turntable was used instead."),
-    (r"plate top search failed \(", "The plate search failed, so the turntable was used instead."),
+    (r"plate top rejected \(", "No plate or riser was found under the part. That is normal when the part stands on the turntable itself."),
+    (r"plate top search failed \(", "The search for a plate or riser under the part did not finish. The turntable was looked for instead."),
     (r"Side (\d+): its base plane was ignored for placing", "Side {1}: its base looked wrong, so Line-up placed it by shape alone."),
     (r"table cut failed.*(?:using (?:it|the side) uncut)", "The base cut failed, so the side was kept uncut. It is tried again on the next build."),
     (r"GPU was requested, but fusion ran on the CPU", "Built on the CPU instead of the graphics card. The result can differ a little."),
@@ -831,6 +833,16 @@ PLAIN_WARN = [
     (r"scan-here map failed", "The coverage map could not be made this time."),
     (r"Cleanup backend changed during the job", "Settings changed during cleanup, so this result will be rebuilt."),
 ]
+
+
+def plain_step(node):
+    """A step's name as the Build page says it ("Side 7: Cut base"), from a progress node; "" when it has none."""
+    nid = str((node or {}).get("id") or "")
+    key = "op." + str(node.get("tool") or node.get("method") or "") if "#" in nid else nid.split("@")[0]
+    if key == "lineup.pairs": return "Line-up: matching the sides"
+    what = PROGRESS_WHAT.get(key, ("",))[0]
+    try: return what.format(n=node.get("n") or "")
+    except (KeyError, IndexError): return ""
 
 
 def plain_warning(text):

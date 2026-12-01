@@ -16,6 +16,9 @@ def observe_no_base(job):
     return observe(job)
 
 
+DOT_PLANE_MIN = 8
+RANGE_FRAME = [640, 400]        # a RANGE side: it sees the desk under the turntable (a MIRACO, 800 x 600 or 400 x 300, skips that second look)
+
 class _Platter(Method):
     node = "side.platter"; version = 1; produces = "mesh"; mem_gb = 8; soft_fail = True; argv_params = True
     scripts = ("strip_table.py", "fuse.py", "board_plane.py", "bed.py", "table_plane.py", "no_base.py", "base_geometry.py", "base_cut.py"); modules = ("methods/side.py", "methods/side_platter.py", "methods/stage_events.py"); libs = ("open3d", "numpy", "scipy")
@@ -52,6 +55,8 @@ class _Platter(Method):
             elif not live and os.path.isdir(os.path.join(S,"cache")) and not self.board_plane(ctx):
                 evidence=ctx.job("methods.side:observe_no_base",{"folder":S,"size":ctx.project.frame_size(ctx.step.side)},mem_gb=1)
             else:evidence=dict(no_base=False)
+            if evidence.get("no_base") and not touch and ctx.project.frame_size(ctx.step.side) == RANGE_FRAME and self.round_table(ctx, args):
+                evidence=dict(no_base=False)
             if evidence.get("no_base"):
                 ctx.legacy("table",side=ctx.step.n,msg="No base in view: nothing to cut")
                 return {"outputs":{},"alias_of":"raw","stats":{"source":"no base in view","base_cut_skipped":True,"lineup":"shape","observed_frames":evidence.get("frames",0)}}
@@ -85,7 +90,7 @@ class _Platter(Method):
         if support:
             st["turntable_support"] = support
         wrong = next((j for line in text.splitlines() if (j := _stage_json(line, "wrong_plane"))), None)
-        if wrong and self.name in ("auto", "plate") and not (pa and self.trusted_plane(pa)):
+        if wrong and self.name in ("auto", "plate") and not (pa and (self.trusted_plane(pa) or self.dot_plane(pa))):
             # the plane runs through the part: that cut would throw away most of the side (sides 11 and 12 of the 2026-10-06 scan lost
             # 60 to 65 %). The side goes on uncut instead: its plate is removed later by Isolation or a Cut base by hand, which costs
             # nothing, while surface cut away is gone for good
@@ -102,10 +107,30 @@ class _Platter(Method):
                       part_height_mm=float(m.group(5)))
         return {"outputs": {"mesh": "cut.ply", "plane": "plane.json"}, "stats": st}
 
+    def round_table(self, ctx, args):
+        """A second look before "no base in view": the saved-frame check wants nothing under the lowest flat layer, and a RANGE
+        also sees the desk under the turntable (sides 5 to 7 of 2026-11-24 were skipped with their base on). The cut's own
+        search must find a round rim on a stand (turntable_support verified), or a raised table: a flat top, nothing within
+        60 mm under it, and a broad flat layer further down. A close-up with no base in it sees no such desk."""
+        try: text = ctx.call(args + legacy_flags(ctx.params, PR.COMMON["side.platter"]), mem_gb=self.mem_gb, light=True)
+        except StepError: return False
+        found = lambda tag: next((j for line in text.splitlines() if (j := _stage_json(line, tag))), None)
+        support, check = found("turntable_support"), found("plane_check")
+        if support and support.get("verified"): return True
+        return bool(check and not found("wrong_plane") and check["on_plane"] >= 0.10 and check["near_under"] <= 0.03 and check["desk"] >= 0.05)
+
     @staticmethod
     def trusted_plane(path):
         from scanner.board_plane import supported
         return supported(jload(path))
+
+    @staticmethod
+    def dot_plane(path):
+        """The live plane the table's own dots carried ("source": "bed", DOT_PLANE_MIN dots or more): it lies on the table
+        whatever is under it. A RANGE also sees the desk under the turntable, broader than the turntable's top once the
+        part hides most of it, and the cut was refused as "through the part" (side 7 of 2026-11-23, 17 dots)."""
+        try: j = jload(path); return j.get("source") == "bed" and int(j.get("dots") or 0) >= DOT_PLANE_MIN
+        except Exception: return False
 
     def source(self, ctx):
         return self.name
@@ -156,8 +181,8 @@ class PlatterPlate(_Platter):
         report = jload(report_path)
         if not os.path.exists(plane):
             result = PlatterAuto().execute(ctx)
-            reason = report.get("reason", "plate top could not be verified")
-            result.setdefault("warn", []).append("plate top rejected (%s); used Auto" % reason)
+            # no raised plate under the part is the usual case (the part stands on the turntable itself), not something to
+            # warn about: every preset looks for a plate first, so the warning sat on almost every side. The report keeps why.
             result.setdefault("stats", {})["plate_top"] = report
             return result
         self._chosen_plane = plane

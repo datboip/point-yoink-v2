@@ -2,13 +2,23 @@
 
 All notable changes to PointYoink.
 
+## 2.0.7
+
+- Revopoint RANGE support: scanning, calibration and builds.
+- MIRACO: faster PC mode (7 to 11 fps). Small part and Large part are now Up close and Distance scan.
+- Distance scans: no wobble, fewer lost frames, cleaner models.
+- Each mode keeps its own Range.
+- To check now covers deletes that went wrong and loose bits.
+- Builds retry when they run out of memory.
+- Many small fixes: frozen windows, jumping panels, cut-off text.
+
 ## 2.0.6
 
 - Update notice: once a day at start, PointYoink looks on GitHub for a newer release and says so once, with a Download button. Preferences > General can turn it off.
 - YOLO Yoink has a Compare tab: your own part as each recipe built it, side by side, newest first, with Use this recipe on each card.
 - Import: the progress bar shows only while copying, not while reading the scanner's project list.
-- Scan page: the settings column in Advanced no longer runs 2 px past its panel (the right edge was clipped).
-- A Revopoint RANGE plugged in is named as such and left alone (no light, gain or stream commands). RANGE support comes in 2.0.7.
+- Scan page: the Advanced settings column is no longer cut off at the right.
+- A Revopoint RANGE plugged in is recognized and left alone.
 
 ## 2.0.5
 
@@ -35,14 +45,14 @@ All notable changes to PointYoink.
 
 ## 2.0.3
 
-- Fixed: `process.py` and `viewer.py` were missing from the repo and from every package so far, so Simplify, Fill holes, Slivers and the Ball pivoting mesh method did not work in 2.0.0 to 2.0.2. They are in now, and tests check that every script the engine runs is present and that Simplify runs end to end. If you use those tools, install this version.
+- Fixed: two program files were missing from every package so far, so Simplify, Fill holes, Slivers and Ball pivoting did not work in 2.0.0 to 2.0.2. They are in now. If you use those tools, install this version.
 - While "What is left" or the quality check runs, only the progress card in the view shows it. The second line and bar in the side panel and the top banner are gone.
 - The scan guide's two modes are called Turntable and Handheld, with a "Next scan" label. The ghost scanners button is "Scanner spots", Frame everything is "Frame all", and the orange "can't suggest" messages say what is missing in plain words.
 - README and Getting started corrected: the real ribbon (Projects, Import, Scan, Build, Edit, Export, with Build, Edit and Export off until a project is open), where the resource tiles are, the Export sheet, the Edit tools, where files and settings go, the first-launch download, and the SCANNER window. The internal design notes in docs/ are gone from the repo.
 
 ## 2.0.2
 
-- The 2.0.1 package left out three files, so it would not start. Fixed: the package is rebuilt, and the build now stops when source files are not committed.
+- The 2.0.1 package left out three files, so it would not start. Fixed.
 - The setup window says which graphics card it found ("GPU detected: ...") or that there is none, and has a Change folder button for choosing where the downloaded parts go. The choice is remembered.
 - The motion stream only looks for the scanner on home and office network addresses, and only remembers an address of that kind.
 
@@ -53,7 +63,6 @@ All notable changes to PointYoink.
 - The Motion tab shows the scanner's tilt as a horizon with a heading notch, plus a ten-second trace of heading, pitch and roll. Two steps with pictures calibrate it (stand the scanner on its base, then lay it on its front face) so pitch, roll and heading follow how you actually hold the scanner; it is remembered between runs and Clear undoes it. Set heading to here calls the way it points now 0 without touching pitch and roll. The scanner window is larger so the Motion tab does not scroll on a big screen. The scanner graph is scaled to its real frame rate.
 - Plain, Coverage and Distance now recolor the live surface right away, also while a scan is paused (they only changed the dots before).
 - The scanner's fill light control is part of the app now, so the LED button works on a fresh install.
-- Smaller: the repo's ignore list and two code comments no longer mention local-only files.
 
 ## 2.0.0
 
@@ -67,5 +76,5 @@ All notable changes to PointYoink.
 - Usage readout at the top right: CPU, GPU and memory while scanning and building.
 - Plainer words: "Coverage" for the where-to-scan-more stage, one name per tool (Line-up, Cut base), short hints for the fusion and mesh settings.
 - Fixes: the YOLO Yoink sheet closes when you change pages, clicks that did nothing now say why, "1 side" instead of "1 sides".
-- Scan (pre.13): Pause comes back at once, the voxel cache and live model are written in the background. A dragged live view keeps riding with the scanner from your angle; Home view snaps back. The turntable orbit lock now engages at the table's real turn rate in Small part mode too. The bed rim on the IR picture follows the newest dot fix and re-finds the table when the fixes disagree with it. The hint line says when the dots match none of the picked bed's, when the picked bed is not learned, and when the bed has left the picture. Learn a new bed asks how many dots it has and reports whether it found them; the map being built shows big while learning. Freehand (no bed) at the end of the bed list scans with no bed logic at all. The distance bars show the item in the middle of the picture, not the room behind it. The depth dots on the color picture stay with the picture they came with.
-- Build and projects (pre.13): the Look row is two pair buttons (Shaded / Scan color, Flat facets / Points) with Overlay and View beside them, popups open upward, the info block shows the project's size on disk and the model file's size. The Before menu names dated versions. Project cards get a trash icon with a confirm. New project asks Save / Discard / Cancel. Camera setup is in Settings with the device steps spelled out; no launch flags. Menus get separators; Help has First scan steps; Preferences gets a General tab; Getting started rewritten; About links to GitHub.
+- Scan: Pause comes back at once, the voxel cache and live model are written in the background. A dragged live view keeps riding with the scanner from your angle; Home view snaps back. The turntable orbit lock now engages at the table's real turn rate in Small part mode too. The bed rim on the IR picture follows the newest dot fix and re-finds the table when the fixes disagree with it. The hint line says when the dots match none of the picked bed's, when the picked bed is not learned, and when the bed has left the picture. Learn a new bed asks how many dots it has and reports whether it found them; the map being built shows big while learning. Freehand (no bed) at the end of the bed list scans with no bed logic at all. The distance bars show the item in the middle of the picture, not the room behind it. The depth dots on the color picture stay with the picture they came with.
+- Build and projects: the Look row is two pair buttons (Shaded / Scan color, Flat facets / Points) with Overlay and View beside them, popups open upward, the info block shows the project's size on disk and the model file's size. The Before menu names dated versions. Project cards get a trash icon with a confirm. New project asks Save / Discard / Cancel. Camera setup is in Settings with the device steps spelled out; no launch flags. Menus get separators; Help has First scan steps; Preferences gets a General tab; Getting started rewritten; About links to GitHub.

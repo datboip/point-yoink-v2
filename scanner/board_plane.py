@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Recover a board top from saved ringed markers with independent frame validation."""
+"""Recover a board top from saved ringed markers with independent frame validation. A turntable with plain dots and no
+rings (found on a RANGE scan, 2026-11-23: Auto took the desk under the turntable for the base) is recovered from the
+depth on the dots themselves."""
 import argparse
 import json
 from pathlib import Path
@@ -7,6 +9,7 @@ import time
 import numpy as np
 
 SOURCE = "saved-ringed-board-depth"
+DOT_SOURCE = "saved-dot-depth"
 VERSION = 1
 
 
@@ -15,6 +18,12 @@ def supported(plane):
     try:
         p = plane['provenance']; fit = p['fit']; hold = p['heldout']
         n = np.asarray(plane['n'], float)
+        if plane.get('source') == DOT_SOURCE:
+            return bool(p['version'] == VERSION and n.shape == (3,) and np.isfinite(n).all() and
+                        abs(np.linalg.norm(n)-1) < 1e-5 and np.isfinite(plane['d']) and
+                        fit['frames_with_three_dots'] >= 10 and fit['places'] >= 8 and fit['span_mm'] >= 60 and
+                        fit['rms_mm'] <= .75 and fit['tilt_deg'] <= 1 and hold['marker_frames'] >= 10 and
+                        hold['supported_frame_share'] >= .8)
         return bool(plane.get('source') == SOURCE and p['version'] == VERSION and
                     n.shape == (3,) and np.isfinite(n).all() and abs(np.linalg.norm(n)-1) < 1e-5 and
                     np.isfinite(plane['d']) and fit['frame_fits'] >= 10 and
@@ -32,14 +41,25 @@ def generic(plane):
 
 def recover(side):
     import bed
-    from table_plane import F
     started = time.perf_counter(); side = Path(side)
     saved = side/'table_plane.json'; old = json.loads(saved.read_text()) if saved.exists() else {}
     if supported(old): return old, {'reused': True}
     if not generic(old): return None, {'reason': 'saved plane has live or explicit provenance'}
     if not (side/'cache/pointyoink_register_pose.pose').exists() or not (side/'param/Pl.bin').exists():
         return None, {'reason': 'missing poses or calibration'}
-    cal, poses = bed._side_io(str(side)); keys = sorted(poses)
+    cal, poses = bed._side_io(str(side))
+    plane, audit = recover_rings(side, old, cal, poses)
+    if plane is None:
+        dot_plane, dot_audit = recover_dots(side, cal, poses)
+        if dot_plane is not None: return dot_plane, dict(dot_audit, seconds=time.perf_counter()-started)
+        audit = dict(audit, dots=dot_audit)
+    return plane, dict(audit, seconds=time.perf_counter()-started)
+
+
+def recover_rings(side, old, cal, poses):
+    import bed
+    from table_plane import F
+    keys = sorted(poses)
     pooled=[]; dots=[]; frames=[]; raw_count=0
     def observe(key):
         d, ir = bed.read_frame(str(side), key)
@@ -87,7 +107,49 @@ def recover(side):
     provenance = dict(version=VERSION, fit=fit, heldout=hold, raw_ring_points=raw_count,
                       frame_keys=[list(k) for k in keys[:60]])
     plane=dict(n=n.tolist(), d=distance, margin=1., keep_above=True, source=SOURCE, points=int(mask.sum()), provenance=provenance)
-    audit = dict(reliable=supported(plane), seconds=time.perf_counter()-started, **provenance)
+    audit = dict(reliable=supported(plane), **provenance)
+    return (plane if audit['reliable'] else None), audit
+
+
+def recover_dots(side, cal, poses, frames=80):
+    """The turntable top from plain dots: the depth on each dot, from frames spread over the whole side, taken into the
+    scan frame. The dots lie on one level across the spin axis; glints on the part do not. Every other frame is held
+    out and must show the same level."""
+    import bed
+    from table_plane import F, fit_plane
+    keys = sorted(poses)
+    if len(keys) < 40: return None, {'reason': 'fewer than 40 tracked frames'}
+    C = np.array([(poses[k] @ F)[:3, 3] for k in keys]); Q = C-C.mean(0); w, v = np.linalg.eigh(Q.T @ Q/len(C))
+    if np.sqrt(max(w[1], 0)) < 15: return None, {'reason': 'the camera did not circle the part'}
+    axis = v[:, 0]; seen = []
+    for i in np.unique(np.linspace(0, len(keys)-1, min(frames, len(keys))).round().astype(int)):
+        d, ir = bed.read_frame(str(side), keys[i])
+        if ir is None: continue
+        dp = bed.dot_depth_points(d, cal, bed.detect_dots(ir)); dp = dp[np.isfinite(dp).all(1)]; T = poses[keys[i]] @ F
+        seen.append(dp @ T[:3, :3].T + T[:3, 3])
+    fitted, held = seen[::2], seen[1::2]
+    if sum(len(p) for p in fitted) < 40: return None, {'reason': 'too few dots with depth', 'frames': len(seen)}
+    P = np.concatenate(fitted)
+    if (C.mean(0)-P.mean(0)) @ axis < 0: axis = -axis
+    h = P @ axis; edges = np.arange(np.floor(h.min()), h.max()+2, 1.); full = np.convolve(np.histogram(h, edges)[0], np.ones(3), 'same')
+    level = edges[np.nonzero(full >= .5*full.max())[0][0]]+.5         # the lowest full level: the board lies under the part
+    on = np.abs(h-level) < 3
+    for band in (2.5, 1.5):
+        if on.sum() < 30: return None, {'reason': 'too few dots on one level', 'dots': int(on.sum())}
+        n, c = fit_plane(P[on]); n = n if n @ axis > 0 else -n; distance = float(n @ c); on = np.abs(P @ n-distance) < band
+    e1 = np.cross(n, [1., 0, 0]); e1 = e1 if np.linalg.norm(e1) > .1 else np.cross(n, [0, 1., 0]); e1 /= np.linalg.norm(e1); e2 = np.cross(n, e1)
+    places = bed._cluster2d(np.stack([P[on] @ e1, P[on] @ e2], 1), bed.POOL_CLUSTER, 3)[0]       # a dot is seen at its place again and again
+    near = lambda p: int((np.abs(p @ n-distance) < 2.5).sum())
+    fit = dict(frames=len(fitted), frames_with_three_dots=sum(near(p) >= 3 for p in fitted), dots=int(on.sum()), places=len(places),
+               span_mm=float(np.linalg.norm(places.max(0)-places.min(0))) if len(places) else 0., on_level_share=float(on.mean()),
+               rms_mm=float(np.sqrt(np.mean((P[on] @ n-distance)**2))), tilt_deg=float(np.degrees(np.arccos(min(1., n @ axis)))))
+    marked = [p for p in held if len(p) >= 3]; supported_frames = sum(near(p) >= 3 for p in marked)
+    hold = dict(frames=len(held), marker_frames=len(marked), supported_frames=supported_frames,
+                supported_frame_share=supported_frames/max(len(marked), 1),
+                dot_near_plane_share=float(np.mean(np.abs(np.concatenate(marked) @ n-distance) < 2.5)) if marked else 0.)
+    provenance = dict(version=VERSION, method='dots', fit=fit, heldout=hold)
+    plane = dict(n=n.tolist(), d=distance, margin=1., keep_above=True, source=DOT_SOURCE, points=int(on.sum()), provenance=provenance)
+    audit = dict(reliable=supported(plane), **provenance)
     return (plane if audit['reliable'] else None), audit
 
 

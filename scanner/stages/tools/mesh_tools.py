@@ -50,6 +50,12 @@ class _MeshTool(Tool):
     kinds = ("mesh",)
 
 
+
+def mem_for(faces, base):
+    """A mesh tool's memory request grows with the mesh: a fixed 4 GB killed Loose pieces on an 8-side MIRACO Far model
+    (2026-11-30). ~0.6 GB per million faces plus 2 GB; the run's own limit still caps it."""
+    return max(float(base), 2.0 + 0.6 * float(faces or 0) / 1e6)
+
 @register
 class Isolation(_MeshTool):
     name = "isolation"; label = "Isolation"; version = 1; mem_gb = 4; detect = True
@@ -60,7 +66,8 @@ class Isolation(_MeshTool):
         rate = float(ctx.params["rate"])
         if round(rate / 100.0, 9) != 0.03: args += ["--min-share", str(round(rate / 100.0, 9))]
         from ..plyio import counts
-        text = ctx.call(args, mem_gb=self.mem_gb, light=counts(ctx.inputs["parent"].files["mesh"]).get("face", 0) < 1_500_000)
+        faces = counts(ctx.inputs["parent"].files["mesh"]).get("face", 0)
+        text = ctx.call(args, mem_gb=mem_for(faces, self.mem_gb), light=faces < 1_500_000)
         st = {}
         for ln in text.strip().splitlines():
             m = KEPT_RE.search(ln)
@@ -80,7 +87,8 @@ class _ProcessTool(_MeshTool):
     def execute(self, ctx):
         args = [script("process.py"), ctx.inputs["parent"].files["mesh"], os.path.join(ctx.out_dir, "mesh.ply"),
                 "--clean", "--isolation-rate", "0", "--smooth-times", "0"] + self.flags(ctx.params)
-        text = ctx.call(args, mem_gb=self.mem_gb, env=PROC_ENV)
+        from ..plyio import counts
+        text = ctx.call(args, mem_gb=mem_for(counts(ctx.inputs["parent"].files["mesh"]).get("face", 0), self.mem_gb), env=PROC_ENV)
         st = {}
         for ln in text.splitlines():
             if ln.startswith("STAGE ") and ln.split(" ", 2)[1] in ("filled", "slivers", "cleaned", "done", "simplify_check"):

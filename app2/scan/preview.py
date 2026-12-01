@@ -10,17 +10,70 @@ from app2.scan import timing
 W, H = 800, 600
 OVERLAY_MATRIX = np.eye(3)
 PARAM_DIR = None
+RGB_ASPECT = W / H   # the color camera's own picture shape (width / height), from the size in its calibration
 RGB_CAL = None       # (K, R, T) of the connected scanner's color camera, read from its own param folder (set_rgb_calib)
 
 
 def set_rgb_calib(param_dir):
     """Read this scanner's color camera calibration; without it the color view shows no depth guides."""
-    global RGB_CAL,OVERLAY_MATRIX,PARAM_DIR
+    global RGB_CAL,OVERLAY_MATRIX,PARAM_DIR,RGB_ASPECT
     PARAM_DIR=param_dir
     OVERLAY_MATRIX=np.eye(3)
-    from fuse import read_rgb_calib
+    from fuse import read_rgb_calib, calib_size
     RGB_CAL = read_rgb_calib(param_dir)
+    try:
+        import os
+        w, h = calib_size(open(os.path.join(param_dir, "Prgb.bin"), "rb").read(4)); RGB_ASPECT = w / h
+    except (OSError, TypeError): RGB_ASPECT = W / H
     return RGB_CAL is not None
+
+
+TURNS = dict(range=1)   # quarter turns clockwise that show a scanner's pictures upright: a RANGE's cameras sit sideways in its bar
+GUIDE_POINTS = ("near", "far", "outline", "center", "part_center", "depth_outline", "box", "aim", "dots_xy", "missing_xy", "left_fov", "right_fov")
+
+
+def turn_points(points, size, k):
+    """Picture positions after k quarter turns clockwise. size: the picture's (width, height) before the turn."""
+    p = np.asarray(points, float); w, h = size
+    for _ in range(k % 4): p = np.stack([h - 1 - p[..., 1], p[..., 0]], -1); w, h = h, w
+    return p
+
+
+class Upright:
+    """The finished pictures as the user should see them: turned upright for a scanner whose cameras sit sideways, and
+    the color picture in its own shape (it is worked on as 800x600 whatever the camera sends). The guide marks turn with
+    their picture. Everything before this keeps the cameras' own layout. The same picture in gives the same object out:
+    the tiles count frames and keep their dot layer by that."""
+    def __init__(self, k=0): self.k = k % 4; self.seen = {}
+
+    def once(self, name, src, make):
+        hit = self.seen.get(name)
+        if hit is None or hit[0] is not src: hit = self.seen[name] = (src, make(src))
+        return hit[1]
+
+    def image(self, name, a, aspect=None):
+        if a is None: return None
+        def make(a):
+            if aspect and abs(aspect - a.shape[1] / a.shape[0]) > .01:
+                a = cv2.resize(a, (a.shape[1], round(a.shape[1] / aspect)), interpolation=cv2.INTER_AREA)
+            return np.ascontiguousarray(np.rot90(a, -self.k)) if self.k else a
+        return self.once(name, a, make)
+
+    def guides(self, name, data):
+        if not data or not self.k: return data
+        size = data["size"]; out = dict(data, size=size[::-1] if self.k % 2 else size)
+        for key in GUIDE_POINTS:
+            if data.get(key) is not None: out[key] = self.once(name + key, data[key], lambda p: turn_points(p, size, self.k))
+        return out
+
+    def view(self, v):
+        aspect = RGB_ASPECT if abs(RGB_ASPECT - W / H) > .01 else None
+        if not self.k and aspect is None: return v
+        for name in ("ir", "depth", "ir_right", "ir_both"): setattr(v, name, self.image(name, getattr(v, name)))
+        v.colour_clean = self.image("colour" if v.colour_clean is v.colour else "clean", v.colour_clean, aspect)
+        v.colour = self.image("colour", v.colour, aspect)
+        for name in ("colour_guides", "ir_guides", "right_guides"): setattr(v, name, self.guides(name, getattr(v, name)))
+        return v
 def distance_note(frame):
     if not frame.zref_mm:return None
     source=getattr(frame,'distance_source',None) or 'center region'
@@ -341,7 +394,8 @@ class Composer:
     COLOUR_HZ = 60.0   # how often to look for a new color frame; a 1/30 s wait plus the decode could never keep up with 30 fps
     COVER_S = 3.0      # the scan box is where depth showed up over this many seconds: steady, but follows a new range
 
-    def __init__(self, cal, emit, colour_fn=None):
+    def __init__(self, cal, emit, colour_fn=None, turn=0):
+        self.upright = Upright(turn)
         self.cal = cal; self.emit = emit; self.zref = None; self.rgb = None; self.jpeg = None
         self._rgb_packet=(None,None,0)
         self.distance_source="center region"
@@ -406,7 +460,7 @@ class Composer:
                 job, self.box = self.box, None
             try:
                 if job is not None:
-                    timing.mark('compose_start'); self.emit("live", self.compose(**job)); timing.mark('compose_end')
+                    timing.mark('compose_start'); self.emit("live", self.upright.view(self.compose(**job))); timing.mark('compose_end')
                     self.wake_color()
             except Exception as e: print("preview:", e, flush=True)
 
@@ -419,8 +473,10 @@ class Composer:
                 self.color_ready=False
             try:
                 v=self.colour_only()
-                if v is not None:self.emit('live',v);timing.mark('color_emitted')
-            except Exception as e:print('color preview:',e,flush=True)
+                if v is not None:self.emit('live',self.upright.view(v));timing.mark('color_emitted')
+            except Exception as e:
+                import traceback;at=traceback.extract_tb(e.__traceback__)[-1]
+                print('color preview: %s (%s line %d)'%(e,at.name,at.lineno),flush=True)
 
     def update_cover(self, d, now=None):
         """Remember where this frame had depth; the live box is the union over the last COVER_S seconds, drawn at

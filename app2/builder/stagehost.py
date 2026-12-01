@@ -300,14 +300,31 @@ class StageHost:
             return self.e.set_op("meshed", chain[-1][2]["id"], params)
         return self.e.add_op("meshed", {"tool": "finish", "params": params})
 
+    def _scanner(self):
+        """'range', 'miraco-far' or 'miraco': the scanner (and for a MIRACO, its camera) this project's sides were made
+        with. Most sides from the Far camera (their copied calibration says so) counts as 'miraco-far'."""
+        try:
+            from app2.__main__ import side_params, depth_size
+            params = side_params(self.p.root)
+            if any(depth_size(p) == (640, 400) for p in params[:1]): return "range"
+            import json as _j
+            far = 0
+            for p in params:
+                try: far += _j.load(open(os.path.join(p, "calibration-source.json"))).get("declared_mode") == "far"
+                except (OSError, ValueError): pass
+            return "miraco-far" if params and far * 2 > len(params) else "miraco"
+        except Exception: return "miraco"
+
     def h_custom_onetap(self, fragment, preset):
-        from app2.builder.preset_store import validate_fragment
-        return self.h_onetap(preset, validate_fragment(fragment))
+        from app2.builder.preset_store import validate_fragment, auto_for
+        preset, fragment = auto_for(preset, fragment, self._scanner())
+        return self.h_onetap(preset, None if fragment is None else validate_fragment(fragment))
 
     def h_apply_custom(self, fragment, preset):
-        from app2.builder.preset_store import validate_fragment
+        from app2.builder.preset_store import validate_fragment, auto_for
         from stages import params as PR
-        fragment = validate_fragment(fragment)
+        preset, fragment = auto_for(preset, fragment, self._scanner())
+        fragment = None if fragment is None else validate_fragment(fragment)
         def edit(r):
             new = PR.apply_preset(r, preset, fragment)
             r.clear(); r.update(new)
@@ -697,7 +714,7 @@ class StagesRun:
     def done_text(self, prog):
         if self.to and self.to not in ("report", "all"):
             return "%s built%s" % (stage_word(self.to), took(prog))
-        return ("Model built: %s%s" % (prog.model or "model.ply", took(prog))) if self.publish else "Model built" + took(prog)
+        return ("Model built: %s%s" % (os.path.basename(prog.model or "model.ply"), took(prog)))      # the name, not the whole path (user, 2026-11-28) if self.publish else "Model built" + took(prog)
 
     def parse(self, ln, prog):
         """One output line into the BuildProgress; returns log lines. Also keeps prog.nodes {id: event} and prog.plan for
@@ -763,7 +780,9 @@ def step_words(info):
     g = STAGE_WORD.get(head.split(".")[0], head)
     if info.get("n"): g += " %d" % info["n"]
     rest = head.split(".", 1)[1] if "." in head else ""
-    if "#" in i: rest = (rest + " " if rest else "") + "tool " + i.split("#", 1)[1]
+    if "#" in i:                                                  # "Meshed: Delete 2", not "Meshed tool op-0002"
+        tool = str(info.get("tool") or "").replace("_", " ")         # the op id is not the number the lists show: left out
+        return "%s: %s" % (g, tool.capitalize() if tool else "an edit")
     return (g + " " + rest).strip()
 
 

@@ -31,6 +31,9 @@ def default_format():
     QSurfaceFormat.setDefaultFormat(f)
 
 
+QUARTER = np.array([[0, 1, 0, 0], [-1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1.]])   # a camera turned a quarter clockwise about its own line of sight
+
+
 def scanner_fov(fy, height=600):
     """The depth camera's vertical field of view in degrees: 2 atan((height / 2) / fy)."""
     return math.degrees(2.0 * math.atan((height / 2.0) / fy))
@@ -71,9 +74,14 @@ class ModelView(QOpenGLWidget):
         if on != self.following: self.following = on; self.following_changed.emit(on)
 
     # ---------------- data in ----------------
-    def set_lens(self, fx, fy, cx, cy, width=800, height=600):
-        """The depth camera's intrinsics (pixels of its 800 x 600 picture): the view uses the scanner's own lens, off
-        centre where its principal point is, so at Home the model lands where the IR picture shows the part."""
+    def set_lens(self, fx, fy, cx, cy, width=800, height=600, turn=0):
+        """The depth camera's intrinsics (pixels of its width x height picture): the view uses the scanner's own lens, off
+        centre where its principal point is, so at Home the model lands where the IR picture shows the part.
+        turn: quarter turns clockwise that show this scanner's pictures upright (a RANGE: 1); Home turns the same way."""
+        self.roll = np.eye(4)
+        for _ in range(turn % 4):
+            fx, fy, cx, cy, width, height = fy, fx, height - 1 - cy, cx, height, width
+            self.roll = self.roll @ QUARTER
         self.cam.set_intrinsics(fx, fy, cx, cy, width, height); self.update()
 
     def set_points(self, P, N=None, levels=None):
@@ -112,7 +120,7 @@ class ModelView(QOpenGLWidget):
     def has_mesh(self): return self._have_mesh
 
     def set_home(self, T, pivot):
-        self.cam.set_home(T, pivot); self._set_following(True); self.update()
+        self.cam.set_home(np.asarray(T, float) @ getattr(self, 'roll', np.eye(4)), pivot); self._set_following(True); self.update()
 
     def go_home(self):
         self._set_following(True); self.cam.go_home(); self.update()
@@ -120,7 +128,7 @@ class ModelView(QOpenGLWidget):
     def follow_scanner(self, T, pivot):
         """The scanner moved (a tracked frame): Home becomes its new pose, and the view goes along unless the user has
         turned it away (the Tk scanner's model panel did the same)."""
-        v = self.cam.view.copy(); p = self.cam.pivot.copy(); old = self.cam.home
+        v = self.cam.view.copy(); p = self.cam.pivot.copy(); old = self.cam.home; T = self._smooth_follow(np.asarray(T, float)) @ getattr(self, 'roll', np.eye(4))
         self.cam.set_home(T, pivot)
         if not self.following:
             if self.ride and old is not None:        # 2026-10-24 "keep spinning": your angle rides along with the scanner, so the part keeps turning
@@ -129,6 +137,24 @@ class ModelView(QOpenGLWidget):
                 self.cam.view = O @ np.linalg.inv(T1); self.cam.pivot = (T1 @ np.linalg.inv(T0) @ np.append(p, 1.0))[:3]
             else: self.cam.view, self.cam.pivot = v, p
         self.update()
+
+    FOLLOW_KEEP = 0.65          # share of the last shown pose kept each frame: the tracked pose wobbles ~1 mm / 0.3 deg, and the view shook with it
+    FOLLOW_RESET_MM, FOLLOW_RESET_DEG = 60.0, 25.0     # a real jump (new side, relocalized): go there at once
+
+    def _smooth_follow(self, T):
+        """Only the view that rides with the scanner is smoothed; the scan's own poses are not touched (2026-11-29: the
+        live side bobbed left and right)."""
+        prev = getattr(self, '_follow_T', None)
+        if prev is not None:
+            from scipy.spatial.transform import Rotation as R
+            d = np.linalg.norm(T[:3, 3] - prev[:3, 3]); a = np.degrees((R.from_matrix(prev[:3, :3]).inv() * R.from_matrix(T[:3, :3])).magnitude())
+            if d < self.FOLLOW_RESET_MM and a < self.FOLLOW_RESET_DEG:
+                k = self.FOLLOW_KEEP; q0 = R.from_matrix(prev[:3, :3]).as_quat(); q1 = R.from_matrix(T[:3, :3]).as_quat()
+                if np.dot(q0, q1) < 0: q1 = -q1
+                q = k * q0 + (1 - k) * q1; q /= np.linalg.norm(q)
+                S = np.eye(4); S[:3, :3] = R.from_quat(q).as_matrix(); S[:3, 3] = k * prev[:3, 3] + (1 - k) * T[:3, 3]
+                T = S
+        self._follow_T = T.copy(); return T
 
     def select_in_mask(self, P, mask, tol=None):
         """Clean's box / lasso: mask is a widget-sized bool image (device pixels). Reads the last frame's depth once."""

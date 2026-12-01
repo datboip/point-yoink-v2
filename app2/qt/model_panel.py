@@ -428,9 +428,9 @@ class ModelPanel(QWidget):
         if colour != self.overlay.ring: self.overlay.ring = colour; self.overlay.update()
         if getattr(self, 'frame', None) is not None and colour != self.frame.ring: self.frame.ring = colour; self.frame.update()
 
-    def set_lens(self, cal):
-        """cal: (fx, fy, cx, cy) of the depth camera (Pl.bin)."""
-        if self.view is not None: self.view.set_lens(*cal)
+    def set_lens(self, cal, size=(800, 600), turn=0):
+        """cal: (fx, fy, cx, cy) of the depth camera (Pl.bin). size: its picture. turn: quarter turns that show it upright."""
+        if self.view is not None: self.view.set_lens(*cal, *size, turn=turn)
 
     def home(self):
         if self.page == "gl": self.view.go_home()

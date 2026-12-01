@@ -95,7 +95,7 @@ def test_edit_hides_the_whole_rail_box_and_the_build_rail_has_no_more_tools_row(
     import inspect
     from app2.qt import edit_page, build_words as W
     src = inspect.getsource(edit_page)
-    assert "build.rail_scroll.hide()" in src and "build.rail_scroll.show()" in src          # its empty box no longer takes half the column
+    assert "rail_row\", build.rail_scroll).hide()" in src and "rail_row\", build.rail_scroll).show()" in src          # its empty box no longer takes half the column
     assert "More tools" not in [r["row"] for r in W.STAGES]                                  # lives in Edit now
     assert "_more_menu" not in src and "Hole Filling" in src and "Remove slivers" in src          # the extras are buttons, not a dropdown
 

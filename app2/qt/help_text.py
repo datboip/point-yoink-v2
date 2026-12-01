@@ -69,7 +69,11 @@ class HelpButton(QPushButton):
             window._help_card=card
         if card.isVisible() and card.title.text()==self.title and card.text.text()==self.help_text: card.hide(); return      # its own ? again closes it
         card.title.setText(self.title);card.text.setText(self.help_text)
-        h=max(72,card.text.heightForWidth(316));card.text.setFixedHeight(h);card.setFixedHeight(h+82)      # the card grows to fit its text
+        card.ensurePolished();card.text.ensurePolished()          # measured before the style set its font, the text was cut top and bottom (2026-12-01)
+        from PySide6.QtGui import QFontMetrics
+        from PySide6.QtCore import QRect
+        fit=QFontMetrics(card.text.font()).boundingRect(QRect(0,0,316,100000),int(Qt.TextFlag.TextWordWrap),self.help_text).height()
+        h=max(72,card.text.heightForWidth(316),fit);card.text.setFixedHeight(h);card.setFixedHeight(h+82)      # the card grows to fit its text
         point=self.mapTo(window,self.rect().bottomLeft())
         card.move(max(8,min(point.x(),window.width()-card.width()-8)),max(8,min(point.y()+4,window.height()-card.height()-8)))
         card.show();card.raise_()

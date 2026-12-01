@@ -29,8 +29,10 @@ class StatusView:
     """The status line and the banner. kind: tracking, lost, paused, idle, building, noframes, gone, replay_end, slow (it
     picks the colour of the pill and of the rings round the IR picture and the model). stats: [(template with {} for the value,
     value text, colour name or None)]. auto_msg: what Auto gain is doing (the controls show it; the status line only
-    when the controls have no room). banner: (level "warn" / "lost" / "info", text, more) or None."""
-    __slots__ = ("kind", "pill", "stats", "hint", "banner", "auto_msg")
+    when the controls have no room). banner: (level "warn" / "lost" / "info", text, more) or None. note: while a side
+    records, why tracking is not plain (lost, settling, too little in view), in its own badge; the pill itself stays
+    "Side N scanning" so it does not flip between sentences frame to frame (user, 2026-11-28)."""
+    __slots__ = ("kind", "pill", "stats", "hint", "banner", "auto_msg", "note")
 
     def __init__(self, **kw):
         for k in self.__slots__: setattr(self, k, kw.get(k))
@@ -121,7 +123,8 @@ def buttons(s):
             from app2.scan.object_modes import label
             b['go']=('Use '+label(mode),'pause',True);b['go_action']='switch_camera_match'
             hint='The frames match '+label(mode)+'. Click to switch. Capture stays paused; a new side is made if needed.'
-        else:b['go']=("Checking camera" if getattr(s,"calibration_missing",None) is False else "Choose camera calibration","primary",False);hint=s.calibration_error
+        elif getattr(s,"calibration_missing",None) is False:b['go']=("Checking camera","primary",False);hint=s.calibration_error
+        else:b['go']=("Choose camera calibration","primary",True);b['go_action']='open_camera_setup';hint=s.calibration_error   # it looked like a button and did nothing (2026-11-29)
         b['learn']=(b['learn'][0],b['learn'][1],False)
     b["hint"] = hint
     if (getattr(s,'range_test',None) or {}).get('active'):
@@ -180,12 +183,13 @@ def status_view(s, last, side_stats, fps, base_text, auto_msg, quiet=0.0, gone_t
     """The status line from the state (Tk tick()'s bar in sentence case). last: the newest tracking result or None;
     side_stats: (frames, kept, lost) of the picked side or None; quiet: seconds without a frame; gone_text: the
     source's own words when it is gone (scanner unplugged, replay played out)."""
-    no = s.picked; banner = None
+    no = s.picked; banner = None; note = ""
     if s.cam == "noframes":
         kind, pill = "noframes", "No frames"
         banner = ("warn", ("No frames from the scanner for %d s. Side %d is paused and will reconnect by itself." % (quiet, no))
                   if no is not None else "No frames from the scanner for %d s. It reconnects by itself." % quiet,
-                  "Check the USB cable and that the scanner is still in PC mode.")
+                  "Check the USB cable. A RANGE can take a minute to come back." if "RANGE" in str(s.source_label)     # it has no PC mode
+                  else "Check the USB cable and that the scanner is still in PC mode.")
     elif s.cam == "gone":
         kind, pill = "gone", "Scanner disconnected"; banner = ("lost", gone_text, "")
     elif s.cam == "replay_end":
@@ -198,28 +202,28 @@ def status_view(s, last, side_stats, fps, base_text, auto_msg, quiet=0.0, gone_t
     elif not s.recording:
         kind, pill = ("idle", "Not scanning") if no is None else ("paused", "Side %d paused" % no)
     elif last is None or last["ok"]:
-        kind = "tracking"
-        pill = "Side %d tracking" % no + (" (found again by the table dots)" if last and last.get("hinted")
-                                          else " (found again)" if last and last.get("reloc") else "")
-    elif last.get("few"): kind, pill = "lost", "Side %d: too little of the part in view" % no
-    elif last.get("unsure") and s.picked_touch: kind, pill = "lost", "Side %d: finding the part on the model" % no
-    elif last.get("unsure"): kind, pill = "lost", "Side %d lost: finding where it was after the pause" % no
-    else: kind, pill = "lost", "Side %d lost: turn back to where it was green" % no
+        kind, pill = "tracking", "Side %d scanning" % no
+        note = "Found again" if last and last.get("reloc") else ""
+    elif last.get("few"): kind, pill, note = "lost", "Side %d scanning" % no, "Too little of the part in view"
+    elif last.get("unsure") and s.picked_touch: kind, pill, note = "lost", "Side %d scanning" % no, "Finding the part on the model"
+    elif last.get("unsure"): kind, pill, note = "lost", "Side %d scanning" % no, "Lost: finding where it was after the pause"
+    else: kind, pill, note = "lost", "Side %d scanning" % no, "Lost: turn back to where it was green"
     if s.recording and getattr(s,'lost_display',False) and last and last['ok']:
-        kind,pill='lost','Side %d: tracking is settling' % no
+        kind,note='lost','Tracking is settling'
     if getattr(s,'stream_warning',None) and banner is None:banner=('warn',s.stream_warning,'If this keeps happening, pause, then restart the scanner.')
     stats = []
     if side_stats is not None:
         stats.append(("{} frames", str(side_stats[0]), None))
         stats.append(("{} lost", str(side_stats[2]), "lost" if side_stats[2] else None))
-    stats.append(("{} fps", "%.1f" % fps, "warn" if (s.recording and fps < 1.0) else None))
+    # padded with figure spaces (as wide as a digit): 9.9 and 10.1 take the same room, so nothing after it jumps
+    stats.append(("{} fps", ("%.1f" % fps).rjust(4, "\u2007"), "warn" if (s.recording and fps < 1.0) else None))
     if last and last["ok"] and s.recording and _num(last.get("fit")) and _num(last.get("rmse")):
         stats.append(("fit {}", "%.2f" % last["fit"], None)); stats.append(("error {} mm", "%.2f" % last["rmse"], None))
     if no is not None and base_text:
         word, _, val = base_text.partition(": ")
         stats.append((word + ": {}", val, "platter" if val.startswith("bed") else None))
     return StatusView(kind=kind, pill=pill, stats=stats, hint=buttons(s)["hint"], banner=banner,
-                      auto_msg=auto_msg if (auto_msg and s.recording) else "")
+                      auto_msg=auto_msg if (auto_msg and s.recording) else "", note=note if s.recording else "")
 
 
 def stats_text(view):

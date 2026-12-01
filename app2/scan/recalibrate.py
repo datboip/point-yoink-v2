@@ -97,7 +97,7 @@ def rebuild_copy(project, side, calibration, output, build=True, mesh_output=Non
         finally:
             session._close(None)
         restored_images=restore_saved_color(folder,replacement,plan)
-        if not any(row['ok'] for row in rows): raise ValueError('Large part replay kept no frames. The source was not changed.')
+        if not any(row['ok'] for row in rows): raise ValueError('Distance scan replay kept no frames. The source was not changed.')
         target = output / 'data' / folder.name
         shutil.rmtree(target)
         shutil.copytree(replacement, target)
@@ -125,7 +125,7 @@ def rebuild_copy(project, side, calibration, output, build=True, mesh_output=Non
 
 
 def main():
-    parser=argparse.ArgumentParser(description='Rebuild with Large part calibration in a new copy.')
+    parser=argparse.ArgumentParser(description='Rebuild with Distance scan calibration in a new copy.')
     parser.add_argument('project');parser.add_argument('--side',type=int,required=True)
     parser.add_argument('--calibration',required=True);parser.add_argument('--output',required=True)
     parser.add_argument('--track-only',action='store_true');parser.add_argument('--mesh-output')

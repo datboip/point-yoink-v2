@@ -23,7 +23,7 @@ def test_a_flagged_side_is_left_out_warned_about_and_recorded_then_the_build_goe
     p = Probe({"s11": True, "s2": True}); go = lambda: setattr(p, "went", p.went + 1)
     p._onetap_flagged(R, go)
     assert p.calls == [("h_apply", ([("leave_out", ("s11",), None)],))] and p.went == 1
-    text, k = p.notes[0]; assert "Side 11 was left out" in text and "72%" in text and "Use back on" in text and k["secs"] >= 30
+    text, k = p.notes[0]; assert "Side 11 was left out" in text and "72%" in text and "See To check" in text and k["secs"] >= 30
     p.snap.sides[0]["active"] = False                                       # the engine now has it out
     assert p._auto_out_load() == {"s11": {"n": 11, "agree": 72, "alone": 10.4}}
     p.snap.sides[0]["active"] = True                                        # the user turned Use back on: the record goes

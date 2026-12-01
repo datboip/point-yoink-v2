@@ -366,8 +366,8 @@ class TrackerHost:
         count=quality.get('inliers',0);runner=quality.get('runner_up',count);rms=quality.get('rms_mm');span=quality.get('span_mm',0)
         valid=rms is not None and np.isfinite([rms,span]).all() and 0<=rms<=bed.HIT_RMS and count>=bed.HIT_MIN and count>=bed.HIT_RATIO*runner and span>0 and span>=3*rms
         if valid and hasattr(self.trk,'_marker_anchor'):
-            mm=min(bed.HINT_GUARD_MM,max(.1,3*float(rms)))
-            deg=min(bed.HINT_GUARD_DEG,float(np.degrees(np.arctan2(mm,span))))
+            mm=min(bed.HINT_GUARD_MM,max(bed.HINT_GUARD_MIN_MM,3*float(rms)))      # a floor: the Far camera's own depth noise is
+            deg=min(bed.HINT_GUARD_DEG,max(bed.HINT_GUARD_MIN_DEG,float(np.degrees(np.arctan2(mm,span)))))   # ~1 mm, and 3x the dots' rms (0.9 mm) refused good fits (2026-11-30)
             self.trk.hint(T,guard_mm=mm,guard_deg=deg,marker_anchor=True)
         else:self.trk.hint(T,guard_mm=bed.HINT_GUARD_MM,guard_deg=bed.HINT_GUARD_DEG)
 

@@ -29,7 +29,7 @@ def saved_spacing(scan):
         sp = json.load(open(os.path.join(scan, 'property.rvproj'))).get('scan_param', {})
         width = int(sp.get('depth_width') or 0)
         if not width: return None
-        cal = np.asarray(read_calib(os.path.join(scan, 'param', 'Pl.bin'))) * width / 800
+        cal = np.asarray(read_calib(os.path.join(scan, 'param', 'Pl.bin'), (width, int(sp.get('depth_height') or 0))))
         return depth_spacing(depth, cal)
     except (OSError, ValueError, struct.error):
         return None

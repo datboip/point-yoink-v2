@@ -90,6 +90,8 @@ POOL_CLUSTER, POOL_MIN_OBS = 4.0, 2
 POOL_MAX_DOTS, POOL_MAX_RING, POOL_MAX_FRAMES = 25, 400, 90
 LEARN_TURN_DEG, LEARN_MIN_DOTS, LEARN_TIMEOUT = 370.0, 12, 150.0        # 150 s: a slow table (one turn in two minutes) still learns
 HINT_GUARD_MM, HINT_GUARD_DEG = 15.0, 5.0     # a hinted frame must land this close to the dots' pose (worst dots pose seen: 8.5 mm, 2.4 deg)
+HINT_GUARD_MIN_MM, HINT_GUARD_MIN_DEG = 4.0, 1.5   # a marker hint's guard never tighter: a sprayed part in Large part was refused frame after frame at 1 mm / 1 deg
+HINT_MOVE_MIN_MM, HINT_MOVE_MIN_DEG = 4.0, 2.0     # a "move" smaller than both is the camera's noise, not the part moving (it paused side after side, 2026-11-30)
 HINT_GIVE_UP = 2               # refused hinted fits that agree on where the part now sits on the table: it moved there, the dots no longer place it
 HINT_AGREE_MM, HINT_AGREE_DEG = 10.0, 5.0     # ... agree: the same move of the part within this (at the platter centre)
 ON_TABLE_MM, ON_TABLE_DEG = 5.0, 5.0          # a part moved on the table stays on it: the platter's plane in the part's frame moves by at most this
@@ -255,6 +257,15 @@ def _min_area_rect(Q):
     return np.array([cx, cy]), float(w), float(h), float(a)
 
 
+def cover_dots(outline, dots, dot_diam=None):
+    """A centred circle widened to reach past its farthest dot (by half a dot and 3 mm, as fit_outline grows); any other
+    outline as it is."""
+    D = np.asarray(dots, float)
+    if not len(D) or not getattr(outline, "centred_circle", False): return outline
+    far = float(np.linalg.norm(D[:, :2], axis=1).max()) + (dot_diam / 2 if dot_diam else 4.0) + 3.0
+    return Outline("circle", (0.0, 0.0), far) if far > outline.radius else outline
+
+
 def fit_outline(M, dot_diam=None, surf=None, reach=None, shape=None):
     """The bed's outline from its learned dots M (N, 2, bed frame) and, when seen, the dark flat surface around them
     (surf (K, 2), same frame, only out to OUTLINE_PAST mm past the dots). A circle about the spin centre (radius: reach
@@ -262,7 +273,10 @@ def fit_outline(M, dot_diam=None, surf=None, reach=None, shape=None):
     (min-area rectangle under OUTLINE_RECT_SHARE of the circle's area: a square mat, a calibration board), then a
     rectangle grown by half a dot and 3 mm, and out to the surface's 98th percentile on each side. shape forces one."""
     M = np.asarray(M, float).reshape(-1, 2); grow = (dot_diam / 2 if dot_diam else 4.0) + 3.0
-    rad = float(reach) if reach is not None else float(np.linalg.norm(M, axis=1).max() + grow) if len(M) else 97.0
+    far = float(np.linalg.norm(M, axis=1).max() + grow) if len(M) else None
+    # never inside the farthest dot: the learner's reach (its dark-surface edge) came out at 217 mm on the big Revopoint
+    # turntable whose outer dots sit at 239 mm, and the outline, the thumbnail and the rim checks cut them (2026-11-28)
+    rad = max(float(reach), far) if (reach is not None and far is not None) else float(reach) if reach is not None else far if far is not None else 97.0
     circle = Outline("circle", (0.0, 0.0), rad)
     if len(M) < 4 or shape == "circle": return circle
     c, w, h, a = _min_area_rect(M)
@@ -837,6 +851,7 @@ class BedModel:
         self.outline = kw["outline"] if isinstance(kw.get("outline"), Outline) else \
             Outline.from_json(kw.get("outline"), float(kw.get("radius_mm", 97.0)))
         self.dot_diam_mm = kw.get("dot_diam_mm")
+        self.outline = cover_dots(self.outline, self.dots, self.dot_diam_mm)    # beds saved before the fit_outline fix
         self.rms_mm = kw.get("rms_mm"); self.lift_mm = float(kw.get("lift_mm", 0.0) or 0.0)
         self.self_ambiguity = kw.get("self_ambiguity"); self.calib_md5 = kw.get("calib_md5")
         self.provisional = bool(kw.get("provisional", False))    # learned from one side's own dots, kept in that project only
@@ -1131,9 +1146,13 @@ def _side_io(side):
 
 
 def read_frame(side, key):
-    p = os.path.join(side, "cache", "frame_%03d_%04d" % tuple(key))
-    d = np.frombuffer(open(p + ".dph", "rb").read(), np.uint16).reshape(H, W)
-    ir = np.frombuffer(open(p + ".irl", "rb").read(), np.uint8).reshape(H, W) if os.path.exists(p + ".irl") else None
+    """A saved frame's depth and IR picture, in the size the scanner saved (a MIRACO 800x600, a RANGE 640x400: with
+    800x600 fixed here no RANGE side gave a bed or a board plane, 2026-11-23)."""
+    from fuse import KNOWN_SIZES
+    p = os.path.join(side, "cache", "frame_%03d_%04d" % tuple(key)); raw = open(p + ".dph", "rb").read()
+    shape = next(((h, w) for w, h in KNOWN_SIZES if w * h * 2 == len(raw)), (H, W))
+    d = np.frombuffer(raw, np.uint16).reshape(shape)
+    ir = np.frombuffer(open(p + ".irl", "rb").read(), np.uint8).reshape(shape) if os.path.exists(p + ".irl") else None
     return d, ir
 
 
@@ -1207,6 +1226,15 @@ def learn_from_side(side, every=3, plane=None, max_frames=None):
 def provisional_bed(side, plane, source):
     """A bed from one saved side's own dots, for a project scanned without a learned bed (the window runs this on its
     table-finder thread; it takes 2-4 s). plane: the side's platter (n, off), scan frame. (BedModel, None) or (None, why)."""
+    try: dots = dot_plane(side)
+    except Exception: dots = None
+    # Auto can take the desk under a turntable for the base (a RANGE scan, 2026-11-23: its dots, cast 110 mm down onto
+    # the desk, gave a bed of 68 dots 37 cm wide): where the dots' own depth puts them on another level, that level is it
+    if dots is not None and (ang_deg(dots[0], _unit(plane[0])) > 3.0 or abs(dots[1] - float(plane[1])) > 5.0): plane = dots
+    return _bed_from_side(side, plane, source)
+
+
+def _bed_from_side(side, plane, source):
     m = learn_from_side(side, every=3, plane=plane)
     if m is None: return None, "too few tracked frames showed dots"
     b, _ = merge_maps([m], source)
@@ -1214,6 +1242,15 @@ def provisional_bed(side, plane, source):
     if b.self_ambiguity is None or b.self_ambiguity >= 0.6: return None, "its dots repeat (%.2f)" % (b.self_ambiguity or 1.0)
     b.provisional = True
     return b, None
+
+
+def dot_plane(side):
+    """(n, off) of the level a saved side's plain dots lie on (board_plane.recover_dots: checked on held-out frames), or None."""
+    sys.modules.setdefault("bed", sys.modules[__name__])       # board_plane imports this module by its script name
+    import board_plane
+    cal, gp = _side_io(side)
+    p = board_plane.recover_dots(side, cal, gp)[0]
+    return None if p is None else (np.asarray(p["n"], float), -float(p["d"]))
 
 
 def register_maps(A, B):
@@ -1840,6 +1877,7 @@ class SideBed:
         self.hint_moves.append((O, hint_T))
         if len(same) + 1 < HINT_GIVE_UP: return None
         dg, mm = self._move_of(O)
+        if dg < HINT_MOVE_MIN_DEG and mm < HINT_MOVE_MIN_MM: self.hint_moves = []; return None   # noise, not a move
         if HINT_ON_MOVE == "pause":
             self.move_pause = ps; self.hint_moves = []                 # the window pauses the pass; the guard stays on
             return ("the part moved on the table (%d fits put it %.0f deg / %.0f mm from where the table dots do): "

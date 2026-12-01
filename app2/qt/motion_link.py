@@ -14,6 +14,10 @@ from app2.scan.telemetry import configured_ip
 RETRY_S = (20., 60., 300.)           # waits between looks when nothing answers: a sweep of the network should not run every few seconds
 
 
+NOT_FOUND = ("Not found yet. It keeps looking. To help it: in the MIRACO's Wi-Fi settings, tap the network it is on to see its "
+             "IP address (four numbers like 192.168.1.23). Type that above and press Connect. The PC must be on the same Wi-Fi.")
+
+
 class MotionLink(QObject):
     _result = Signal(str, int)
     need_address = Signal()                      # nothing answered: ask for the address (once per run)
@@ -33,7 +37,7 @@ class MotionLink(QObject):
 
     def search(self):
         self._searching = True; self._token += 1; token = self._token
-        saved = configured_ip(); self.panel.set_notice('')
+        saved = configured_ip()                  # the "not found" help stays up while it looks again (it popped up and down, 2026-11-29)
         self.panel.searching = True
 
         def work():
@@ -51,8 +55,7 @@ class MotionLink(QObject):
                 return
             except ValueError: pass
         self._next = time.monotonic() + RETRY_S[min(self._misses, len(RETRY_S) - 1)]; self._misses += 1
-        self.panel.set_notice('Could not find the scanner on Wi-Fi. Make sure it is on the same network as this PC, '
-                              'then type the address shown in its Wi-Fi settings and press Connect.')
+        self.panel.set_notice(NOT_FOUND)
         if not self._asked: self._asked = True; self.need_address.emit()
 
     def shutdown(self):

@@ -27,7 +27,8 @@ def frame_size(frames, dphs):
         if w and h: return w, h
     except Exception: pass
     px = os.path.getsize(dphs[0]) // 2
-    for w, h in ((800, 600), (400, 300), (640, 480)):
+    from fuse import KNOWN_SIZES
+    for w, h in KNOWN_SIZES:
         if w * h == px: return w, h
     return 800, 600
 
@@ -63,8 +64,7 @@ def main():
     dphs = [d for d in dphs if os.path.exists(d[:-4] + ".inf")]
     if len(dphs) < 2 * a.fragment: emit("error", msg="too few frames to register (%d)" % len(dphs)); return 2
     W, H = frame_size(a.frames, dphs)
-    fx, fy, cx, cy = read_calib(a.calib)
-    if W != 800: k = W / 800.0; fx, fy, cx, cy = fx * k, fy * k, cx * k, cy * k
+    fx, fy, cx, cy = read_calib(a.calib, (W, H))
     F = np.diag([1.0, -1.0, -1.0, 1.0])
     intr = o3d.camera.PinholeCameraIntrinsic(W, H, fx, fy, cx, cy)
     use_t = a.gpu and o3d.core.cuda.is_available(); dev = o3d.core.Device("CUDA:0") if use_t else o3d.core.Device("CPU:0")

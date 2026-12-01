@@ -12,8 +12,7 @@ def observe(job):
     pose_path=os.path.join(folder,'cache','pointyoink_register_pose.pose')
     if not os.path.isfile(pose_path):pose_path=os.path.join(folder,'cache','global_register_pose.pose')
     try:
-        cal=read_calib(os.path.join(folder,'param','Pl.bin'))
-        cal=tuple(x*w/800 for x in cal)
+        cal=tuple(read_calib(os.path.join(folder,'param','Pl.bin'),(w,h)))
         poses=read_global_poses(pose_path)
     except (OSError,ValueError,struct.error):return dict(no_base=False,reason='saved view information is missing',frames=0)
     if not all(np.isfinite(cal)) or min(cal[:2])<=0:return dict(no_base=False,reason='calibration is unknown',frames=0)

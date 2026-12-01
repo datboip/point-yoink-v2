@@ -39,6 +39,9 @@ from fuse import read_calib
 from table_plane import to_camera
 
 VIEWER_TITLE = "built model (red = scan here)"
+BED_KEEP_MM = 40            # Auto Range keeps this far past the bed's middle, so the table dots stay in view
+DEFAULT_RANGES = dict(near=(150, 350), far=(300, 650))   # a camera's first Range on this PC (mm); after that each keeps its own
+LIVE_LAG = 6                # while scanning, at most this many frames wait (about 1 s): older ones are skipped so the model stays live
 REC_QUEUE = 300             # frames kept waiting while recording (or held for a Start): the Tk scanner's RAWQ_REC (~580 MB)
 # what a command is called in "... did not work" (a command that fails is logged; the session carries on)
 CMD_NAMES = dict(_go="Start / Pause", _new_side="+ New side", _pick_no="Picking a side", _delete="Delete side",
@@ -86,22 +89,29 @@ class ScanConfig:
     def __init__(self, projects_dir, param_dir, project=None, last=False, near=None, far=None, gain=None, auto_range=None,
                  auto_gain=None, model_view="points", build_backend=None, replay_settings=False,
                  tracker_factory=cuda_tracker, release=free_gpu, view_launcher=launch_viewer, w=fmt.W, h=fmt.H,
-                 below_bed=None, remove_base=True, view_raiser=raise_viewer, touch_factory=None, save_color=True, outside_below_mm=None):
+                 below_bed=None, remove_base=True, view_raiser=raise_viewer, touch_factory=None, save_color=True, outside_below_mm=None,
+                 model="miraco"):
         self.projects_dir, self.param_dir, self.project, self.last = projects_dir, param_dir, project, last
         from app2.scan.settings import load
+        from app2.scan.scan_mode import device_profile,device_controls
         saved=load()
+        self.model=model;device=device_profile(model) if model!="miraco" else {}    # another scanner: one camera, its own range
         def valid(key,value,default,lo,hi):
             try: n=int(saved.get(key,default) if value is None else value)
             except (TypeError,ValueError): n=default
             return max(lo,min(hi,n))
-        self.near=valid("near",near,100,0,2000);self.far=valid("far",far,450,1,2000)
+        self.near=valid("near",near,device.get("near",100),0,2000);self.far=valid("far",far,device.get("far",450),1,2000)
         try: stored_gain=int(saved.get("gain"))
         except (TypeError,ValueError): stored_gain=None
         self.initial_auto_gain=gain is None and not (stored_gain is not None and 1<=stored_gain<=15)
-        self.gain=valid("gain",gain,1,1,15)
+        self.gain=valid("gain",gain,device_controls(model).get("gain",1),1,15)
         self.auto_range=bool(saved.get("auto_range",True)) if auto_range is None else bool(auto_range)
         self.saved_range=near is None and far is None and "near" in saved and "far" in saved
         self.auto_gain=bool(saved.get("auto_gain",self.initial_auto_gain)) if auto_gain is None else bool(auto_gain)
+        # Auto gain keeps the part's IR from blowing out: right for a MIRACO. Tried on a RANGE 2026-11-23 (light part on a
+        # black turntable, 33 cm): it went down to the lowest step, the turntable lost its depth and the tracker drifted
+        # into two copies of the scan. The fixed step blows the part's IR out and still gives the better scan.
+        if model!="miraco":self.auto_gain=self.initial_auto_gain=False
         self.save_color=bool(save_color)
         from app2.scan.tracking import LIVE_MAX_DEPTH_MM
         self.outside_below_mm=valid('outside_below_mm',outside_below_mm,0,0,LIVE_MAX_DEPTH_MM)
@@ -114,6 +124,7 @@ class ScanConfig:
         self.scan_mode=saved.get('scan_mode','near')
         if self.scan_mode not in ('near','far'):self.scan_mode='near'
         self.far_param=saved.get('far_param');self.near_param=saved.get('near_param',param_dir)
+        if device:self.scan_mode=device.get('mode','far');self.far_param=self.near_param=param_dir
         self.motion_provider=None;self.motion_calibration=None;self.motion_log=None
         value=saved.get('near_range')
         self.near_range=tuple(value) if isinstance(value,list) and len(value)==2 and all(isinstance(v,(int,float)) and np.isfinite(v) for v in value) else (self.near,self.far)
@@ -134,7 +145,13 @@ from app2.scan.session_live_build import LiveBuildSession
 class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
     def __init__(self, cfg, source, emit, bed=None):
         self.cfg, self.source, self._emit_raw = cfg, source, emit
+        from app2.scan import range_guide; range_guide.use(getattr(cfg, 'model', 'miraco'))   # this scanner's distance zones
         self.bed = bed or NullBed(); self.gl = cfg.model_view == "points"
+        # a RANGE: the dots only place a Continue or a lost frame. Its depth tracks the turn on its own (the clean lab
+        # scans, 2026-11-15); a dot look every 0.3 s pulled each fit about 1 mm toward the dots' pose and the live
+        # model shook in a 4-frame rhythm, with a refused fit every 4th frame (2026-11-28)
+        if getattr(cfg, "model", "miraco") == "range": self.bed.hint_rest_s = None
+        self._skipped = 0; self._skipped_said = 0.
         self._cmds = queue.Queue(); self._frames = deque(); self._flock = threading.Lock(); self._wake = threading.Event()
         self._arrivals = deque(maxlen=64); self._stop = False; self._closed_sent = False; self.closed = threading.Event()
         # scan state: written by the worker thread only
@@ -145,12 +162,18 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         try: self.light_timer.idle_wait = 60.0 * __import__("app2.general_prefs", fromlist=["get"]).get("light_minutes")
         except Exception: pass   # True only while the light is on because the app turned it on for color
         self.scan_mode=getattr(cfg,"scan_mode","near");self._near_range=getattr(cfg,"near_range",(cfg.near,cfg.far));self._scan_depth=None
+        try:                                                  # each camera keeps its own Range (one shared pair mixed them up, 2026-12-01)
+            from app2.scan.settings import load as _load
+            self._mode_ranges={k:tuple(v) for k,v in (_load().get('mode_ranges') or {}).items() if k in ('near','far') and len(v)==2}
+        except Exception:self._mode_ranges={}
         self.motion_provider=getattr(cfg,"motion_provider",None);self.motion_log=None
         self.capture_mode = "continuous"; self.shot_deadline = None; self.shot_need = 1; self.shot_got = 0; self.shot_presses = {}; self._gain_t = 0.0; self._smart = dict(seen=0, skipped=0, lv=None, at=0)
         self.recording = False; self.busy = None; self.building = False; self.build_msg = None; self.runner = None
         self.cam = None; self.quiet = 0.0; self.cam_tried = 0.0; self.slow = False; self.last = None
         self.table = None; self.table_pose = None; self.orbit = None; self.orbit_dirty = False; self.home_dirty = False
         self.near, self.far, self.gain = cfg.near, cfg.far, cfg.gain
+        if getattr(self,'scan_mode',None) in getattr(self,'_mode_ranges',{}) and getattr(cfg,'model','miraco')=='miraco':
+            self.near,self.far=self._mode_ranges[self.scan_mode]     # this camera's own Range, not the last one used
         self._initial_auto_gain=cfg.initial_auto_gain and cfg.auto_gain and not cfg.replay_settings
         from app2.scan import settings as _settings
         self.save_color=bool(_settings.load().get('save_color',cfg.save_color));cfg.save_color=self.save_color   # the user's choice sticks across projects and restarts
@@ -277,25 +300,53 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
     def _set_scan_mode(self,mode):
         if getattr(self,"_range_sweep",None) is not None:return
         from app2.scan.scan_mode import profile,write
-        if mode not in ('near','far'):raise ValueError('Choose Small part or Large part.')
+        if mode not in ('near','far'):raise ValueError('Choose Up close or Distance scan.')
         if self.recording or self.busy or self.building or self.bed.learning:return
+        if getattr(self.cfg,'model','miraco')!='miraco' and mode!=self.scan_mode:return     # that scanner has one camera
         if self.picked is not None and self.picked.frames:
             self._log('Start a new side before changing the object setting.');return
         if self.scan_mode=='near' and mode=='far':self._near_range=(self.near,self.far)
+        if not hasattr(self,'_mode_ranges'):self._mode_ranges={}
+        if mode!=self.scan_mode:
+            self._mode_ranges[self.scan_mode]=(int(self.near),int(self.far))     # the camera being left keeps its Range
+            self._near_range=self._mode_ranges.get('near',DEFAULT_RANGES['near'])
+            from app2.scan.assist import AutoRange
+            self.autorange=AutoRange()            # it remembered the other camera's window and never widened to a part wholly outside it
         self.scan_mode=mode
         if not self._select_calibration(mode):
             self._log(self.calibration_error);self._emit_state(force=True);return
         if getattr(self,'motion_log',None) is not None:self.motion_log.set_context(mode=mode)
-        if mode=='near':self.near,self.far=self._near_range
-        result=profile(mode,self.cal,self._scan_depth,self.near,self.far)
+        self.near,self.far=self._mode_ranges.get(mode,DEFAULT_RANGES[mode])
+        result=self._side_profile()
         self.near,self.far=result['near'],result['far']
         self._stamp_scan_profile(result)
         from app2.scan.settings import save
-        save(scan_mode=mode,near=self.near,far=self.far,near_range=list(self._near_range))
+        self._mode_ranges[mode]=(int(self.near),int(self.far))
+        save(scan_mode=mode,near=self.near,far=self.far,near_range=list(self._near_range),mode_ranges={k:list(v) for k,v in self._mode_ranges.items()})
         if self.picked is not None:
             self.picked.scan_profile=result;write(self.picked.folder,result)
             if self.host is not None and self.host.has(self.picked):self.host.new(self.picked)
-        self._sync_scan_geometry();self._emit('range',(self.near,self.far));self._emit_sides();self._emit_state()
+        self._sync_scan_geometry();self._emit('range',(self.near,self.far));self._emit_sides()
+        self._surface_bounds_for_mode()
+        self._emit_state()
+
+    def _motion_calibrated(self):
+        """The tracker takes motion hints only with a motion-to-camera calibration (motion-calibration.json). Without one
+        the raw Wi-Fi motion pulled Distance scan tracking around (2026-11-29)."""
+        calibration=getattr(getattr(self,'cfg',None),'motion_calibration',None)
+        return isinstance(calibration,dict) and bool(calibration)
+
+    def _surface_bounds_for_mode(self):
+        """The Surface's Auto gain limits for the camera now in use. They were set once for the mode at start, so after
+        Distance scan Auto gain still swept up to Up close's 9 on a sprayed part (2026-11-29)."""
+        try:
+            from app2.scan.surface import preset
+            value=preset(self.scan_mode,getattr(self,'surface_name','Normal') or 'Normal',getattr(self.cfg,'model','miraco'))
+        except (KeyError,OSError,ValueError):return
+        if getattr(self,'autogain',None) is None:return
+        self._apply_auto_gain_rule(value);self.autogain.reset()
+        lo,hi=value['auto_gain_bounds']
+        if getattr(self,'auto_gain',True) and getattr(self,'gain',None) is not None and not lo<=self.gain<=hi:self._set(who='the Surface limits for this camera',gain=min(max(self.gain,lo),hi))
 
     def set_far_calibration(self,folder):self._post(self._set_far_calibration,folder)
 
@@ -312,7 +363,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         from app2.scan.calibration import load,CalibrationUnavailable,copy_parameters
         cfg=self.cfg
         folder=getattr(cfg,'far_param',None) if mode=='far' else getattr(cfg,'near_param',cfg.param_dir)
-        try:selected=load(folder or '',mode,(cfg.w,cfg.h))
+        try:selected=load(folder or '',mode,(cfg.w,cfg.h),getattr(cfg,'model','miraco'))
         except CalibrationUnavailable as error:
             self.calibration_error=str(error);return False
         self.calibration_error='';self.cal=selected['intrinsics'];self.calibration_source=selected['source'];cfg.param_dir=selected['folder']
@@ -367,6 +418,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         self.mode_detector=None;self.mode_evidence=dict(previous);self.mode_notice=''
         self._mode_checked_at=None;self._mode_signature=None;self._mode_background=False;self._mode_has_result=bool(previous.get('mode'))
         if getattr(getattr(self,'source',None),'kind',None)!='live':return
+        if getattr(self.cfg,'model','miraco')!='miraco':return                    # one camera: nothing to tell apart
         from app2.scan.calibration import load,CalibrationUnavailable
         from app2.scan.mode_detection import Detector
         bundles={}
@@ -440,6 +492,14 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         if detector.evidence.get('state')=='checking':
             jpeg=self.source.colour() if getattr(self.source,'colour',None) else None
             detector.offer(fr.depth,fr.irl,jpeg,sample_signature=sig)
+
+    def _side_profile(self):
+        """The capture profile a new side is saved with: the MIRACO's Up close / Distance scan one, or another
+        scanner's own (camera_profiles.json) with the range in use."""
+        from app2.scan.scan_mode import profile,device_profile
+        model=getattr(self.cfg,'model','miraco')
+        if model!='miraco':return dict(device_profile(model),near=int(self.near),far=int(self.far),scanner=model)
+        return profile(getattr(self,'scan_mode','near'),self.cal,getattr(self,'_scan_depth',None),self.near,self.far)
 
     def _stamp_scan_profile(self,profile):
         import hashlib,copy
@@ -534,6 +594,10 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
                 while self._frames: self._frames.popleft(); self.source.ack()
             elif len(self._frames) >= REC_QUEUE:
                 self._frames.popleft(); self.source.ack(); self._dropped += 1
+            elif self.recording and not hold and len(self._frames) >= LIVE_LAG:
+                # The MIRACO sends 7.4 fps since the start sequence and a frame takes ~150 ms: kept, the queue grew to
+                # 299 and the model ran 40 s behind (2026-11-29). Tracking did fine at 3 fps, so the oldest waiting frame goes.
+                self._frames.popleft(); self.source.ack(); self._skipped += 1
             self._frames.append(fr)
             behind = len(self._frames) > 1                        # the worker has not taken the one before yet
         # the live pictures show this frame now, before tracking (a frame costs ~250 ms plus the compose, which left the
@@ -581,6 +645,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
                     with self._flock:
                         fr = self._frames.popleft() if self._frames else None; left = len(self._frames)
                     if fr is None: break
+                    self._backlog = left
                     self._tick_light(); self._check_shot()
                     self._drain_cmds()                            # every command sent before this frame came in applies to it
                     if self._stop: break
@@ -592,11 +657,16 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
                     if self._dropped and time.monotonic() - self._dropped_said > 5.0:
                         self._dropped_said = time.monotonic()
                         self._log("the scan is not keeping up: %d frames dropped so far (%d waiting)" % (self._dropped, left))
+                    if self._skipped and time.monotonic() - self._skipped_said > 30.0:
+                        self._skipped_said = time.monotonic()
+                        self._log("skipping frames to stay live: %d so far (the scanner sends them faster than the app tracks)" % self._skipped)
                     try: self._frame(fr)
                     except Exception as e:                        # one bad frame (disk full, a tracker error): pause, keep going
                         traceback.print_exc()
                         if self.recording: self.recording = False; self._log("frame failed (%s): scanning paused" % e)
                     self.source.ack()
+                    if left and time.monotonic() - getattr(self, "_state_mid_t", 0.) > .5:   # behind: the window still hears twice a second,
+                        self._state_mid_t = time.monotonic(); self._emit_state()            # not only once the queue is empty (2026-11-28)
                 if self._stop: break
                 self._render_pending(); self._watch_stream(); self._emit_state()
         except Exception:
@@ -646,7 +716,8 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         self.bed.open(path, cfg.param_dir, self.cal, self._log)
         for sd in self.project.sides: self.bed.side_opened(sd, True)
         self.composer = Composer(self.cal, self._emit,
-                                 colour_fn=self.source.colour if self.source is not None else None)
+                                 colour_fn=self.source.colour if self.source is not None else None,
+                                 turn=preview.TURNS.get(getattr(cfg, 'model', 'miraco'), 0))   # a RANGE's pictures are shown turned upright
         self._sync_scan_geometry();self._reset_mode_detection()
         self.composer.outside_below_mm=self.outside_below_mm;self.composer.ir_mode=getattr(self,'ir_view','Left')
         self.composer.bed_color_observer=getattr(self.bed,'color_observer',None)
@@ -725,11 +796,26 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
             from app2.scan.surface import safe_range
             span=safe_range(scene,self.scan_mode,(self.near,self.far),(getattr(self,'surface_start',None) or {}).get('range_margin_mm')) if scene['source']=='part' else None
             r = self.autorange.connected(span) if span is not None else self.autorange.update(d)
+            from app2.scan.framing import bed_far_mm
+            cap = bed_far_mm(self._frame_geometry()) if r is not None else None
+            if cap is not None and r[1] > cap:
+                if not getattr(self, "_cap_said", False):              # once a side: what the cap saw, to check it (2026-11-28)
+                    self._cap_said = True; g = self._frame_geometry()
+                    self._log("Auto Range stops at the bed's far edge, %d mm (wanted %d to %d; bed center %.0f mm away, normal z %.2f)"
+                              % (cap, r[0], r[1], float(np.asarray(g[2])[2]), float(np.asarray(g[0])[2])))
+                r = (r[0], max(r[0] + 20, int(round(cap)))); self.autorange.rng = r     # never past the bed's far edge
+            g = self._frame_geometry() if r is not None else None
+            if g is not None and g[2] is not None:
+                # ...and never in front of the bed's middle: a tight Range round a small part cut the table dots out, so the
+                # base came from the part's own flat lip and the bed was drawn the wrong size (Small part, 2026-12-01)
+                floor = int(round(float(np.asarray(g[2])[2]) + BED_KEEP_MM))
+                if r[1] < floor: r = (r[0], floor); self.autorange.rng = r
             if r is not None:
                 self.near,self.far=r;self._emit("range",r)
                 self._sync_scan_geometry()                         # the preview grays out what this Range leaves out: tell it (it kept an old one)
                 from app2.scan.settings import save
-                save(near=self.near,far=self.far)
+                self.__dict__.setdefault('_mode_ranges',{})[getattr(self,'scan_mode','near')]=(int(self.near),int(self.far))
+                save(near=self.near,far=self.far,mode_ranges={k:list(v) for k,v in self._mode_ranges.items()})
         side=self.picked
         if getattr(self,'scan_mode','near')=='far' and side is not None and not side.frames and 'distance_mm' not in getattr(side,'scan_profile',{}):
             from app2.scan.scan_mode import profile,write
@@ -751,10 +837,10 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         guides=self._update_scene(fr,scene)
         lo, hi = sorted((self.near, self.far))
         d[(d < lo * 10) | (d > hi * 10)] = 0                      # outside the range: gone from tracking, the view and the saved frame
-        irl = fr.irl; sd = self.picked
+        irl = fr.irl; sd = self.picked; stale = self._ir_repeat(fr)
         cut = self._cut_below_bed(sd, d)                          # below the bed: gone the same way
-        if self.bed.learning and not self.recording: self.bed.learn_frame(d, irl, t, g_now)
-        if self.recording and sd is not None and not self.busy: self._record(sd, d, irl, t, lo, hi, g_now, irr=getattr(fr,"irr",None))
+        if self.bed.learning and not self.recording and not stale: self.bed.learn_frame(d, irl, t, g_now)
+        if self.recording and sd is not None and not self.busy: self._record(sd, d, irl, t, lo, hi, g_now, irr=getattr(fr,"irr",None), ir_stale=stale)
         lost_now = self.recording and self.last is not None and not self.last["ok"]
         geo = self._overlay_geo(sd); self._overlay_last = geo
         self._marks_last = dict(dots=self.bed.dots(sd, self.recording), **guides)   # the arrival preview draws these too
@@ -805,17 +891,31 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         n = np.mean(Ns, 0); n /= np.linalg.norm(n)
         return n, float(np.mean(Os)), (np.mean(Cs, 0) if Cs else None), (_turn(tb[3], poses[-1][:3, :3].T) if Cs else None)
 
-    def _record(self, sd, d, irl, t, lo, hi, g_now, irr=None):
+    def _ir_repeat(self, fr):
+        """True when a RANGE frame's IR is a byte-for-byte copy of the previous frame's. The RANGE sends new depth every
+        frame but new IR only every other frame (2026-11-27: IR pairs in every saved side). The table dots are found in
+        the IR, so a repeated IR placed the new depth with the last frame's dots: the turn lagged one frame and caught up
+        on the next (camera steps 6.5 / 2.5 mm in turn), the live view shook, and the "part moved" check paused the side."""
+        prev = getattr(self, "_prev_irl", None); irl = fr.irl
+        if self.cfg.model == "miraco" or irl is None: self._prev_irl = None; return False
+        self._prev_irl = np.array(irl, copy=True)
+        return prev is not None and prev.shape == irl.shape and np.array_equal(prev, irl)
+
+    def _record(self, sd, d, irl, t, lo, hi, g_now, irr=None, ir_stale=False):
         host = self.host; no = self._no(sd)
         t_step = time.monotonic()
         self._live_before(sd,t)
-        try: self.bed.before_step(sd, d, irl, host, self.last)   # a Continue or a lost frame: start from the table dots
+        try:
+            if not ir_stale: self.bed.before_step(sd, d, irl, host, self.last, t)   # a Continue or a lost frame: start from the table dots
         except Exception as e: print("bed hint:", e, flush=True)
         sparse=getattr(sd,'scan_profile',{}).get('mode')=='far'
         if sparse:
             try:board=self.bed.camera_geo(sd,self.recording)
             except Exception:board=None
-            r=host.step(d,after_gap=(sd.ps,sd.idx) if sd.pass_ok==0 else None,timestamp=t,motion=self._motion_snapshot(t),board=board)
+            # Only a calibrated motion sensor may hint the tracker: uncalibrated Wi-Fi motion made Large part sides wobble
+            # 20-40x more (2026-11-29: jitter 169-318 mm/s with it, 44 with it off, 8-23 in Small part).
+            motion=self._motion_snapshot(t) if self._motion_calibrated() else None
+            r=host.step(d,after_gap=(sd.ps,sd.idx) if sd.pass_ok==0 else None,timestamp=t,motion=motion,board=board)
         else:
             from app2.scan import timing; timing.mark('step_start')
             r=host.step(d,after_gap=(sd.ps,sd.idx) if sd.pass_ok==0 else None); timing.mark('step_end')
@@ -869,7 +969,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
             self.table_pose=None
         moved = None
         try:
-            lines, moved = self.bed.after_step(sd, d, irl, r, M @ F) or ((), None)
+            lines, moved = ((), None) if ir_stale else (self.bed.after_step(sd, d, irl, r, M @ F) or ((), None))   # the dots wait for new IR
             for e in lines: self._log("side %d: %s" % (no, e))
         except Exception as e: print("bed:", e, flush=True)
         if keep:
@@ -879,14 +979,15 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
                                        near=lo, far=hi,registration_points=r.get("registration_points"),refusal_reason=r.get("refusal_reason"), led=self.led,led_status=getattr(self.source.device,"led_state","unknown"),led_requested=getattr(self,"led_requested",self.led), gain=g_now, hinted=bool(r.get("hinted")),scan_mode=getattr(sd,"scan_profile",{}).get("mode","near"),seed_sources=r.get("seed_sources",[]),**color_stamp))
         if keep and r["ok"]:self._emit_turn(sd, every_frame=True)
         if sd.rgb_thumb is None and self.source.colour() is not None:
-            try: sd.rgb_thumb = cv2.resize(decode_colour(self.source.colour()), (320, 240)); sd.version += 1
+            try: sd.rgb_thumb = cv2.resize(self._upright_middle(decode_colour(self.source.colour())), (320, 240)); sd.version += 1
             except Exception: pass
         sd.idx += 1
         if self.gl:
             T = r["T"].copy(); T[:3, 3] *= 1000.0
             self._emit("pose", dict(side_no=no, T_mm=T, ok=bool(r["ok"]), home_seq=self.home_seq))
         if r["ok"] and sd.idx % 3 == 1:                           # the model so far, every 3rd frame (Tk's cadence)
-            if self.gl: self._emit_cloud(sd)
+            if self.gl:
+                if self._cloud_due(t): self._emit_cloud(sd)      # paced: a skipped one must not fall to the picture view below
             else: self._render(sd, self.orbit.pose() if self.orbit else r["T"])
         if sd.frames % 10 == 1: self._emit_sides()
         # the part moved on the table (the bed's refused fits agree on a move): this frame is kept, the pass pauses and
@@ -964,12 +1065,26 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         self.autogain.tick(sd, sd.table.turned_deg(), self.gain, lambda: 0)
         self.autogain.msg = msg
 
-    def _emit_turn(self, sd, every_frame=False):
+    def _picture_turn(self):
+        """Quarter turns clockwise that show this scanner's pictures upright."""
+        from app2.scan import preview
+        return preview.TURNS.get(getattr(self.cfg, 'model', 'miraco'), 0)
+
+    def _upright_middle(self, img):
+        """A color picture for a side's card: turned upright, and of a tall picture the middle part in the card's 4:3 shape."""
+        from app2.scan import preview
+        k = self._picture_turn()
+        if not k: return img
+        img = np.rot90(img, -k)
+        if k % 2: rows = round(img.shape[0] * .75 / preview.RGB_ASPECT); top = (img.shape[0] - rows) // 2; img = img[top:top + rows]
+        return np.ascontiguousarray(img)
+
+    def _emit_turn(self, sd, every_frame=False, hold=1.0):
         """The turn ring and dial. The per-frame call is held to once a second: the coverage snapshot walks every kept
         frame of the side, so on a long side it would cost more than the scanner's gap between frames."""
         if every_frame:
             now=time.monotonic()
-            if now-getattr(self,"_turn_t",0.0)<1.0:return
+            if now-getattr(self,"_turn_t",0.0)<hold:return
             self._turn_t=now
         from app2.scan.turn_coverage import snapshot
         coverage=dict(snapshot(sd))
@@ -1054,6 +1169,17 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         r = getattr(self, 'last', None)
         if r is not None and r.get('T') is not None: n = np.asarray(r['T'], float)[:3, :3] @ n
         return n
+
+    CLOUD_REST_S = .6; CLOUD_BEHIND_S = 2.; CLOUD_BEHIND = 3
+
+    def _cloud_due(self, t):
+        """Whether a recorded frame at time t sends the model to the 3D view. A MIRACO's every 3rd frame is one a second: as
+        before. A RANGE's was 3 a second, a fifth of the scan thread on a big part, and the view ran 3 s behind the table
+        (2026-11-23): CLOUD_REST_S apart at least, and CLOUD_BEHIND_S apart while frames wait in the queue."""
+        last = getattr(self, "_cloud_t", None)
+        rest = self.CLOUD_BEHIND_S if getattr(self, "_backlog", 0) > self.CLOUD_BEHIND else self.CLOUD_REST_S
+        if last is not None and 0 <= t - last < rest: return False
+        self._cloud_t = t; return True
 
     def _emit_cloud(self, sd, empty=False):
         """GL mode: the model so far as a point cloud (mm) for the window's 3D view; empty arrays clear it."""
@@ -1389,7 +1515,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         thumb = None
         if self.host.has(sd) and sd.entries and sd.dirty:
             T = sd.entries[-1][2] @ F; T = T.copy(); T[:3, 3] /= 1000.0
-            try: thumb = self.host.render(T, scale=0.5, weight_threshold=2.0)
+            try: thumb = self.host.render(T, scale=0.5, weight_threshold=2.0); thumb = thumb if thumb is None else np.ascontiguousarray(np.rot90(thumb, -self._picture_turn()))
             except Exception as e: print("render:", e, flush=True)
         field=(self._live_fields.get(sd) if getattr(self,'_live_fields',None) else None)
         if field is not None:
@@ -1490,7 +1616,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         self._reset_mode_detection(preserve=True)
         sd = self.project.make_side()
         from app2.scan.scan_mode import profile,write
-        sd.scan_profile=profile(getattr(self,'scan_mode','near'),self.cal,getattr(self,'_scan_depth',None),self.near,self.far)
+        sd.scan_profile=self._side_profile()
         sd.scan_profile['surface_start']=getattr(self,'surface_start',None)
         sd.motion_calibration=getattr(self.cfg,'motion_calibration',None);self._stamp_scan_profile(sd.scan_profile);write(sd.folder,sd.scan_profile)
         self._prepare_live_side(sd)
@@ -1521,13 +1647,13 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
             saved_mode=saved_profile.get('mode')
             if saved_mode in ('near','far'):self.scan_mode=saved_mode
             self.calibration_source=saved_profile.get('calibration_source') or dict(kind='saved side',declared_mode='unknown')
-            self.calibration_error=('Large part camera files are missing. Open Camera setup and press Rebuild Large part copy.'
+            self.calibration_error=('Distance scan camera files are missing. Open Camera setup and press Rebuild Distance scan copy.'
                 if self.scan_mode=='far' and self.calibration_source.get('declared_mode')!='far' else '')
             if self.scan_mode=='far' and self.calibration_source.get('declared_mode')=='far':
                 import hashlib
                 actual=hashlib.sha256(open(os.path.join(self.picked.folder,'param','Pl.bin'),'rb').read()).hexdigest()
                 if actual!=self.calibration_source.get('calibration_sha256'):
-                    self.calibration_error='Large part camera files changed. Open Camera setup and press Rebuild Large part copy.'
+                    self.calibration_error='Distance scan camera files changed. Open Camera setup and press Rebuild Distance scan copy.'
             from app2.scan import preview
             preview.set_rgb_calib(os.path.join(self.picked.folder,'param'))
             self.composer.cal=self.cal;self.composer.area=None;self.composer.scan_geometry=None
@@ -1634,6 +1760,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         self._emit_state()
 
     def _set_auto_gain(self, on):
+        if on and self.cfg.model!="miraco": return               # see the note where the settings load
         self.auto_gain = on
         from app2.scan.settings import save
         save(auto_gain=bool(on))
@@ -1719,7 +1846,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         self.runner = None; self.building = False
         if prog.done:                                            # the built model shows on the Build step, not here
             done_text = getattr(getattr(self, "runner_backend", None), "done_text", None)
-            self.build_msg = done_text(prog) if done_text else "Model built: %s" % prog.model
+            self.build_msg = done_text(prog) if done_text else "Model built: %s" % os.path.basename(str(prog.model))
         else: self.build_msg = prog.failed
         self._log(self.build_msg); self._emit_state()
 
@@ -1742,8 +1869,8 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
             if self.recording and self.picked is not None:
                 self.recording = False; self._save(self.picked); self._emit_sides()
             if self.cam == "replay_end": self._log("replay finished: no more frames")
-            elif self.cam == "gone": self._log("Scanner disconnected: device %s is missing. Waiting for USB and PC mode." % getattr(self.source, "depth_dev", "unknown"))
-            else: self._log("no frames from the scanner for %d s: side paused (USB cable? still in PC mode?)" % quiet)
+            elif self.cam == "gone": self._log("Scanner disconnected: device %s is missing. Waiting for USB%s." % (getattr(self.source, "depth_dev", "unknown"), " and PC mode" if self.cfg.model == "miraco" else ""))
+            else: self._log("no frames from the scanner for %d s: side paused (USB cable?%s)" % (quiet, " still in PC mode?" if self.cfg.model == "miraco" else ""))
         if there and time.monotonic() - self.cam_tried > 3.0 and (self.source.dead or quiet > 6.0):
             self.cam_tried = time.monotonic(); self._log("reconnecting to the scanner")
             try: self.source.restart()

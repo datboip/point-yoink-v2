@@ -22,7 +22,7 @@ class GuideCard(QFrame):
 
     def set_step(self, step, total):
         n, title, text, _ = step
-        self.count.setText('First scan guide: step %d of %d' % (n, total)); self.title.setText(title); self.text.setText(text)
+        self.count.setText('Guide: step %d of %d' % (n, total)); self.title.setText(title); self.text.setText(text)   # a short count line: a longer one was cut off beside Hide guide
 
     def tallest(self, width, steps, total):
         """The height of the longest step at this width, so a new step or Hide guide never moves what sits below."""

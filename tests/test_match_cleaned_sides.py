@@ -36,3 +36,19 @@ def test_match_cleaned_points_and_default_off(tmp_path):
     assert out["W"].tolist() == [1.]
     assert out["cell"].shape == ()
     assert default_ops(FusedTsdf())[-1]["on"] is False
+
+
+def test_a_loose_piece_only_one_side_saw_goes_and_the_part_stays(tmp_path):
+    """Three sides see the part; one of them also kept a piece of its base. That piece is loose and one side saw it: it goes."""
+    part = np.array([[0., 0., 0.], [2., 0., 0.], [0., 2., 0.]]); tape = part + [50, 0, 0]; tri = np.array([[0, 1, 2]], np.int32)
+    plyio.write_mesh(str(tmp_path / "clean.ply"), part, tri, None)
+    plyio.write_mesh(str(tmp_path / "uncut.ply"), np.vstack((part, tape)), np.array([[0, 1, 2], [3, 4, 5]], np.int32), None)
+    eye = np.eye(4).tolist()
+    sides = [{"mesh": "clean.ply", "T": eye}, {"mesh": "clean.ply", "T": eye}, {"mesh": "uncut.ply", "T": eye}]
+    fused = (np.vstack((part, part + [0, 0, 0.2], tape)), np.array([[0, 1, 2], [0, 1, 5], [6, 7, 8]], np.int32), None)
+    out, removed, stats = apply("mesh", fused, sides, str(tmp_path), 1.5)
+    assert removed.tolist() == [False, False, False]                     # as before: one side backs the tape, so it stays
+    out, removed, stats = apply("mesh", fused, sides, str(tmp_path), 1.5, loose_min_sides=2)
+    assert removed.tolist() == [False, False, True] and stats["loose_removed"] == 1
+    out, removed, stats = apply("mesh", fused, sides[1:], str(tmp_path), 1.5, loose_min_sides=2)
+    assert removed.tolist() == [False, False, False]                     # two sides only: a real loose piece may be seen once

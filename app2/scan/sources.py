@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Where frames come from: the MIRACO in PC mode (LiveSource: plain v4l2-ctl, exactly what the Tk scanner runs) or a
-saved project played back at the scanner's pace (ReplaySource). The session sees the same thing from both: Frame
+"""Where frames come from: the MIRACO in PC mode (LiveSource: plain v4l2-ctl, exactly what the Tk scanner runs), the
+RANGE on USB (RangeSource) or a saved project played back at the scanner's pace (ReplaySource). The session sees the same thing from both: Frame
 objects handed to its sink on the source's own thread, the newest colour picture (JPEG bytes) on request, and gain /
 fill LED settings that go to the scanner (live) or nowhere (replay). Nothing here runs on the window's thread.
 
 Safety: with POINTYOINK_NO_DEVICE=1 in the environment, anything that would talk to the real scanner (the default
 v4l2-ctl commands, the gain control, the fill LED) raises instead of running. Tests set it; the command lines can be
-swapped for a stand-in streamer (argv arguments), which is how LiveSource is tested without a scanner."""
+swapped for a stand-in streamer (argv arguments), which is how LiveSource is tested without a scanner.
+A MIRACO setting (gain, fill LED) or stream command never goes to a camera that belongs to another scanner: the RANGE
+shows up at the same /dev/video0 and takes its settings differently."""
 import glob, json, os, queue, subprocess, sys, threading, time
 import numpy as np
 from app2 import REPO
@@ -21,9 +23,9 @@ DEPTH_ARGV = ["v4l2-ctl", "-d", DEPTH_DEV, "--set-fmt-video", "width=800,height=
 COLOUR_ARGV = ["v4l2-ctl", "-d", COLOUR_DEV, "--set-fmt-video", "width=2000,height=1500,pixelformat=MJPG", "--stream-mmap", "--stream-to=-"]
 
 try:
-    from app2.scan.scanner_led import set_fill_led
+    from app2.scan.scanner_led import set_fill_led, send_start
 except Exception:
-    set_fill_led = None        # no LED control: the button stays off
+    set_fill_led = send_start = None        # no LED control: the button stays off
 
 
 def no_device():
@@ -86,7 +88,8 @@ class DeviceControl:
     def __init__(self, live, gain_fn=None, led_fn=None, present=True):
         self.live = live;self.present=bool(present);self.led_desired=False; self.q = queue.Queue(); self.gain_set = None;self.led_state="unknown";self.led_request=0
         self.gain_fn = gain_fn or set_ir_gain
-        self.led_fn = led_fn or (fill_led if set_fill_led is not None else None)
+        # led_fn False: this scanner has no fill light we can switch
+        self.led_fn = None if led_fn is False else (led_fn or (fill_led if set_fill_led is not None else None))
         threading.Thread(target=self._run, name="device", daemon=True).start()
 
     def _run(self):
@@ -198,10 +201,17 @@ class LiveSource(FrameSource):
     live = True
     kind = "live"
     label = "Scanner in PC mode"
+    model = "miraco"
+    size = (W, H)                          # the depth picture
+    frame_bytes = FS
+    split = staticmethod(split_y16)
 
-    def __init__(self, depth_argv=None, colour_argv=None, gain_fn=None, led_fn=None, depth_dev=DEPTH_DEV):
+    def __init__(self, depth_argv=None, colour_argv=None, gain_fn=None, led_fn=None, depth_dev=DEPTH_DEV, start_fn=None):
         super().__init__(gain_fn, led_fn)
         self.default_argv = depth_argv is None and colour_argv is None
+        # start_fn(far_mm): the start sequence that takes depth from 3 to 7-11 fps (scanner_led.send_start; a test passes a recorder)
+        self.start_fn = start_fn or ((lambda far: send_start(far, self.depth_dev)) if self.default_argv and send_start is not None else None)
+        self.starts_sent = 0; self.stopping = False
         self.depth_argv = list(depth_argv or DEPTH_ARGV); self.colour_argv = list(colour_argv or COLOUR_ARGV)
         self.depth_dev = depth_dev
         self.proc = self.rgb = None; self.gen = 0; self.running = False; self.sink = None; self.seq = 0; self.pumps = []
@@ -210,22 +220,22 @@ class LiveSource(FrameSource):
 
     def gone_text(self):
         if self.default_argv and os.path.exists(self.depth_dev) and other_scanner(self.depth_dev):
-            return "A Revopoint RANGE is plugged in. This version scans with the MIRACO only; RANGE support comes in PointYoink 2.0.7."
+            return "A RANGE is plugged in, and this project was made with a MIRACO. Start a new project to scan with the RANGE."
         return "Scanner disconnected. Connect the USB cable and choose PC mode on the scanner. We will reconnect automatically."
 
     def _pump(self, p, gen):               # never drop a raw frame; the session decides what to keep
         out = p.stdout
         while self.running and self.gen == gen:
             fr = bytearray()
-            while len(fr) < FS:
-                c = out.read(FS - len(fr))
+            while len(fr) < self.frame_bytes:
+                c = out.read(self.frame_bytes - len(fr))
                 if not c:
                     if self.gen == gen: self.dead = True
                     return
                 fr += c
             self.last_t = time.monotonic(); self.seq += 1
             self.device.stream_arrived()
-            self.sink(split_y16(bytes(fr), self.last_t, self.seq))
+            self.sink(self.split(bytes(fr), self.last_t, self.seq))
 
     def _pump_rgb(self, p, gen):           # colour is only for looking at: keep the newest frame, drop the rest
         out = p.stdout; buf = b""
@@ -268,19 +278,39 @@ class LiveSource(FrameSource):
 
     def restart(self):
         if self.default_argv and no_device(): _refuse("streaming from %s" % self.depth_dev)
-        if self.default_argv and other_scanner(self.depth_dev): raise RuntimeError("%s is another scanner, not a MIRACO" % self.depth_dev)
+        if self.default_argv: self._find_cameras()
         self.device.stream_lost()
         self._stop_streams(wait=True); self.gen += 1; gen = self.gen
         self.proc = subprocess.Popen(self.depth_argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
-        self.rgb = subprocess.Popen(self.colour_argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        self.rgb = subprocess.Popen(self.colour_argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0) if self.colour_argv else None
         self.last_t = time.monotonic(); self.dead = False; self.device.forget_gain()
-        self.pumps = [threading.Thread(target=self._pump, args=(self.proc, gen), name="depth-pump", daemon=True),
-                      threading.Thread(target=self._pump_rgb, args=(self.rgb, gen), name="colour-pump", daemon=True)]
+        self.pumps = [threading.Thread(target=self._pump, args=(self.proc, gen), name="depth-pump", daemon=True)]
+        if self.rgb is not None: self.pumps.append(threading.Thread(target=self._pump_rgb, args=(self.rgb, gen), name="colour-pump", daemon=True))
         for t in self.pumps: t.start()
+        self._started(gen)
+
+    def _find_cameras(self):
+        """Before the real stream commands run: is the camera there ours to use."""
+        if other_scanner(self.depth_dev): raise RuntimeError("%s is another scanner, not a MIRACO" % self.depth_dev)
+
+    def _started(self, gen):               # the streams of connection `gen` were just opened
+        if self.start_fn is not None: self.device.q.put((self._send_start, gen, None))
+
+    def _send_start(self, gen):
+        """On the device thread: once this connection's first depth frame is in, the start sequence (scanner_led.send_start).
+        Given up when the connection was replaced or no frame comes."""
+        seq = self.seq; end = time.monotonic() + 8.0
+        while self.seq == seq:
+            if self.gen != gen or not self.running or self.stopping or time.monotonic() > end: return
+            time.sleep(.05)
+        if self.gen != gen or self.stopping or no_device() or other_scanner(self.depth_dev): return
+        from app2.scan.tracking import LIVE_MAX_DEPTH_MM
+        self.start_fn(LIVE_MAX_DEPTH_MM); self.starts_sent += 1
 
     def stop(self):
         """Leave the scanner as found: LED off, default gain, streams closed and their processes gone. Runs on the
         session's worker (up to 3 s for the settings and 5 s per stream on a hung v4l2-ctl; the window never waits)."""
+        self.stopping = True                    # a start sequence still waiting for a first frame gives up, so LED off and gain 1 go out now
         self.device.leave()
         if not self.device.flush(3.0): print("device: LED off / gain 1 not confirmed within 3 s", flush=True)
         self.device.close()
@@ -288,6 +318,86 @@ class LiveSource(FrameSource):
 
     def join(self, timeout=2.0):
         for t in self.pumps: t.join(timeout)
+
+
+def split_range(buf, t, seq):
+    """One RANGE frame: its depth, the infrared camera the depth is drawn from (as irl) and the other one."""
+    from app2.scan import range_device
+    d, ir, other = range_device.split(buf)
+    return Frame(t, d, ir, other, seq)
+
+
+class RangeSource(LiveSource):
+    """The Revopoint RANGE on USB: Y16 640x800 (its own depth 640x400 and two infrared pictures, about 10 fps) and MJPG
+    1280x800 color, both through v4l2-ctl. Its camera numbers change whenever it restarts, and it restarts by itself
+    after a stream is closed, so they are looked up at every (re)connect. Once frames arrive it gets its settings
+    (range_device.setting lines: exposure, gain, depth range); the power-on values give under 5 fps. The session's IR
+    gain (1 to 15) goes out as one of range_device.BRIGHTNESS's exposure and gain pairs. It has no fill light to switch.
+    depth_argv / colour_argv: stand-in stream commands for tests (then no camera is looked up and nothing is sent).
+    settings: the lines to send (default START). send_fn(lines, node): what sends them (a test passes a recorder)."""
+    label = "RANGE on USB"
+    model = "range"
+    size = (640, 400)
+    frame_bytes = 640 * 800 * 2
+    split = staticmethod(split_range)
+    START = (("exposure", 8000), ("exposure2", 8000), ("gain", 56), ("depth_range", 300, 1500))    # about 10 fps, for a part at 0.5 to 1 m
+
+    def __init__(self, depth_argv=None, colour_argv=None, settings=None, send_fn=None):
+        super().__init__(depth_argv, colour_argv, gain_fn=self._send_gain, led_fn=False, depth_dev=None)
+        self.start_fn = None                     # the MIRACO's start sequence is not for a RANGE (it gets its own settings)
+        from app2.scan import range_device
+        self.gain_step = None; self.leaving = False
+        self.settings = [range_device.setting(*s) for s in (self.START if settings is None else settings)]
+        self.send_fn = send_fn or (range_device.send if self.default_argv else None); self.settings_sent = 0
+        self.closed_t = float('-inf')
+        if self.default_argv: self.depth_argv = self.colour_argv = None
+
+    def present(self):
+        if not self.default_argv: return True
+        from app2.scan import range_device
+        return "depth" in range_device.nodes()
+
+    def gone_text(self):
+        return "Scanner disconnected. Connect the RANGE's USB cable. We will reconnect automatically."
+
+    RESTART_S = 3.5                        # measured 2026-11-22: cameras gone 2.3 s after a close, back at 2.9 s
+
+    def _find_cameras(self):
+        from app2.scan import range_device
+        if any(p is not None and p.poll() is None for p in (self.proc, self.rgb)):
+            self._stop_streams(wait=True); self.closed_t = time.monotonic()      # closing makes the scanner restart
+        end = self.closed_t + self.RESTART_S
+        while time.monotonic() < end and self.running: time.sleep(.1)             # cameras found before that are about to go
+        found = range_device.nodes()
+        if "depth" not in found: raise RuntimeError("the RANGE's cameras are not there (it takes about 10 s after plugging in or closing)")
+        stream = lambda dev, fmt: ["v4l2-ctl", "-d", dev, "--set-fmt-video", fmt, "--stream-mmap", "--stream-to=-"]
+        self.depth_dev = found["depth"]; self.depth_argv = stream(found["depth"], "width=640,height=800,pixelformat=Y16 ")
+        self.colour_argv = stream(found["color"], "width=1280,height=800,pixelformat=MJPG") if "color" in found else None
+
+    def stop(self): self.leaving = True; super().stop()
+
+    def _started(self, gen):
+        if self.send_fn is not None and self.settings: self.device.q.put((self._send_settings, gen, None))
+
+    def _send_settings(self, gen):
+        """On the device thread: wait for this connection's first frame (a setting sent to a camera that is not
+        streaming yet can be lost), then send. Given up when the connection was replaced or no frame comes."""
+        seq = self.seq; end = time.monotonic() + 8.0
+        while self.seq == seq:
+            if self.gen != gen or not self.running or time.monotonic() > end: return
+            time.sleep(.05)
+        if self.gen != gen: return
+        from app2.scan import range_device
+        step = [] if self.gain_step is None else range_device.brightness(self.gain_step)    # START's gain is not the user's
+        self.send_fn(self.settings + step, self.depth_dev); self.settings_sent += 1
+
+    def _send_gain(self, g):
+        """On the device thread: the session's IR gain as an exposure and gain pair. Before this connection's first
+        settings went out it is only kept: they take it along."""
+        from app2.scan import range_device
+        if self.leaving: return                 # closing: the RANGE restarts with its own values, nothing to put back
+        self.gain_step = int(g)
+        if self.send_fn is not None and (self.settings_sent or not self.settings) and self.seq: self.send_fn(range_device.brightness(g), self.depth_dev)
 
 
 class ReplaySource(FrameSource):

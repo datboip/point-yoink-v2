@@ -16,16 +16,19 @@ class CalibrationUnavailable(ValueError):
     pass
 
 
-def load(folder, mode, size=(800, 600)):
+SCAN_DEVICE = {'0': 'far', '1': 'near'}       # MIRACO property.rvproj scan_device. 1 = Near: zoomed (focal ~1143), close up. 0 = Far: wide (focal ~749), Excellent at ~41-48 cm. The scanner's mode button shows the mode it is IN (tapping 'Far' says 'Switching to Near Mode'; user's photos 2026-11-29)
+
+def load(folder, mode, size=(800, 600), model='miraco'):
+    """model: whose camera_profiles.json entry gives the working distance ('range' has one camera, used as 'far')."""
     if mode not in ('near', 'far'):
-        raise CalibrationUnavailable('Choose Small part or Large part calibration.')
+        raise CalibrationUnavailable('Choose Up close or Distance scan calibration.')
     folder = Path(folder)
     try:
         raw = (folder / 'Pl.bin').read_bytes()
         cw, ch = struct.unpack_from('<HH', raw)
         matrix = np.asarray(struct.unpack_from('<9f', raw, 4)).reshape(3, 3)
     except (OSError, struct.error):
-        raise CalibrationUnavailable('Large part camera not set up: scan anything with Large part on the scanner, then import it (Settings, Camera setup).' if mode == 'far'
+        raise CalibrationUnavailable('Distance scan camera not set up: scan anything in Far mode on the scanner, then import it (Settings, Camera setup).' if mode == 'far'
                                      else 'Camera calibration is unavailable.') from None
     if len(raw) != 40 or min(cw, ch) <= 0 or not np.isfinite(matrix).all() or min(matrix[0, 0], matrix[1, 1]) <= 0:
         raise CalibrationUnavailable('The calibration file is invalid. Choose a scanner export.')
@@ -38,14 +41,26 @@ def load(folder, mode, size=(800, 600)):
         prop = json.loads((folder.parent / 'property.rvproj').read_text())
     except (OSError, ValueError):
         prop = {}
+    # A MIRACO says in property.rvproj which camera made the scan (SCAN_DEVICE). Frames read with the other camera's
+    # lens come out 0.65x or 1.5x their size and the overlay misses the part (2026-11-29), so a scan from the wrong
+    # camera is refused.
+    device = str(prop.get('scan_device', '')).strip()
+    camera = SCAN_DEVICE.get(device) if model == 'miraco' else None
+    if camera is not None and camera != mode:
+        raise CalibrationUnavailable('This scan was made with the %s camera (%s on the scanner). Pick a scan made in %s mode.'
+                                     % ({'near': 'near', 'far': 'far'}[camera], {'near': 'Near', 'far': 'Far'}[camera],
+                                        {'near': 'Near', 'far': 'Far'}[mode]))
     source = dict(kind='selected scanner export', declared_mode=mode,
                   source_side=prop.get('guid', folder.parent.name),
                   calibration_sha256=hashlib.sha256(raw).hexdigest(),
                   calibration_size=[cw, ch], depth_size=list(size),
-                  hardware_mode_verified=False)
-    profile=json.loads(Path(__file__).with_name('camera_profiles.json').read_text())['miraco']
-    source['working_distance_mm']=profile['working_distance_mm'][mode]
+                  hardware_mode_verified=camera == mode)
+    profile=json.loads(Path(__file__).with_name('camera_profiles.json').read_text())[model]
+    scan=profile.get('scan',{})
+    working=profile.get('working_distance_mm',{}).get(mode) or [scan['near'],scan['far']]
+    source['working_distance_mm']=working
     source['working_distance_source']=profile['source']
+    if model!='miraco':source['scanner']=model
     serial = prop.get('scan_param', {}).get('scanner_sn')
     if serial:
         source['scanner_identity_sha256'] = hashlib.sha256(str(serial).encode()).hexdigest()
@@ -59,7 +74,7 @@ def load(folder, mode, size=(800, 600)):
             raise CalibrationUnavailable('Calibration source does not match this mode or file.')
         source.update(provenance)
         source['depth_size'] = list(size)
-    source['working_distance_mm']=profile['working_distance_mm'][mode]
+    source['working_distance_mm']=working
     source['working_distance_source']=profile['source']
     source['distance_support_kind']='saved-frame observations, not optical limits'
     return dict(folder=str(folder), intrinsics=tuple(float(x) for x in intrinsic), source=source)
