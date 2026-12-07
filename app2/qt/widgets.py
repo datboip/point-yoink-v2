@@ -504,7 +504,7 @@ class DistanceBar(QWidget):
             labels.append((text,state,rect))
         bold=QFont(self.font());bold.setBold(True);bfm=QFontMetrics(bold)
         from app2.scan.range_guide import distance_action
-        center=g.get('center_mm');distance=('No part depth yet' if center is None else 'Part %.0f mm: %s' % (center,getattr(self,'action',None) or distance_action(g)))
+        center=g.get('center_mm');distance=('No part depth yet' if center is None else ('Last seen at %.0f mm: %s' if g.get('center_source')=='last part' else 'About %.0f mm: %s' if g.get('thin') else 'Part %.0f mm: %s') % (center,distance_action(g) if g.get('thin') or g.get('center_source')=='last part' else getattr(self,'action',None) or distance_action(g)))
         self.setToolTip(distance+'\n'+getattr(self,'frame_hint','')+'\nGray bars are outside Range. Distance bands use a saved Range test when available, otherwise the shipped profile.')
         cut='Range %g to %g mm (gray is left out)' % tuple(self.cut) if self.cut else ''
         text_left=line/2;text_right=self.width()-line/2
@@ -1404,6 +1404,7 @@ class _StatusPaint:
 class Banner(QFrame):
     """A warning across the top of the live area (no frames, scanner gone, replay finished, tracking too slow).
     Hidden when all is well."""
+    new_scan = Signal()             # the New scan button, shown when the text tells the user to start a new project (user, 2026-12-04)
     def __init__(self, parent=None):
         super().__init__(parent); self.setObjectName("Banner")
         h = QHBoxLayout(self); h.setContentsMargins(14, 8, 10, 8); h.setSpacing(12)
@@ -1413,6 +1414,8 @@ class Banner(QFrame):
         self.more = row_label("", "stat"); self.more.setWordWrap(True)
         tv = QVBoxLayout(); tv.setSpacing(0); tv.addWidget(self.text); tv.addWidget(self.more)
         h.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignTop); h.addLayout(tv, 1)
+        self.act = button("New scan", kind="primary"); self.act.clicked.connect(self.new_scan); self.act.hide()
+        h.addWidget(self.act, 0, Qt.AlignmentFlag.AlignVCenter)
         self.shown = None; self.hide()
 
     def show_msg(self, banner):
@@ -1427,6 +1430,7 @@ class Banner(QFrame):
         self.icon.setStyleSheet("background: %s; color: %s; border-radius: 11px;" % (c, T["on_color"]))
         self.text.setStyleSheet("color: %s;" % c)
         self.text.setText(text); self.more.setText(more); self.more.setVisible(bool(more))
+        self.act.setVisible("Start a new project" in text)      # the wrong-scanner message: do it from here, not from the File menu
         self.show()
 
 
@@ -1578,7 +1582,8 @@ def quiet_scrollbar(bar):
     bar.rangeChanged.connect(update_range); update_range(bar.minimum(), bar.maximum())
 
 
-GUTTER_BAR_QSS = ("QScrollBar:vertical {background: transparent; width: 10px; margin: 2px 0 2px 4px; border: none;}"
+GUTTER_GAP = 5            # between a boxed list and its bar; the page leaves the same after the bar, so the bar sits in the middle
+GUTTER_BAR_QSS = ("QScrollBar:vertical {background: transparent; width: 12px; margin: 2px; border: none;}"       # an 8 px handle, as every bar
                   "QScrollBar::handle:vertical {background: #4b5663; border-radius: 3px; min-height: 24px;}"
                   "QScrollBar::handle:vertical:hover {background: #5b6673;}"
                   "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height: 0;}"
@@ -1596,12 +1601,14 @@ def boxed_scroll(scroll):
     bv = QVBoxLayout(box); bv.setContentsMargins(1, 1, 1, 1); bv.addWidget(scroll)
     scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     inner = scroll.verticalScrollBar()
-    bar = QScrollBar(Qt.Orientation.Vertical); bar.setStyleSheet(GUTTER_BAR_QSS); bar.setFixedWidth(10)
+    bar = QScrollBar(Qt.Orientation.Vertical); bar.setStyleSheet(GUTTER_BAR_QSS); bar.setFixedWidth(12)
     sp = bar.sizePolicy(); sp.setRetainSizeWhenHidden(True); bar.setSizePolicy(sp)
     def sync(lo, hi):
         bar.setRange(lo, hi); bar.setPageStep(inner.pageStep()); bar.setSingleStep(inner.singleStep()); bar.setVisible(hi > lo)
     inner.rangeChanged.connect(sync); inner.valueChanged.connect(bar.setValue); bar.valueChanged.connect(inner.setValue)
     sync(inner.minimum(), inner.maximum())
-    h.addWidget(box, 1); h.addWidget(bar)
-    row.box = box; row.bar = bar
+    # the bar in the middle of the space between the box and what comes next: it hugged the box, with all the air on its
+    # other side (2026-12-03: "keep small and center in the area between")
+    h.addWidget(box, 1); h.addSpacing(GUTTER_GAP); h.addWidget(bar)
+    row.box = box; row.bar = bar; row.gutter = GUTTER_GAP + bar.width()     # what a neighbor insets by to line up with the box
     return row

@@ -45,7 +45,7 @@ def test_orientation_prompt_once_per_project(tmp_path):
 
 
 def test_saved_export_orientation_survives_restart(tmp_path):
-    p=NS(host_root=str(tmp_path),_orient_path=lambda:str(tmp_path/'orient.json'))
+    p=NS(gl=None,host_root=str(tmp_path),_orient_path=lambda:str(tmp_path/'orient.json'))
     R=np.array([[0,0,1],[0,1,0],[-1,0,0]])
     B.BuildStepPage._orient_save(p,R)
     assert np.array_equal(B.BuildStepPage._orient_load(p),R)
@@ -197,7 +197,7 @@ def test_saved_project_orientation_reaches_export_vertices(tmp_path,fmt):
     from app2.builder.stagehost import StageHost
     mesh=trimesh.creation.box(extents=[3,5,7]);src=tmp_path/'mesh.ply';dst=tmp_path/('out.'+fmt)
     write_mesh(str(src),mesh.vertices,mesh.faces)
-    page=NS(host_root=str(tmp_path),_orient_path=lambda:str(tmp_path/'orient.json'))
+    page=NS(gl=None,host_root=str(tmp_path),_orient_path=lambda:str(tmp_path/'orient.json'))
     R=np.array([[0,0,1],[0,1,0],[-1,0,0]])
     B.BuildStepPage._orient_save(page,R);page._orient_load=lambda:B.BuildStepPage._orient_load(page)
     orient=B.BuildStepPage._orient_kw(page)['orient']

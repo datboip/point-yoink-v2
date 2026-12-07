@@ -42,6 +42,22 @@ SCAN_KEYS = (("Space", "key_space"), ("N", "key_new"), ("Up", lambda p: p.key_st
 SEP = (None, None)                                              # a separator in the menu tables
 ALWAYS_ON = ("close", "prefs", "guide", "keys", "report", "update", "scanner_test", "about", "fullscreen")   # work on every page, the Import page too
 
+def preset_words(key):
+    """The preset as the YOLO window names it, not its stored key: a problem report said "preset: today" (an old
+    internal name), which read like a date gone wrong (user 2026-12-06: "shouldnt that be date and time")."""
+    from app2.qt import build_words as W
+    name = {k: n for k, n, _hint in W.ONETAP["presets"]}.get(key)
+    return name or key
+
+
+def setting_words(path, value):
+    """A setting's value as the Build page shows it ("Standard", not "tsdf"), for the problem report: the person sending it
+    reads it too (user 2026-12-06 on stored names in the report: "gotta fix that type of thing too")."""
+    from app2.qt import build_step as B
+    names = {"fused.method": B.FUSED_NAMES, "meshed.method": B.MESH_NAMES, "lineup.place.base": {"auto": "Auto"}}.get(path, {})
+    return names.get(value, value)
+
+
 class MainWindow(QMainWindow):
     _prepare_done = Signal(object)
     uncaught = Signal(str)
@@ -107,6 +123,7 @@ class MainWindow(QMainWindow):
         self.workspace.continue_requested.connect(self._workspace_continue)
         self.workspace.project_requested.connect(self._workspace_project)
         self.workspace.prepare_requested.connect(self._prepare_imported)
+        self.workspace.close_requested.connect(self._workspace_close)
         self.workspace.folder_requested.connect(self._workspace_folder)
         self.workspace.mode_requested.connect(self._workspace_mode)
         self.workspace.import_requested.connect(lambda: self._menu_action('projects_import'))
@@ -123,11 +140,12 @@ class MainWindow(QMainWindow):
         self.keys = self.keys_scan                                # the ? sheet of the step shown
         self.scrim.clicked.connect(self.hide_sheets)
         self.rail.step_asked.connect(self.show_step); self.rail.keys.clicked.connect(self.show_keys)
-        self.header.new.clicked.connect(self.ask_new_project); self.header.open.clicked.connect(self.ask_open_project)
+        self.header.new.clicked.connect(lambda: self.ask_new_project() and self.show_step(0)); self.header.open.clicked.connect(self.ask_open_project)
         self.header.finish.clicked.connect(self.close)
         ws = self.workspace; ws.level.setCurrentText(self.scan.level)
         ws.level.currentTextChanged.connect(self.scan.set_level)
         ws.guide_button.toggled.connect(lambda on: ((self.guide_card.dismiss() if on and self.guide_card.isVisible() else None), (self.scan._show_guide(on) if on != self.scan.guide.isVisible() else None)))
+        self.scan.new_scan_wanted.connect(lambda: self.ask_new_project() and self.show_step(0))
         self.scan.guide_changed.connect(lambda on: (ws.guide_button.blockSignals(True), ws.guide_button.setChecked(on), ws.guide_button.blockSignals(False)))
         ws.guide_button.setChecked(self.scan.guide.isVisible())
         self.header.project_named.connect(self.rename_active_project)
@@ -145,7 +163,7 @@ class MainWindow(QMainWindow):
         self.motion_panel = TelemetryPanel(self); self.motion_panel.hide()
         self.scan.model.motion_provider=self.motion_panel.client.snapshot
         from app2.qt.motion_link import MotionLink
-        self.motion_link = MotionLink(self.motion_panel, lambda: self._streaming and not self._crashed and self.has_motion(), self)
+        self.motion_link = MotionLink(self.motion_panel, self.motion_wanted, self)
         self.motion_link.need_address.connect(self.show_motion)
         self.header.motion.hide()                                   # Motion lives in the scanner panel now
         from app2.qt.app_menu import AboutCard, GuideCard
@@ -307,7 +325,8 @@ class MainWindow(QMainWindow):
         if (self.captures.isVisible() or self.device_projects.isVisible()) and action not in ALWAYS_ON:return    # 2026-10-24: Preferences and Help open from the Import page too
         if not self._menu_states().get(action, False): return
         if action == "workspace": self.show_workspace()
-        elif action == "new": self.ask_new_project()
+        elif action == "new":
+            if self.ask_new_project(): self.show_step(0)      # a new scan starts on the Scan page, not on the page File > New scan was picked from (2026-12-02: it stayed on Build, over an empty project)
         elif action == "open": self._workspace_open()
         elif action == "captures": self.show_import(); self.device_projects.tabs.setCurrentIndex(1)     # screenshots and screen recordings live on the Import page now
         elif action == "projects_import": self.show_import()
@@ -355,7 +374,7 @@ class MainWindow(QMainWindow):
             self._report_win = ReportWindow(self._report_data, self); self._report_win.show(); self._report_win.raise_()
         elif action == "picture":
             from app2.qt.project_picker import save_scene_preview
-            done = save_scene_preview(getattr(self.state, "project", None), self.build.vp.view)
+            done = save_scene_preview(getattr(self.state, "project", None), self.build.vp.view, chosen=True)
             self.build.notice("Saved this view as the project picture." if done else "Could not save the picture. Open the model in Build first.", level="info")
         elif action == "update": self.check_for_updates()
         elif action == "scanner_test":
@@ -402,23 +421,27 @@ class MainWindow(QMainWindow):
         from PySide6.QtCore import QTimer
         from app2 import update_check
         from app2.version import VERSION
-        wait = QMessageBox(QMessageBox.Icon.Information, "Check for updates", "Checking GitHub...", parent=self)
-        wait.setStandardButtons(QMessageBox.StandardButton.NoButton); wait.show()
+        # One window from start to finish: it says "Checking GitHub..." and then changes to the answer in place. It was a
+        # small window that flashed and closed, then a second one with the answer (2026-12-03: "check for updates spawns 2
+        # windows, the other too small and fast, can we make it one unified check").
+        old = getattr(self, "_update_dialog", None)
+        if old is not None: old.close()
+        box = self._update_dialog = QMessageBox(QMessageBox.Icon.Information, "Check for updates", "Checking GitHub...", parent=self)
+        box.setMinimumWidth(360); box.addButton(QMessageBox.StandardButton.Close); self._update_box = None; box.show()
         found = []
         worker = threading.Thread(target=lambda: found.append(update_check.latest(latest)), daemon=True, name="update-check"); worker.start()
         def poll():
             if worker.is_alive(): return
-            timer.stop(); wait.hide(); newest = found[0] if found else ""
+            timer.stop(); newest = found[0] if found else ""
+            if self._update_dialog is not box or not box.isVisible(): return          # closed while it was checking: say nothing
             state = update_check.compare(VERSION, newest)
-            done = QMessageBox(QMessageBox.Icon.Information, "Check for updates", "", parent=self)
             if state == "newer":
-                done.setText("%s is available. You have %s." % (newest.lstrip("v"), VERSION))
-                get = done.addButton("Open download page", QMessageBox.ButtonRole.AcceptRole); done.addButton(QMessageBox.StandardButton.Close)
-                done.buttonClicked.connect(lambda b: webbrowser.open(update_check.PAGE) if b is get else None)
+                box.setText("%s is available. You have %s." % (newest.lstrip("v"), VERSION))
+                get = box.addButton("Open download page", QMessageBox.ButtonRole.AcceptRole); box.setDefaultButton(get)
+                box.buttonClicked.connect(lambda b: webbrowser.open(update_check.PAGE) if b is get else None)
             else:
-                done.setText("You have the newest version (%s)." % VERSION if state == "current" else "Could not reach GitHub. Check your connection and try again.")
-                done.addButton(QMessageBox.StandardButton.Ok)
-            self._update_box = done; done.show()
+                box.setText("You have the newest version (%s)." % VERSION if state == "current" else "Could not reach GitHub. Check your connection and try again.")
+            self._update_box = box                             # the answer is showing
         timer = QTimer(self); timer.setInterval(100); timer.timeout.connect(poll); timer.start(); self._update_timer = timer
 
     def _report_data(self):
@@ -427,10 +450,10 @@ class MainWindow(QMainWindow):
         from app2.diagnostics import log as L, report as R
         from app2.version import VERSION
         lines = L.tail(300); snap = self.build.snap; rv = self.build._recipe_value
-        settings = {"preset": ((snap.recipe if snap else None) or {}).get("preset"), "fusion method": rv("fused.method"), "point spacing mm": rv("fused.point_distance"),
-                    "cut margin mm": rv("side.platter.margin"), "cut max tilt": rv("side.platter.max_tilt"), "isolation share": rv("side.keep.min_share"),
-                    "line-up base": rv("lineup.place.base"), "line-up tolerance": rv("lineup.place.tol"), "line-up hints": rv("lineup.place.hints"),
-                    "refine rounds": rv("lineup.refine.rounds"), "mesh method": rv("meshed.method")} if snap else {}
+        settings = {"preset": preset_words(((snap.recipe if snap else None) or {}).get("preset")), "blend": setting_words("fused.method", rv("fused.method")), "point spacing mm": rv("fused.point_distance"),
+                    "cut margin mm": rv("side.platter.margin"), "cut max tilt": rv("side.platter.max_tilt"), "loose pieces under (share)": rv("side.keep.min_share"),
+                    "line-up base": setting_words("lineup.place.base", rv("lineup.place.base")), "line-up tolerance": rv("lineup.place.tol"), "line-up hints": rv("lineup.place.hints"),
+                    "refine rounds": rv("lineup.refine.rounds"), "surface": setting_words("meshed.method", rv("meshed.method"))} if snap else {}
         sides = list(snap.sides) if snap else []
         project = {"sides": len(sides), "left out": sum(1 for x in sides if not x["active"]),
                    "frames": sum(int(((snap.node("raw@" + x["id"]) or {}).get("stats") or {}).get("frames") or 0) for x in sides)} if snap else {}
@@ -501,6 +524,13 @@ class MainWindow(QMainWindow):
     def has_motion(self):
         """The Wi-Fi motion stream is a MIRACO thing: a RANGE has no Wi-Fi, so nothing looks for it or asks for an address."""
         return getattr(getattr(self.session, "cfg", None), "model", "miraco") == "miraco"
+
+    def motion_wanted(self):
+        """Motion connects by itself while the scanner streams, and also while its tab is open: on the Projects page the tab
+        sat at "Not connected" with the scanner plugged in (user, 2026-12-04)."""
+        if self._crashed or not self.has_motion(): return False
+        panel = self.motion_panel; home = panel.window()     # the Scanner window holds the panel while it is open, on either tab
+        return bool(self._streaming or panel.isVisible() or (home is not self and home.isVisible()))      # Status said "Not connected" until the Motion tab was clicked (user, 2026-12-04)
 
     def show_motion(self):
         if not self.has_motion(): return
@@ -612,7 +642,7 @@ class MainWindow(QMainWindow):
         if self.imported_project:
             for name in ("Edit", "Cut base", "Smooth", "Simplify", "Line-up"):
                 self.workspace.ribbon_tools[name].setEnabled(False)
-                self.workspace.ribbon_tools[name].setToolTip("This scanner model is view and export only")
+                self.workspace.ribbon_tools[name].setToolTip("This project is a model only: there are no scan frames to edit or rebuild")
 
     def _show_imported_build(self):
         self.rail.hide(); self.header.show(); self._header_for_import(False)
@@ -681,6 +711,7 @@ class MainWindow(QMainWindow):
         d = getattr(self, "timelapse_dlg", None)
         if d is None:
             d = self.timelapse_dlg = TimelapseSheet(self); d.done.connect(self._timelapse_done)
+            d.model.connect(lambda: self._menu_action("export_as"))
             d.closed.connect(lambda: self._focus_changed(None, QApplication.focusWidget()))
             for signal in (d.done, d.failed, d.stopped): signal.connect(self._timelapse_closed)
         d.present(project, n); d.setFocus()
@@ -712,7 +743,7 @@ class MainWindow(QMainWindow):
         self.hide_sheets()
         self.scan.popover.close_popover(); self.build.log_pop.close_popover()
         self.scan.status.log_btn.hide(); self.build.set_log_page_active(False)
-        project = self.imported_project or getattr(self.state, "project", None)
+        project = self.imported_project or (getattr(self.state, "project", None) if self.session is not None else None)   # a closed project is not "open now"
         self.workspace.set_active_project(project if not self._crashed and project and os.path.isdir(os.path.join(project, "data")) else None,
                                           view_only=bool(self.imported_project))
         self._refresh_export()
@@ -757,7 +788,7 @@ class MainWindow(QMainWindow):
             kind, sides = imported_project(path)
             if kind != "models":
                 self.session = None; self.state = None; self.show_workspace()
-                self.say("The scanner model is no longer available. Refresh Projects and try again."); return
+                self.say("The model is no longer available. Refresh Projects and try again."); return
         if self.edit.build is not None:
             self.build_layout.addWidget(self.edit.detach()); self.build.show()
         self.session = None; self.state = None; self._crashed = False; self.imported_project = path
@@ -766,7 +797,7 @@ class MainWindow(QMainWindow):
         from app2.project_preview import project_name
         self._project_name = project_name(path); self._project_name_path = path
         self.header.set_project(fmt.project_when(path), os.path.basename(path), self._project_name)
-        self.header.set_source("Imported scanner model", "ink3")
+        self.header.set_source(self.imported_models.source_label(), "ink3")
         self.header.new.setEnabled(True); self.header.open.setEnabled(True)
         self.workspace.set_active_project(path, view_only=True)
         self._show_imported_build()
@@ -800,7 +831,32 @@ class MainWindow(QMainWindow):
         if self.session is None or self._crashed:
             self.start_session(project=path, last=False); self.show_step(self.landing_step(path)); return
         if s is None or s.busy or s.building or self._closing: self.say(MSG["busy_open"]); return
-        self._closing = True; self.session.close(then=("open", path)); self.show_step(self.landing_step(path))
+        self._closing = True; self._opening_card(path, saving=True)
+        self.session.close(then=("open", path)); self.show_step(self.landing_step(path))
+
+    def _workspace_close(self):
+        """Close project, from the open project's card on the Projects list (2.0.8): it stays on disk and nothing is open
+        after, so it can be deleted there without opening another one first."""
+        if self.imported_project:
+            if self.imported_models.export_future is not None:
+                self.say("Wait for the export to finish, then close the project."); self.workspace.refresh_projects(); return
+            self.imported_project = None; self.imported_models.clear_project(); self.build_layout.setCurrentWidget(self.build)
+            self.show_workspace(); return
+        s = self.state
+        if self.session is None or self._crashed: self.show_workspace(); return
+        if s is None or s.busy or s.building or s.recording or self._closing or self.build.busy or self.build.busy_call:
+            self.say("Wait for the current save, build or recording to finish, then close the project."); self.workspace.refresh_projects(); return
+        self._closing = True; self.session.close(then="closed")
+
+    def _opening_card(self, path, saving=False):
+        """The Build view's loading card, from the click on: the last project's model goes at once, so the new project's
+        name is never over the old model (user, 2026-12-02)."""
+        from app2.project_preview import project_name
+        name = project_name(path)
+        if saving:                                           # the header names the project being opened from the click on; the
+            self._opening_path = path                        # closing session's last states do not put the old name back (on_state)
+            self.header.set_project(fmt.project_when(path), os.path.basename(os.path.normpath(path)), name)
+        self.build.begin_opening(name or os.path.basename(os.path.normpath(path)), saving=saving, land=True)
 
     def _prepare_imported(self, path):
         if self._prepare_future is not None:
@@ -844,7 +900,7 @@ class MainWindow(QMainWindow):
         if mode == "Export":
             self._menu_action("export_as"); return
         if self.imported_project and mode not in ("Projects", "Build"):
-            self.say("This scanner model is view and export only. Start a new scan to use these tools."); return
+            self.say("This project is a model only: it has no scan frames, so it can be viewed and exported. Start a new scan to use these tools."); return
         stages = {"Scan": (0, None, None), "Build": (1, None, None), "Edit": (2, None, None),
                   "Cut base": (1, "side", "Platter"), "Smooth": (1, "fused", "Smooth"),
                   "Simplify": (1, "meshed", "Simplify"), "Align": (1, "lineup", None)}
@@ -859,6 +915,7 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ session lifecycle
     def start_session(self, **over):
+        self._opening_path = None
         if self.imported_project:
             self.imported_project = None; self.imported_models.clear_project()
             self.build_layout.setCurrentWidget(self.build)
@@ -879,6 +936,7 @@ class MainWindow(QMainWindow):
             client = self.motion_panel.client
             self.session.set_motion_provider(getattr(client, "snapshot_at", client.snapshot))
         self.scan.attach(self.session); self.build.attach(self.session)
+        if over.get("project"): self._opening_card(over["project"])
         self.startup.set_status("Connecting camera")
         try: self.session.start()
         except Exception as e:
@@ -928,7 +986,7 @@ class MainWindow(QMainWindow):
             if self.build.busy or self.build.busy_call: self.say(MSG["busy_open"]); return
             self._closing = True; self.session.close(then=("imported", path)); return
         if self.session is None or self._crashed: self.start_session(project=path, last=False); return path
-        self._closing = True; self.session.close(then=("open", path)); return path
+        self._closing = True; self._opening_card(path, saving=True); self.session.close(then=("open", path)); return path
 
     def _ask(self, title, text):
         return QMessageBox.question(self, title, text) == QMessageBox.StandardButton.Yes
@@ -963,7 +1021,7 @@ class MainWindow(QMainWindow):
             e.ignore(); self._timelapse_close_pending = True
             self.timelapse_dlg.stop(); return
         if self.imported_project and self.imported_models.export_future is not None:
-            e.ignore(); self.say("Wait for the scanner model export to finish."); return
+            e.ignore(); self.say("Wait for the export to finish."); return
         if self._prepare_future is not None:
             e.ignore(); self.say("Wait for the imported scan preparation to finish."); return
         if self.imported_project: self.build.shutdown()
@@ -1013,6 +1071,11 @@ class MainWindow(QMainWindow):
             self.session = None; self._projects_paused = True; self.scan.set_ended(); self.build.set_ended()
             self.header.set_source('Scanner transfer', 'accent'); self.device_projects.start_transport(); return
         if then == "new": self.start_session(project=None, last=False); return
+        if then == "closed":                                              # Close project: nothing open, back on the Projects page
+            if self.edit.build is not None:
+                self.build_layout.addWidget(self.edit.detach()); self.build.show()
+            self.session = None; self.state = None; self.scan.set_ended(); self.build.set_ended(); self.build.attach(None)
+            self.show_workspace(); return
         if isinstance(then, (tuple, list)) and then and then[0] == "discard":      # the closed project's folder goes, then on to the next thing
             path = then[1]
             if path and os.path.isdir(path):
@@ -1046,11 +1109,14 @@ class MainWindow(QMainWindow):
             from app2.view_orientation import load_orientation
             self._orientation_project = s.project
             self._apply_view_basis(load_orientation(s.project), reset_bed=True)
-            self.workspace.refresh_projects()
+            # the project list is rebuilt only while it is on screen (show_workspace and the list's own button rebuild it when
+            # they open): rebuilding every card here held the window for 90 to 190 ms on each project switch, with the
+            # Projects page not even showing (measured 2026-12-02, 28 projects)
+            if self.stack.currentWidget() is self.workspace: self.workspace.refresh_projects()
         if self._project_name_path != s.project:
             from app2.project_preview import project_name
             self._project_name = project_name(s.project); self._project_name_path = s.project
-        self.header.set_project(fmt.project_when(s.project), os.path.basename(s.project), self._project_name)
+        if not getattr(self, "_opening_path", None): self.header.set_project(fmt.project_when(s.project), os.path.basename(s.project), self._project_name)
         b = self.scan.btns or {}
         ok = lambda k: self._crashed or (bool(b.get(k, (0, 0, True))[2]) and not self._closing)
         self.header.new.setEnabled(ok("new_project")); self.header.open.setEnabled(ok("open_project"))

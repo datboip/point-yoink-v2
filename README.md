@@ -5,17 +5,19 @@
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Linux-informational)
 
-[Download](https://github.com/datboip/point-yoink-v2/releases) · [Install](#install) · [Report a bug](https://github.com/datboip/point-yoink-v2/issues/new) · [Request a feature](https://github.com/datboip/point-yoink-v2/issues/new)
+[Website](https://pointyoink.com) · [Download](https://github.com/datboip/point-yoink-v2/releases) · [Install](#install) · [Send a scan or a log](https://pointyoink.com/send.html) · [Report a bug](https://github.com/datboip/point-yoink-v2/issues/new) · [Request a feature](https://github.com/datboip/point-yoink-v2/issues/new)
 
 **A full app for 3D scanners on Linux: scan, build the model on your own PC, clean it up and export it for printing.**
 
-PointYoink takes you from the scanner to a printable file. Scan live with the scanner plugged in, or pull projects you scanned on the scanner over USB or Wi-Fi. Then build, line up sides, cut the base off, edit, and export to STL, OBJ, PLY or 3MF. Your scans stay on your computer. The scanner's files are only copied, never changed. Today it works with the Revopoint MIRACO; more scanners can follow.
+PointYoink takes you from the scanner to a printable file. Scan live with the scanner plugged in, or pull projects you scanned on the scanner over USB or Wi-Fi. Then build, line up sides, cut the base off, edit, and export to STL, OBJ, PLY or 3MF. Your scans stay on your computer. The scanner's files are only copied, never changed. Today it works with the Revopoint MIRACO and the Revopoint RANGE; more scanners can follow.
 
-> **Work in progress, and it works.** PointYoink is a new app, built from scratch in Qt, that scans, builds, edits and exports end to end. It is tested on one scanner (a MIRACO Pro) and one PC so far, so expect rough edges. Bug reports help a lot: **Help → Report a problem** in the app collects the log for you.
+The website is [pointyoink.com](https://pointyoink.com).
+
+> **Work in progress, and it works.** PointYoink is a new app, built from scratch in Qt, that scans, builds, edits and exports end to end. It is tested on two scanners (a MIRACO Pro and a RANGE) and one PC so far, so expect rough edges. Bug reports help a lot: **Help → Report a problem** in the app collects the log for you.
 
 > **Use at your own risk.** PointYoink talks to your scanner directly over USB while it is in PC mode, and it is not made, approved or supported by Revopoint. It comes with no warranty (see [LICENSE](LICENSE)). It could hang your scanner, and using it may void the manufacturer's warranty. Stop a scan with **Finish** before you unplug the scanner, and do not leave a scan running unattended.
 
-> Unofficial. Not affiliated with or endorsed by Revopoint. "Revopoint" and "MIRACO" are trademarks of their respective owners. PointYoink contains none of Revopoint's software.
+> Unofficial. Not affiliated with or endorsed by Revopoint. "Revopoint", "MIRACO" and "RANGE" are trademarks of their respective owners. PointYoink contains none of Revopoint's software.
 
 ![A saved scan building up from its depth frames, then the cleaned-up model](docs/img/v2/hero.gif)
 
@@ -23,7 +25,9 @@ A saved scan replayed from its depth frames, about 3,900 of them. Red is surface
 
 ## Works with
 
-MIRACO Pro (tested, this is the scanner it was built on) · MIRACO and MIRACO Plus (same design, should work, reports welcome).
+MIRACO Pro (tested, this is the scanner it was built on) · RANGE (tested, live scanning over USB) · MIRACO and MIRACO Plus (same design, should work, reports welcome).
+
+Have another scanner? **Help → Test a scanner** checks what the app can see of it, without changing anything on it, and writes a report you can send. It also shows the camera firmware version.
 
 More scanners can be added if I get hold of them to test.
 
@@ -34,7 +38,7 @@ More scanners can be added if I get hold of them to test.
 | System | 64-bit Linux, Python 3.11 or newer | Ubuntu 24.04, Python 3.12 |
 | Memory | 16 GB RAM (8 GB can run out on bigger scans) | 64 GB |
 | Graphics | Any OpenGL 3.3 card for the 3D views | NVIDIA RTX 3080, 10 GB |
-| Live scanning | An NVIDIA GPU with CUDA | RTX 3080 (CUDA), MIRACO Pro in PC mode |
+| Live scanning | An NVIDIA GPU with CUDA | RTX 3080 (CUDA), MIRACO Pro in PC mode, RANGE over USB |
 | Disk | About 2.5 GB for the app's parts, plus about 1 GB per scanned side (a 12-side project with every recipe built took 22 GB) | NVMe SSD, 1.8 TB |
 
 Without an NVIDIA card you can still import projects from the scanner, build, edit and export. Building runs on the CPU and takes longer. Live scanning in PC mode needs CUDA.
@@ -74,7 +78,7 @@ The ribbon across the top reads **Projects, Import, Scan, Build, Edit, Export**.
 
 ### Projects
 
-Open a saved project and continue where you left off. **Projects** lists them with a picture, the number of sides and the size on disk. Opening one lands on Build when it has sides, or on Scan when it has none.
+Open a saved project and continue where you left off. **Projects** lists them with a picture, the number of sides and the size on disk. The open one is marked **Open now** and has a **Close** button. Opening one lands on Build when it has sides, or on Scan when it has none. Other folders in the library are listed under the projects with their size, so you can see what is using the disk.
 
 ![The Projects page with two saved projects](docs/img/v2/projects.png)
 
@@ -82,7 +86,9 @@ Open a saved project and continue where you left off. **Projects** lists them wi
 
 Plug the MIRACO in over USB and pick **PC mode** on its screen. The live view shows the part filling in as you turn it. Scan one side, pause, flip the part, press **+ New side**, and keep going. Sides are lined up for you. Optional color capture uses the scanner's fill light, and the **Fill LED** button turns that light on and off.
 
-Once per scanner, the app needs a copy of its camera files: scan anything with Small part and with Large part on the scanner itself, then import both projects (**Settings → Camera setup** on the Scan page shows which cameras are set up). If you scan on a turntable with dots, **Learn bed** teaches the app your bed first.
+**RANGE:** plug it in over USB and it shows up by itself. Pick the **Surface** that matches the part (Normal, Dark, Shiny or Sprayed) and keep the scanner about 430 to 530 mm from it; the distance line under the view says when you are too close or too far. Scan one part with one scanner at a time: two scanners pointed at the same part disturb each other's infrared pattern.
+
+Once per MIRACO, the app needs a copy of its camera files: scan anything with Small part and with Large part on the scanner itself, then import both projects (**Settings → Camera setup** on the Scan page shows which cameras are set up). If you scan on a turntable with dots, **Learn bed** teaches the app your bed first.
 
 Click the **SCANNER** tile at the top right for the scanner window. Its **Use and limits** tab shows the scanner's frame rate and limits. Its **Motion** tab shows how the scanner is turned, from its motion stream over Wi-Fi, which connects by itself when it can find the scanner and asks for the address when it can't. The two-step calibration there makes the horizon follow how you hold it.
 
@@ -104,12 +110,17 @@ Already scanned on the scanner? Open **Import** and choose **USB File Transfer**
 
 ![A build running: each step is saved, so a rebuild only redoes what changed](docs/img/v2/build-progress.png)
 
+The first time you set which way is up and which side is the front (the view cube asks once), that choice is used everywhere: **Home view** looks at the model from above its front right corner, and exports come out standing the same way.
+
+If a build fails, a card says what happened in plain words. **Copy details** copies the log with your folder names taken out, and **Send report** opens [pointyoink.com/send.html](https://pointyoink.com/send.html) in your browser.
+
 **YOLO Yoink** builds everything start to finish with a recipe. The chip under it shows which recipe **Build** uses. Each recipe suits a different kind of part:
 
 ![The YOLO Yoink dialog: each recipe with an example of its result](docs/img/v2/yolo.png)
 
 | Recipe | Good for |
 |---|---|
+| **Auto Yoink** | Picks the right recipe for your scanner |
 | **Classic Yoink** | Keeps fine detail and true depth, like raised text |
 | **Detail Yoink** | A very smooth new surface; fine text softens |
 | **Deep Clean** | Like Detail with more clean-up; the biggest file |
@@ -129,7 +140,7 @@ Build's side rail also has **Cut base**, **Smooth**, **Simplify** and **Line-up*
 
 Select faces with rectangle, lasso or brush, grow or shrink the selection, take a whole connected piece or use the Magic tool, then delete. Then click spots on the model for **Cut shape** (a cylinder, box or sphere), **Add fin**, **Cut gap**, **Fill gap**, **Smooth area**, **Clone** or **Mirror**, or run a whole-model tool: **Fill holes**, **Slivers** or **Simplify**. Every edit has a preview first, shows up in the stage's **Applied** list, and can be undone, turned off later, or compared with the model before it.
 
-![The Edit page: part of the mesh selected in red with the Magic tool](docs/img/v2/edit.png)
+![The Edit page: the selection tools on the left, the model in the middle](docs/img/v2/edit.png)
 
 ### Touch up and the scan guide
 
@@ -143,9 +154,11 @@ Live guidance needs a connected scanner.
 
 ### Export
 
-**File → Export STL** (Ctrl+E) saves the model for your slicer. **Export** in the ribbon, or **File → Export...**, opens a sheet with the format (STL, OBJ, PLY or 3MF), the model's size in millimeters, and an option to include the scan data as a ZIP for a backup. **Finish for print** in Build reduces triangles, softens scan noise and closes small holes before you export, and **View → Set this view as Front** or **Top** saves which way the model faces with the project.
+**File → Export STL** (Ctrl+E) saves the model for your slicer. **Export** in the ribbon, or **File → Export...**, opens a sheet with the format (STL, OBJ, PLY or 3MF), a picture of the model the way the file is written (this way up, standing on the bed), its size in millimeters measured that same way, and an option to include the scan data as a ZIP for a backup. The switch under the title goes to **Scan timelapse**, which saves a short clip of the model growing as you scanned it, as MP4 or GIF. **Finish for print** in Build reduces triangles, softens scan noise and closes small holes before you export, and **View → Set this view as Front** or **Top** saves which way the model faces with the project.
 
-![The Export dialog: STL, OBJ, PLY or 3MF](docs/img/v2/export.png)
+![The Export window: the file type, the model as the file is written, its size and whether it is closed](docs/img/v2/export.png)
+
+![The Scan timelapse window: sides, size, length and file type, with a sketch of a frame](docs/img/v2/timelapse.png)
 
 ![An orbit of the finished model](docs/img/v2/orbit.gif)
 
@@ -181,17 +194,18 @@ Elsewhere: the app's downloaded parts are in `~/.local/share/pointyoink` (or the
 - **A build stops with an out-of-memory note:** click the RAM tile and lower the limit, or close other heavy apps.
 - **The app does not open:** run `point-yoink` in a terminal and read what it prints. If it stops at a missing part, run `point-yoink --setup` to repair or add parts. Then report it with the last lines.
 - **The Motion tab says it could not find the scanner:** the scanner and the PC must be on the same Wi-Fi. Type the address shown in the scanner's Wi-Fi settings into the Motion tab and press Connect. The app remembers it.
-- **Anything else:** **Help → Report a problem**, then open an issue with it.
+- **RANGE loses tracking or shows almost no depth:** move it to about 430 to 530 mm from the part, pick the Surface that matches it, and make sure no other scanner is pointed at the same part. A very dark or shiny part may need scanning spray.
+- **Anything else:** **Help → Report a problem**, then open an issue with it, or send the file through [pointyoink.com/send.html](https://pointyoink.com/send.html).
 
 </details>
 
 ## Privacy
 
-Everything happens on your machine, over USB or your local network. Nothing is uploaded anywhere.
+Everything happens on your machine, over USB or your local network. The app uploads nothing. **Send report** only opens [pointyoink.com/send.html](https://pointyoink.com/send.html) in your browser, and you choose what to send there. The website's own privacy page is at [pointyoink.com/privacy.html](https://pointyoink.com/privacy.html).
 
 ## Contributing
 
-Bug reports, test results and ideas are welcome, especially from MIRACO and MIRACO Plus owners and from PCs other than mine. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Bug reports, test results and ideas are welcome, especially from MIRACO, MIRACO Plus and RANGE owners and from PCs other than mine. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Like it?
 

@@ -26,8 +26,9 @@ JSON, the pose table and the thumbs go through a temp file and os.replace: the b
 can't leave half a file. Frames are plain writes, as in the Tk scanner."""
 import json, os, shutil, struct, time
 import numpy as np
+from app2.scan import profiles
 
-W, H = 800, 600
+W, H = profiles.DEFAULT.size                     # 800x600, the MIRACO's depth picture: the size taken when nothing says otherwise
 TRACK_JSON = "pointyoink_track.json"
 POSE_TABLE = "pointyoink_register_pose.pose"
 SOURCE = "pointyoink-scanner (PC mode)"          # property.rvproj's "source": the Tk scanner's text, so tools see no difference

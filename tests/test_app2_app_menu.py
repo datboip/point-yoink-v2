@@ -51,6 +51,8 @@ def test_top_menus_busy_gates_actions_and_about_escape(tmp_path,monkeypatch):
         win._menu_action('new'); assert called==[]
         win.state.building=False; win._refresh_menus()
         win.menu_actions['new'].trigger(); assert called==['new']
+        monkeypatch.setattr(win,'ask_new_project',lambda:called.append('new') or True)      # a new scan really started: it lands on the Scan page
+        win.menu_actions['new'].trigger(); assert called[-2:]==['new',('step',0)]
         win.menu_actions['edit'].trigger(); assert called[-1]==('step',2)
         win.menu_actions['about'].trigger(); app.processEvents()
         assert win.about_card.isVisible() and not win.about_card.isWindow()
@@ -133,5 +135,8 @@ def test_check_for_updates_says_what_it_found(tmp_path,answer,words):
             QTest.qWait(50)
             if getattr(win,'_update_box',None) is not None: break
         assert words in win._update_box.text()
+        from PySide6.QtWidgets import QMessageBox
+        boxes=[b for b in win.findChildren(QMessageBox) if b.windowTitle()=='Check for updates' and b.isVisible()]
+        assert boxes==[win._update_box]                          # one window: the checking one became the answer
         win._update_box.close()
     finally: win.close()

@@ -94,24 +94,25 @@ class ScanConfig:
         self.projects_dir, self.param_dir, self.project, self.last = projects_dir, param_dir, project, last
         from app2.scan.settings import load
         from app2.scan.scan_mode import device_profile,device_controls
-        saved=load()
+        from app2.scan import profiles
+        saved=load();start=profiles.DEFAULT     # where the controls start when nothing is saved: the MIRACO's near 100, far 450, gain 1
         self.model=model;device=device_profile(model) if model!="miraco" else {}    # another scanner: one camera, its own range
         def valid(key,value,default,lo,hi):
             try: n=int(saved.get(key,default) if value is None else value)
             except (TypeError,ValueError): n=default
             return max(lo,min(hi,n))
-        self.near=valid("near",near,device.get("near",100),0,2000);self.far=valid("far",far,device.get("far",450),1,2000)
+        self.near=valid("near",near,device.get("near",start.near),0,2000);self.far=valid("far",far,device.get("far",start.far),1,2000)
         try: stored_gain=int(saved.get("gain"))
         except (TypeError,ValueError): stored_gain=None
         self.initial_auto_gain=gain is None and not (stored_gain is not None and 1<=stored_gain<=15)
-        self.gain=valid("gain",gain,device_controls(model).get("gain",1),1,15)
+        self.gain=valid("gain",gain,device_controls(model).get("gain",start.gain),1,15)
         self.auto_range=bool(saved.get("auto_range",True)) if auto_range is None else bool(auto_range)
         self.saved_range=near is None and far is None and "near" in saved and "far" in saved
         self.auto_gain=bool(saved.get("auto_gain",self.initial_auto_gain)) if auto_gain is None else bool(auto_gain)
         # Auto gain keeps the part's IR from blowing out: right for a MIRACO. Tried on a RANGE 2026-11-23 (light part on a
         # black turntable, 33 cm): it went down to the lowest step, the turntable lost its depth and the tracker drifted
         # into two copies of the scan. The fixed step blows the part's IR out and still gives the better scan.
-        if model!="miraco":self.auto_gain=self.initial_auto_gain=False
+        if not profiles.auto_gain(model):self.auto_gain=self.initial_auto_gain=False     # the profile says: a MIRACO only
         self.save_color=bool(save_color)
         from app2.scan.tracking import LIVE_MAX_DEPTH_MM
         self.outside_below_mm=valid('outside_below_mm',outside_below_mm,0,0,LIVE_MAX_DEPTH_MM)

@@ -29,7 +29,12 @@ def plan(a,jobs,prepare,device,emit):
         if frame is None:continue
         depth,extr=frame;fx,fy,cx,cy=job[3]
         K=core.Tensor([[fx,0,cx],[0,fy,cy],[0,0,1]],core.float64)
-        coords=probe.compute_unique_block_coordinates(o3d.t.geometry.Image(core.Tensor(depth)),K,core.Tensor(extr,core.float64),1000/a.depth_scale,a.max_depth/1000,a.trunc*3.)
+        # a frame with nothing of the part left (cut away, or no depth for a moment) claims no blocks; Open3D raises for it and
+        # that stopped the whole build before blending began (2026-12-03). fuse.py leaves the same frame out and counts it.
+        try:coords=probe.compute_unique_block_coordinates(o3d.t.geometry.Image(core.Tensor(depth)),K,core.Tensor(extr,core.float64),1000/a.depth_scale,a.max_depth/1000,a.trunc*3.)
+        except RuntimeError as e:
+            if 'No block is touched' not in str(e):raise
+            continue
         rows=coords.numpy();largest=max(largest,len(rows));keys.update(map(tuple,rows.tolist()));frames+=1
         if i%50==0:allocation_plan(keys,largest,initial_free,bool(getattr(a,"_fusion_color",False)))
         if i%50==0 or i==len(jobs)-1:emit('phase',what='gpu_plan',text='Checking GPU grid: frame %d of %d'%(i+1,len(jobs)))

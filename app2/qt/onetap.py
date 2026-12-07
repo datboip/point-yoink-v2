@@ -11,7 +11,7 @@ from app2.qt.tool_panel import big_button
 from app2.builder import preset_store as store
 from app2.qt.help_text import HelpButton
 
-WIDTH = 760
+WIDTH = 768             # 8 more than before: the scroll bar beside the recipe cards is 4 px wider now, and two columns of cards share it
 HEIGHT = 720
 HINTS = {
     'today': 'Keeps fine detail and true depth: raised text and small recesses stay. Gets noisier when many sides overlap.',
@@ -30,6 +30,35 @@ from app2.builder.preset_store import preset_facts                     # what ea
 from stages import params as _PR
 FACTS = {name: preset_facts(name) for name in [*_PR.PRESETS, 'auto']}
 METHOD_NAMES = {'tsdf': 'Standard', 'points': 'Points', 'plus': 'Plus'}
+
+
+# a "?" beside each Advanced setting (2.0.8): what it does, and when to raise or lower it
+SETTING_HELP = {
+    'Build method': 'Standard: fine detail and true depth, the fastest. Points: merges overlapping points into a new, very smooth '
+                    'surface; good on noisy scans, but fine text softens. Plus: the closest to the scanner\'s own model and the '
+                    'smoothest on scans with many sides; it takes longer.',
+    'Detail size': 'The smallest detail the build keeps. Smaller keeps finer detail but takes longer and makes a bigger file. '
+                   '0.4 mm suits most parts. Try 0.3 mm for small text, 0.6 mm or more for big parts or a quick look.',
+    'Remove loose pieces': 'Removes floating pieces smaller than this share of the biggest piece. 3 % clears dust and stray '
+                           'bits. Raise it to 10-15 % when bits of the bed or stand stay. 0 keeps everything.',
+    'Smooth passes': 'How many times the surface is smoothed. 0 keeps it as scanned. 2 to 5 softens scanner noise. More '
+                     'rounds off edges and small text.',
+    'Frames per side': 'The most frames used from each side, spread evenly. Fewer builds faster; more can add detail but takes '
+                       'longer and can blur the surface.',
+    'Surface quality': 'How finely the Points method builds its surface, 1 (coarse) to 7 (finest, slowest). Standard and Plus '
+                       'do not use it.',
+    'Smooth strength': 'How hard each smooth pass works. Only matters when Smooth passes is above 0. Lower keeps more detail.',
+}
+
+
+def setting_label(text):
+    """An Advanced setting's name with its own "?" help."""
+    from PySide6.QtWidgets import QWidget, QHBoxLayout, QLabel
+    from app2.qt.help_text import HelpButton
+    w = QWidget(); h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(6)
+    h.addWidget(QLabel(text))
+    if text in SETTING_HELP: h.addWidget(HelpButton(text, SETTING_HELP[text]))
+    h.addStretch(1); return w
 
 
 def facts_line(f):
@@ -181,7 +210,7 @@ class OneTapDialog(QFrame):
         self.strength.setToolTip('How hard each smooth pass works. Only matters when Smooth passes is above 0.')
         for row,(text,control) in enumerate([('Build method',self.method),('Detail size',self.detail),('Remove loose pieces',self.cleanup),('Smooth passes',self.smooth),
                                              ('Frames per side',self.frames),('Surface quality',self.quality),('Smooth strength',self.strength)]):
-            control.setFixedHeight(30); g.addWidget(QLabel(text),row//2,(row%2)*2); g.addWidget(control,row//2,(row%2)*2+1)
+            control.setFixedHeight(30); g.addWidget(setting_label(text),row//2,(row%2)*2); g.addWidget(control,row//2,(row%2)*2+1)
         self.finish=QCheckBox('Finish for print after building (closed and smooth, about 250,000 triangles)'); self.finish.setFixedHeight(30); g.addWidget(self.finish,4,0,1,4)
         self.finish.setToolTip('After the build, makes one smooth, closed model of about 250,000 triangles, ready for the slicer: holes are closed, the surface is smoothed and the file is kept small (about 12.5 MB as STL). Leave it off to keep the model as scanned. You can still run Finish for print later in Build, and set its triangle count, smoothness and hole filling there.')
         self.finish.setStyleSheet('QCheckBox {spacing:8px;} QCheckBox::indicator {width:16px;height:16px;border:1px solid #8290a6;border-radius:3px;background:#151a21;} QCheckBox::indicator:checked {background:#5b9df0;border:2px solid #dceaff;}')
@@ -274,9 +303,13 @@ class OneTapDialog(QFrame):
         self.size_changed.emit()
 
     def _refresh_hint(self):
+        """The line under Advanced's dropdown: what to do next. The preview beside the picture already describes the
+        recipe, and this line said the same words again (2.0.8)."""
         hint=next((hint for k,label,hint in self.choices if k==self.current),'')
-        if self.pages.currentIndex()==1 and self.current not in ('auto','custom') and not str(self.current).startswith('saved:'):
-            hint+=' Choose Custom to edit settings.'
+        if self.pages.currentIndex()==1:
+            if self.current=='custom':hint='Set the numbers below. Type a name above and press Save preset to keep them.'
+            elif str(self.current).startswith('saved:'):hint='Your saved settings. Choose Custom to change them.'
+            else:hint='These are the recipe\'s settings. Choose Custom to change them.'
         self.hint.setText(hint)
 
     def fix_size(self):

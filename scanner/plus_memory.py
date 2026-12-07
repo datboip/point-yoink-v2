@@ -57,8 +57,11 @@ def sample_blocks(a, jobs, load, voxel, resolution):
         if frame is None: continue
         _, depth, pose, cal = frame; fx, fy, cx, cy = cal
         K = core.Tensor([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], core.float64)
-        coords = grid.compute_unique_block_coordinates(o3d.t.geometry.Image(core.Tensor(depth)), K,
+        try: coords = grid.compute_unique_block_coordinates(o3d.t.geometry.Image(core.Tensor(depth)), K,
                   core.Tensor(np.linalg.inv(pose), core.float64), 1 / a.depth_scale, a.max_depth, a.plus_trunc / voxel * BLOCK_CLAIM)
+        except RuntimeError as e:                      # a frame with nothing of the part left claims no blocks (see fusion_memory.plan)
+            if "No block is touched" not in str(e): raise
+            continue
         rows = coords.numpy(); largest = max(largest, len(rows)); samples += 1
         keys.update(map(tuple, rows.tolist()))
     capacity = max(64, math.ceil(len(keys) * 2.0) + largest)

@@ -83,7 +83,8 @@ def test_build_fps_expires_without_a_stream(app):
         for i in range(31):r.add(LiveView(colour=np.full((2,2,3),i,np.uint8),colour_only=bool(i%10)),now=10+i/30)
         r.refresh(now=11)
         assert r.isVisible() and 'Color 30.0 fps' in r.text() and 'Depth 3.0 fps' in r.text()
-        r.refresh(now=15);assert not r.isVisible()
+        h=r.height();r.refresh(now=15);assert r.isVisible() and r.text()=='' and r.height()==h    # no stream: the numbers go, the line keeps its room
+        r.active=False;r.refresh(now=16);assert not r.isVisible()                                 # another page: no line at all
     finally:r.close()
 
 

@@ -274,8 +274,11 @@ def _plus_integrate(a, jobs, load, dev, res):
         K = o3c.Tensor([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], o3c.float64)
         ext = np.linalg.inv(Tcm)
         dt = o3c.Tensor(d).to(dev); dimg = o3d.t.geometry.Image(dt)
-        coords = vbg.compute_unique_block_coordinates(dimg, K, o3c.Tensor(ext, o3c.float64), 1.0 / a.depth_scale,
-                                                      a.max_depth, T / vox * PLUS_BLOCK_CLAIM)
+        try: coords = vbg.compute_unique_block_coordinates(dimg, K, o3c.Tensor(ext, o3c.float64), 1.0 / a.depth_scale,
+                                                           a.max_depth, T / vox * PLUS_BLOCK_CLAIM)
+        except RuntimeError as e:
+            if "No block is touched" not in str(e): raise
+            return False                                 # nothing of the part left in this frame (see the same catch in the Standard loop)
         if getattr(a, "_plus_memory", None):
             from scanner.plus_memory import peak_bytes, free_vram
             # Open3D reserves for every incoming key, including existing keys.
@@ -643,7 +646,8 @@ def main():
         result=fuse_plus(a, jobs, load_plus, dev)
         if result==0 and use_color:
             from scanner.color_frames import paint
-            mesh=o3d.io.read_triangle_mesh(a.out);paint(mesh,jobs,a.depth_scale,tolerance_mm=2*a.voxel+1,emit=emit,white=a.white_balance=='on')
+            mesh=o3d.io.read_triangle_mesh(a.out);color_stats=paint(mesh,jobs,a.depth_scale,tolerance_mm=2*a.voxel+1,emit=emit,white=a.white_balance=='on')
+            emit("color_done",**color_stats)                # the build log says how many color pictures were damaged and left out
             temp=a.out+".color.tmp.ply";o3d.io.write_triangle_mesh(temp,mesh);os.replace(temp,a.out)
         return result
     prepared = None
@@ -688,6 +692,7 @@ def main():
         gpu_plan["capacity"]=vbg.hashmap().capacity()
         workers = _classic_prepare_workers()
         prepared = _ordered_frame_results(jobs, prepare_gpu, workers=workers, pending=max(4, 2 * workers))
+    empty = 0
     try:
         for i, (dph, gp, T, cal, P, size, own, deletes) in enumerate(jobs):
             frame = next(prepared) if prepared is not None else None
@@ -720,7 +725,13 @@ def main():
                 ext = o3d.core.Tensor(extr, o3d.core.float64)
                 # claim the blocks of a band 3x the one written: claimed at 1x, voxels near a block's border missed some frames and
                 # left a step on every border (rows of little triangles on smooth faces, a grid with smaller blocks); same speed
-                coords = vbg.compute_unique_block_coordinates(dimg, K, ext, o3d_depth_scale, depth_trunc_m, a.trunc * BLOCK_CLAIM)
+                try: coords = vbg.compute_unique_block_coordinates(dimg, K, ext, o3d_depth_scale, depth_trunc_m, a.trunc * BLOCK_CLAIM)
+                except RuntimeError as e:
+                    # A frame with nothing of the part left in it (the base cut and Isolation took everything, or the part gave no
+                    # depth for a moment) made Open3D stop the whole build: "No block is touched in TSDF volume" after 1:20 of a
+                    # two-side build (2026-12-03). Such a frame has nothing to add, so it is left out and counted.
+                    if "No block is touched" not in str(e): raise
+                    empty += 1; n += 1; continue
                 if fuse_color:
                     from scanner.color_frames import aligned
                     cimg=o3d.t.geometry.Image(o3d.core.Tensor(aligned(dph,d,cal,a.depth_scale))).to(dev)
@@ -746,6 +757,8 @@ def main():
     finally:
         if prepared is not None:
             prepared.close()
+    if empty and empty >= n: raise SystemExit("nothing left to build: every frame was empty after Range and the cuts")
+    if empty: emit("warn", msg="%d of %d frames had nothing of the part left and were left out" % (empty, n))
 
     emit("extract")
     if use_t:

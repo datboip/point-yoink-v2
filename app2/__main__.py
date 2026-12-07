@@ -105,12 +105,12 @@ def has_cal(folder): return bool(folder) and os.path.exists(os.path.join(folder,
 def depth_size(param):
     """The depth picture a calibration folder is for: 640x400 for a RANGE (its Pl.bin says so), otherwise the MIRACO's
     800x600. A project and the scanner it is opened with must agree on it."""
-    from app2.scan import fmt
+    from app2.scan import profiles
     from fuse import calib_size
     try:
         with open(os.path.join(param, "Pl.bin"), "rb") as f: size = calib_size(f.read(4))
     except OSError: size = None
-    return size if size == (640, 400) else (fmt.W, fmt.H)
+    return size if profiles.for_calibration_size(size) else profiles.DEFAULT.size      # only another scanner's own size (a RANGE's 640x400) is taken from the file
 
 
 def side_params(project):
@@ -146,10 +146,11 @@ NO_RANGE_CALIBRATION = ("The RANGE's camera files could not be read. Unplug the 
 def scanner_for(project, replay_param=None):
     """'miraco' or 'range': the scanner a session is for. A project with sides (or a replay) stays with the scanner
     that made it; a new project takes the one that is plugged in."""
+    from app2.scan import profiles
     from app2.scan.usb_mode import scanner_model
     for p in ([replay_param] if replay_param else side_params(project)):
-        return "range" if depth_size(p) == (640, 400) else "miraco"
-    return scanner_model() or "miraco"
+        return (profiles.for_calibration_size(depth_size(p)) or profiles.DEFAULT).id      # old projects carry no model: told by the calibration's size
+    return scanner_model() or profiles.DEFAULT.id
 
 
 def range_calibration(config_folder):
@@ -159,7 +160,7 @@ def range_calibration(config_folder):
     folder = os.path.join(str(config_folder), "calibrations", "range", "param")
     try: range_device.read_calibration(folder, range_device.nodes().get("depth"))
     except (range_device.RangeError, OSError) as e: print("RANGE calibration not read: %s" % e, flush=True)
-    return folder if depth_size(folder) == (640, 400) else None
+    return folder if depth_size(folder) == range_device.PROFILE.calibration_size else None
 
 
 def offline_safe_source(cls=None, **kw):

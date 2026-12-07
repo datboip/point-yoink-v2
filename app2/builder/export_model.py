@@ -237,3 +237,46 @@ def orient_ply(ply, R):
     fd, tmp = tempfile.mkstemp(prefix="oriented-", suffix=".ply"); os.close(fd)
     plyio.write_mesh(tmp, V.astype(np.float32), F, N, colors=C)
     return tmp
+
+
+# ------------------------------------------------------------------------------------------------ the Export window's picture
+PREVIEW_LIMIT = 256 * 1024 ** 2          # as the project cards: a bigger model is measured, not drawn
+
+
+def _lighter(V, F, most=60000):
+    """The same shape in fewer triangles, for a small picture. Merging close vertices keeps the surface whole; taking every
+    n-th triangle (the fallback) leaves it speckled with holes."""
+    if len(F) <= most: return V, F
+    try:
+        import open3d as o3d
+        m = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(V), o3d.utility.Vector3iVector(F))
+        m = m.simplify_vertex_clustering(float(np.linalg.norm(V.max(0) - V.min(0))) / 160)
+        v, f = np.asarray(m.vertices), np.asarray(m.triangles)
+        if len(f): return v, f
+    except Exception: pass
+    return V, F[::max(1, (len(F) + most - 1) // most)]
+
+
+def as_written(ply, R=None, size=(320, 320)):
+    """What Export writes, for its window (2026-12-03: "need to improve this ui with like a preview"): the model turned by R
+    as orient_ply turns it, measured, and drawn standing on a grid from the front right corner.
+    -> {"text": "W x D x H mm", "png": bytes or None (too big to draw, or no faces)}."""
+    import io
+    from stages import plyio
+    from app2.builder.view_data import estimate_bytes
+    big = estimate_bytes(ply) > PREVIEW_LIMIT
+    if big: V = plyio.xyz(plyio.read(ply, faces=False)["vertex"]); F = np.zeros((0, 3), np.int64)
+    else: V, F, _n = plyio.read_mesh(ply)
+    V = np.asarray(V, np.float64)
+    if not len(V): return {"text": "", "png": None}
+    if R is not None: V = (V - V.mean(0)) @ np.asarray(R, float).reshape(3, 3).T
+    V[:, 2] -= V[:, 2].min()
+    out = {"text": dims_text(dims(V)), "png": None}
+    if not len(F): return out
+    import shade
+    V[:, :2] -= (V[:, :2].min(0) + V[:, :2].max(0)) / 2
+    V *= 1.0 / max(float(np.abs(V[:, :2]).max()), float(V[:, 2].max()) * .62, 1e-9)       # fits the grid, and a tall part fits the picture
+    V, F = _lighter(V, np.asarray(F))
+    image = shade.render(V, F, size=size, grid=True, gizmo=False, azim=35.0, elev=28.0, zoom=.9, pan=(0.0, -.3))
+    data = io.BytesIO(); image.save(data, format="PNG"); out["png"] = data.getvalue()
+    return out

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Calibrated saved RGB frames and weighted surface color observations."""
+import os
 from pathlib import Path
 import numpy as np
 
@@ -40,9 +41,35 @@ def read_rgb(dph,half=True):
     from PIL import Image
     path=Path(dph).with_suffix('.img')
     if not path.is_file():return None
-    with Image.open(path) as im:
-        if half:im.draft('RGB',(im.width//2,im.height//2))
-        return np.asarray(im.convert('RGB'))
+    try:
+        with Image.open(path) as im:
+            if half:im.draft('RGB',(im.width//2,im.height//2))
+            return np.asarray(im.convert('RGB'))
+    except (OSError,ValueError,SyntaxError) as e:
+        # a photo cut off while saving (a scan that was stopped mid-write): the frame goes without color, the build goes on.
+        # One 212-byte .img failed a whole side with "Truncated File Read" before (2026-12-02).
+        import sys;print('color photo left out, cannot be read: %s (%s)'%(path.name,e),file=sys.stderr)
+        DAMAGED.add(str(path))
+        return None
+
+
+DAMAGED=set()      # photos read_rgb could not read in this process; paint() counts them for the build log and the report
+
+
+def photo_cut_off(path):
+    """True for a photo file that is not a whole JPEG (it starts FF D8 and ends FF D9): one cut off while saving. Two
+    small reads, so every frame of a side is checked, not only the ones paint() opens (6000 real photos: all whole)."""
+    try:
+        size=os.path.getsize(path)
+        if size<4:return True
+        with open(path,'rb') as f:
+            head=f.read(2);f.seek(size-2);return head!=b'\xff\xd8' or f.read(2)!=b'\xff\xd9'
+    except OSError:return False                 # no photo at all is not a damaged one
+
+
+def damaged_words(n):
+    """The line for the build log and the report (user, 2026-12-02): "3 color pictures were damaged and left out"."""
+    return '%d color picture%s damaged and left out'%(n,' was' if n==1 else 's were') if n else ''
 
 
 def calibration(dph):
@@ -101,7 +128,9 @@ def spread(jobs,per_side=PAINT_FRAMES):
 def paint(mesh,jobs,depth_scale=.1,tolerance_mm=1.8,balance=True,emit=None,white=True):
     """Observe visible vertices in linear RGB; favor clear, close, face-on views."""
     import cv2,open3d as o3d
-    jobs=spread(list(jobs))
+    every=list(jobs);jobs=spread(every)
+    photo=lambda job:str(Path(job[0]).with_suffix('.img'))
+    damaged={photo(j) for j in every if photo_cut_off(photo(j))}     # all frames of the sides, by their file ends
     from fuse import read_pose,frame_key
     V=np.asarray(mesh.vertices);N=np.asarray(mesh.vertex_normals)
     if len(N)!=len(V):mesh.compute_vertex_normals();N=np.asarray(mesh.vertex_normals)
@@ -155,4 +184,5 @@ def paint(mesh,jobs,depth_scale=.1,tolerance_mm=1.8,balance=True,emit=None,white
         missing=np.flatnonzero(~good);near=distance<=2*tolerance_mm
         colors[missing[near]]=colors[good][index[near]]
     mesh.vertex_colors=o3d.utility.Vector3dVector(colors)
-    return dict(frames=used,coverage=float(good.mean()) if len(good) else 0.,gain_min=np.min(gains,axis=0).tolist() if gains else [1]*3,gain_max=np.max(gains,axis=0).tolist() if gains else [1]*3,white_gains=[round(float(x),3) for x in wb] if good.any() else [1]*3,linear_rgb=True)
+    damaged|={photo(j) for j in jobs}&DAMAGED                         # and the ones that would not open
+    return dict(damaged=len(damaged),frames=used,coverage=float(good.mean()) if len(good) else 0.,gain_min=np.min(gains,axis=0).tolist() if gains else [1]*3,gain_max=np.max(gains,axis=0).tolist() if gains else [1]*3,white_gains=[round(float(x),3) for x in wb] if good.any() else [1]*3,linear_rgb=True)

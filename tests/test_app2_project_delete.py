@@ -50,5 +50,7 @@ def test_open_project_cannot_be_deleted_from_the_list(tmp_path):
     try:
         home.set_active_project(str(tmp_path / 'ProjectLive111')); home.refresh_projects(); app.processEvents()
         ask = _buttons(_cards(home)[0], 'WorkspaceProjectTrash')[0]
-        assert not ask.isEnabled() and 'open' in ask.toolTip()
+        assert ask.property('dimmed') and 'open' in ask.toolTip()       # 2.0.8: dimmed, and a click says why in the card (tests/test_projects_page_208.py)
+        ask.click(); app.processEvents()
+        assert not _buttons(_cards(home)[0], 'WorkspaceProjectDeleteYes')[0].isVisible() and (tmp_path / 'ProjectLive111').is_dir()
     finally: home.close()

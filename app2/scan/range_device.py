@@ -14,13 +14,15 @@ range. Other lines are refused (one line RevoScan sends restarts the scanner). N
 scanner's files. With POINTYOINK_NO_DEVICE=1 nothing here talks to a scanner."""
 import ctypes, fcntl, os, struct, time
 import numpy as np
+from app2.scan import profiles
 from app2.scan.usb_mode import camera_model
 
-VENDOR, PRODUCT = "2207", "110c"
-W, H = 640, 400                                     # the depth picture
-FRAME_BYTES = W * H * 4                             # depth u16 on top, the infrared bytes below
-COLOR_W, COLOR_H = 1280, 800
-HEADER_PIXELS = 40                                  # the frame counter and other numbers sit in the first depth pixels
+PROFILE = profiles.RANGE                            # identity, sizes and camera names come from the scanner profile
+VENDOR, PRODUCT = PROFILE.usb_id                    # "2207", "110c"
+W, H = PROFILE.size                                 # the depth picture, 640x400
+FRAME_BYTES = PROFILE.frame_bytes                   # depth u16 on top, the infrared bytes below: W * H * 4
+COLOR_W, COLOR_H = PROFILE.color_size               # 1280x800
+HEADER_PIXELS = PROFILE.header_pixels               # 40: the frame counter and other numbers sit in the first depth pixels
 IOC_XU = 0xC0107521                                 # UVCIOC_CTRL_QUERY
 SET_CUR, GET_CUR, GET_LEN = 0x01, 0x81, 0x85
 UNIT, SEL_FILE, SEL_DATA, SEL_COMMAND = 4, 1, 2, 7
@@ -64,12 +66,12 @@ def nodes(root="/sys/class/video4linux"):
     except OSError: return out
     for n in names:
         try:
-            if camera_model("/dev/" + n, root) != "range": continue                         # another scanner's camera, or a webcam
+            if camera_model("/dev/" + n, root) != PROFILE.id: continue                      # another scanner's camera, or a webcam
             with open(os.path.join(root, n, "index")) as f: index = f.read().strip()
             with open(os.path.join(root, n, "name")) as f: name = f.read()
         except OSError: continue
         if index != "0": continue                                                          # index 1 is the metadata node
-        kind = "depth" if "Depth" in name else "color" if "RGB" in name else None
+        kind = next((k for k, word in PROFILE.node_names.items() if word in name), None)     # "Depth" before "RGB", as the profile lists them
         if kind and kind not in out: out[kind] = "/dev/" + n
     return out
 

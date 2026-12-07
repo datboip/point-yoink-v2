@@ -10,6 +10,9 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLay
 from app2.diagnostics import report as R
 
 ISSUES_URL = "https://github.com/datboip/point-yoink-v2/issues/new"
+SEND_URL = "https://pointyoink.com/send.html"
+HOW = ("To send it: press Save as file, then upload that file on pointyoink.com (no account needed). "
+       "Or copy it and paste it into a GitHub issue. Nothing is sent from this window.")
 
 
 class ReportWindow(QDialog):
@@ -38,15 +41,20 @@ class ReportWindow(QDialog):
         v.addWidget(QLabel("The copy (you can edit it; Copy and Save use exactly this text):"))
         self.preview = QPlainTextEdit(); self.preview.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap); v.addWidget(self.preview, 1)
         self.size = QLabel(""); self.size.setProperty("role", "hint"); v.addWidget(self.size)
+        # Where the report goes, said in the window: the site's upload page first, the issues page second (2026-12-03: "report a
+        # problem should also show the site upload area").
+        self.how = QLabel(HOW); self.how.setWordWrap(True); self.how.setProperty("role", "hint"); v.addWidget(self.how)
         row = QHBoxLayout()
         self.copy_b = QPushButton("Copy to clipboard"); self.save_b = QPushButton("Save as file..."); self.issue_b = QPushButton("Open the issues page"); self.close_b = QPushButton("Close")
+        self.send_b = QPushButton("Open the upload page"); self.send_b.setToolTip("Opens pointyoink.com/send.html in your browser. Nothing is sent from here: choose the saved file there.")
+        self.send_b.setStyleSheet("QPushButton {background:#24456f;border:1px solid #5b9df0;} QPushButton:hover {background:#2d568a;}")
         self.issue_b.setToolTip("Opens the GitHub issues page in your browser. Nothing is sent from here.")
-        for b in (self.copy_b, self.save_b, self.issue_b): row.addWidget(b)
+        for b in (self.copy_b, self.save_b, self.send_b, self.issue_b): row.addWidget(b)
         row.addStretch(1); row.addWidget(self.close_b); v.addLayout(row)
         self.anon.toggled.connect(self.refresh); self.note.textChanged.connect(self.refresh)
         for c in self.boxes.values(): c.toggled.connect(self.refresh)
         self.preview.textChanged.connect(self._size)
-        self.copy_b.clicked.connect(self.copy); self.save_b.clicked.connect(self.save); self.issue_b.clicked.connect(lambda: webbrowser.open(ISSUES_URL)); self.close_b.clicked.connect(self.close)
+        self.copy_b.clicked.connect(self.copy); self.save_b.clicked.connect(self.save); self.issue_b.clicked.connect(lambda: webbrowser.open(ISSUES_URL)); self.send_b.clicked.connect(lambda: webbrowser.open(SEND_URL)); self.close_b.clicked.connect(self.close)
         self.refresh()
 
     def sections(self): return {k for k, c in self.boxes.items() if c.isChecked()}

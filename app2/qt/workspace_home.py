@@ -13,9 +13,9 @@ older mode key "Align") and "Cut base" (opens the Side stage's Cut base tab).
 import os
 from datetime import datetime
 
-from PySide6.QtCore import Qt, Signal, QSize
+from PySide6.QtCore import Qt, Signal, QSize, QUrl
 from concurrent.futures import ThreadPoolExecutor
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
                                QProgressBar, QToolButton, QVBoxLayout, QWidget)
 
@@ -23,8 +23,8 @@ from app2.project_preview import project_name, project_rows, preview_bytes, BACK
 from scanner.adopt_device_scan import needs_preparation
 from app2 import disk_usage
 from app2.qt.usage_meter import UsageMeter
-from app2.qt.widgets import Mark
-from app2.qt.theme import ui_font
+from app2.qt.widgets import ElidedLabel, Mark
+from app2.qt.theme import T, ui_font
 from app2.qt.icons import icon
 
 
@@ -34,6 +34,67 @@ BUILD_TOOLS = (("Cut base", "Cut base", "cut-base"), ("Smooth", "Smooth", "brush
 START_COPY = "Start a new scan, or open one you already have."
 PROJECT_TOOLS = ("Build", "Edit", "Export")      # need an open project; Projects, Import and Scan never do
 CARDS_SHOWN = 20                                 # project cards before "Show all"
+OWN_FOLDERS = ("captures", "device-screenshots", "exports")   # the app's own folders beside the projects: not "other folders"
+OPEN_NOW = "This project is open. Open another one first."
+SUMMARY_CAP = 4000                               # entries looked at for an other folder's "what is inside" line
+KINDS = (("model", (".ply", ".stl", ".obj", ".3mf")), ("picture", (".png", ".jpg", ".jpeg")), ("scan frame", (".dph", ".inf", ".img")))
+
+
+def other_folders(root, listed, skip=()):
+    """Folders in the projects folder that the list does not show (2.0.8, "mine says 24, how u see 29"): not a PointYoink 2
+    project (no data folder), or a project with no scan sides. Not the app's own folders, hidden ones, links, or skip
+    (the empty project a plain launch has open)."""
+    if os.path.isdir(os.path.join(root, "data")): return []          # the folder is itself one project: its insides are not "other folders"
+    try: entries = sorted(os.scandir(root), key=lambda e: e.name.lower())
+    except OSError: return []
+    own = {os.path.realpath(os.path.join(root, n)) for n in OWN_FOLDERS}
+    try:
+        from app2 import library_dir
+        own |= {os.path.realpath(library_dir.folder(k)) for k in library_dir.FOLDERS if k != "projects"}
+    except Exception: pass
+    hide = own | {os.path.realpath(p) for p in listed} | {os.path.realpath(p) for p in skip if p}
+    out = []
+    for e in entries:
+        try:
+            if e.name.startswith(".") or e.is_symlink() or not e.is_dir(follow_symlinks=False): continue
+        except OSError: continue
+        if os.path.realpath(e.path) not in hide: out.append(e.path)
+    return out
+
+
+def project_scanner(path):
+    """RANGE or MIRACO: the scanner a project was made with, told by its newest side's calibration (four bytes read).
+    '' when no side has one (a scanner project brought in with its models only). User, 2026-12-07: "do we have a thing to
+    show where projects say which scanner recorded it?" """
+    try:
+        from app2.__main__ import side_params, depth_size
+        from app2.scan import profiles
+        for param in side_params(path): return (profiles.for_calibration_size(depth_size(param)) or profiles.DEFAULT).name
+    except Exception: pass
+    return ''
+
+
+def folder_summary(path):
+    """What an other folder holds, in a few plain words: "Not a PointYoink 2 project · 2 models, 14 pictures, 3 other files"."""
+    counts = {}; seen = 0; stack = [path]
+    while stack and seen < SUMMARY_CAP:
+        try: it = os.scandir(stack.pop())
+        except OSError: continue
+        with it:
+            for e in it:
+                seen += 1
+                if seen >= SUMMARY_CAP: break
+                try:
+                    if e.is_dir(follow_symlinks=False): stack.append(e.path); continue
+                except OSError: continue
+                ext = os.path.splitext(e.name)[1].lower()
+                kind = next((k for k, exts in KINDS if ext in exts), "other file")
+                counts[kind] = counts.get(kind, 0) + 1
+    what = "A project with no scan sides" if os.path.isdir(os.path.join(path, "data")) else "Not a PointYoink 2 project"
+    if not counts: return what + " · empty"
+    if seen >= SUMMARY_CAP: return what + " · more than %d files" % SUMMARY_CAP
+    order = [k for k, _e in KINDS] + ["other file"]
+    return what + " · " + ", ".join("%d %s%s" % (counts[k], k, "" if counts[k] == 1 else "s") for k in order if k in counts)
 
 
 class MiniProgress(QFrame):
@@ -98,6 +159,7 @@ class WorkspaceHome(QWidget):
     folder_requested = Signal()
     mode_requested = Signal(str)
     import_requested = Signal()
+    close_requested = Signal()                     # Close project on the open project's card: the shell closes it with its usual safeguards
     _sized = Signal(str, object)                   # (project path, bytes) from the disk-usage thread
     _thumb_ready = Signal(str, object)             # (project path, PNG bytes or None) from a preview thread
     _deleted = Signal(str, str)                    # (project path, error or '') from the delete thread
@@ -107,6 +169,7 @@ class WorkspaceHome(QWidget):
         super().__init__(parent)
         self.setObjectName("WorkspaceHome")
         self.projects_dir = projects_dir
+        self.open_folder = lambda path: QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.abspath(path)))   # tests put a stand-in here
         root = QVBoxLayout(self); root.setContentsMargins(0, 0, 0, 0); root.setSpacing(0)
         tools = QFrame(); tools.setObjectName("WorkspaceTools"); tools.setMinimumWidth(700)
         tool_rows = QVBoxLayout(tools); tool_rows.setContentsMargins(0, 0, 0, 0); tool_rows.setSpacing(0)
@@ -198,23 +261,32 @@ class WorkspaceHome(QWidget):
         root.addWidget(film); self.filmstrip = film
         popover = QFrame(self); popover.setObjectName('WorkspaceProjectsPopover'); popover.setProperty('role', 'panel')
         popover.setStyleSheet('#WorkspaceProjectsPopover {background:#20252c;border:1px solid #38434f;border-radius:0;}')
-        pv = QVBoxLayout(popover); pv.setContentsMargins(18, 18, 18, 18); pv.setSpacing(10)
-        label = QLabel('Your projects'); label.setFont(ui_font(18, QFont.Weight.Bold)); pv.addWidget(label)
-        hint = QLabel('Choose a project to open its scans.'); hint.setProperty('role', 'hint'); hint.setWordWrap(True); pv.addWidget(hint)
+        pv = QVBoxLayout(popover); pv.setContentsMargins(18, 18, 2, 18); pv.setSpacing(10)
+        # The list's scroll bar lives in the panel's right margin, so the cards are as wide as the buttons under them and no
+        # strip stays empty beside it (2026-12-03: "so much space here tho"). Everything else keeps the 18 px margin.
+        def add(w, stretch=0):
+            h = QHBoxLayout(); h.setContentsMargins(0, 0, 17, 0); h.addWidget(w); pv.addLayout(h, stretch)
+        label = QLabel('Your projects'); label.setFont(ui_font(18, QFont.Weight.Bold)); add(label)
+        hint = QLabel('Choose a project to open its scans.'); hint.setProperty('role', 'hint'); hint.setWordWrap(True); add(hint)
         scroll = QScrollArea(); scroll.setFrameShape(QFrame.Shape.NoFrame); scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        cards = QWidget(); self.project_list = QVBoxLayout(cards); self.project_list.setContentsMargins(0, 0, 14, 0); self.project_list.setSpacing(8)
+        cards = QWidget(); self.project_list = QVBoxLayout(cards); self.project_list.setContentsMargins(0, 0, 3, 0); self.project_list.setSpacing(8)      # the cards end where the buttons end; 6 px each side of the bar's handle
         scroll.setWidget(cards); pv.addWidget(scroll, 1)
-        self.count_note = QLabel(''); self.count_note.setProperty('role', 'hint'); self.count_note.setWordWrap(True); pv.addWidget(self.count_note)
-        self.show_all_b = QPushButton('Show all'); self.show_all_b.clicked.connect(self._toggle_show_all); pv.addWidget(self.show_all_b)
+        self.count_note = QLabel(''); self.count_note.setProperty('role', 'hint'); self.count_note.setWordWrap(True); add(self.count_note)
+        self.show_all_b = QPushButton('Show all'); self.show_all_b.clicked.connect(self._toggle_show_all); add(self.show_all_b)
         self._show_all = False
-        self.space_note = QLabel(''); self.space_note.setProperty('role', 'hint'); pv.addWidget(self.space_note)
+        self.space_note = QLabel(''); self.space_note.setProperty('role', 'hint'); add(self.space_note)
         self._size_labels, self._sizes = {}, {}; self._sized.connect(self._on_sized)
         self._thumbs = {}; self._thumb_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix='card-preview'); self._thumb_ready.connect(self._on_thumb)
         self._deleted.connect(self._on_deleted); self._deleting = set()
-        browse = QPushButton('Open project from folder…'); browse.clicked.connect(self.browse_project_folder); pv.addWidget(browse)
-        import_b = QPushButton('Import from scanner…'); import_b.clicked.connect(lambda: self._popover_action(self.import_requested)); pv.addWidget(import_b)
-        folder = QPushButton('Open save folder'); folder.clicked.connect(lambda: self._popover_action(self.folder_requested)); pv.addWidget(folder)
+        # One row, not three full-width buttons stacked (2026-12-03: "those 3 buttons on the bottom are huge af maybe can make
+        # them like 2 lines or even 1"). Short words on the buttons, the whole sentence in each tip.
+        browse = QPushButton('Open folder…'); browse.setToolTip('Open a project from any folder on this computer'); browse.clicked.connect(self.browse_project_folder)
+        import_b = QPushButton('Import from scanner…'); import_b.setToolTip('Copy scans off the scanner'); import_b.clicked.connect(lambda: self._popover_action(self.import_requested))
+        folder = QPushButton('Save folder'); folder.setToolTip('Show the folder your projects are saved in'); folder.clicked.connect(lambda: self._popover_action(self.folder_requested))
+        foot = QHBoxLayout(); foot.setContentsMargins(0, 0, 17, 0); foot.setSpacing(6)
+        for b in (browse, import_b, folder): foot.addWidget(b)          # each as wide as its words need, the rest shared: the long middle one is not cut off in a narrow window
+        self.project_buttons = (browse, import_b, folder); pv.addLayout(foot)
         self.projects_popover = popover; self.projects_popover.hide()
         self.set_current_step(None)
 
@@ -297,6 +369,7 @@ class WorkspaceHome(QWidget):
         self._show_all = not self._show_all; self.refresh_projects()
 
     def set_active_project(self, active, view_only=False):
+        self._open_path = active               # as given: an empty open project is not a card, and not an "other folder" either
         try:                                   # the empty project a plain launch opens is not "your project" until it has a side
             if active and not any(d.is_dir() for d in os.scandir(os.path.join(active, "data"))): active = None
         except OSError: active = None
@@ -304,13 +377,13 @@ class WorkspaceHome(QWidget):
         if hasattr(self, "_active_project") and (active, view_only, built) == (self._active_project, getattr(self, "_view_only", False), getattr(self, "_built", None)): return
         self._active_project = active; self._view_only = view_only; self._built = built
         self.continue_b.setVisible(bool(active))           # it lands on Build: say what happens there, not "scan"
-        self.continue_b.setText("View scanner model" if view_only else "Open model" if built else "Go to Build")
+        self.continue_b.setText("View model" if view_only else "Open model" if built else "Go to Build")
         self.start_heading.setText("Your project" if active else "Start a project")
-        self.start_copy.setText("View its scanner models, start a new scan, or open a different project." if view_only else
+        self.start_copy.setText("View its model, start a new scan, or open a different project." if view_only else
                                 "Open its model, start another scan, or open a different project." if built else
                                 "Build a model from this scan, start another, or open a different project." if active
                                 else START_COPY)
-        self.start_note.setText("Scanner models open read only. Export the side you need." if view_only else
+        self.start_note.setText("This project is a model only, so it opens read only. Export the side you need." if view_only else
                                 "Your scan stays in its project folder while you work." if active
                                 else "Build and edit become available after you capture or open a scan.")
         role = "WorkspaceSecondary" if active else "WorkspacePrimary"
@@ -341,7 +414,7 @@ class WorkspaceHome(QWidget):
         self.show_all_b.setText(f'Show newest {CARDS_SHOWN}' if self._show_all else f'Show all {len(rows)}')
         self.show_all_b.setVisible(more)
         for row in shown:
-            card = QFrame(); card.setObjectName('WorkspaceProjectCard')
+            card = QFrame(); card.setObjectName('WorkspaceProjectCard'); card.path = row['path']
             ch = QHBoxLayout(card); ch.setContentsMargins(12, 10, 12, 10); ch.setSpacing(10)   # words left, Open right: text wraps before the button
             thumb = QLabel('Loading...'); thumb.setFixedSize(92, 62); thumb.setAlignment(Qt.AlignmentFlag.AlignCenter); thumb.setWordWrap(True)
             thumb.setStyleSheet('background:#12161b;border:1px solid #2c343e;border-radius:4px;')      # a model preview comes in when it is ready
@@ -350,16 +423,27 @@ class WorkspaceHome(QWidget):
             card.delete_box = ch.itemAt(0).widget()
             cv = QVBoxLayout(); cv.setSpacing(3); ch.addLayout(cv, 1)
             name = QLabel(row['name'] if row['name'].startswith('Scan · ') or not row['unnamed'] else 'Unnamed scan'); name.setFont(ui_font(13, QFont.Weight.DemiBold)); name.setWordWrap(True); cv.addWidget(name)
+            active = self._is_active(row['path'])
+            if active:                             # said on the card, not only in the trash button's tooltip ("cant delete why", 2026-12-02)
+                tag = QLabel('Open now'); tag.setObjectName('WorkspaceProjectOpenNow'); tag.setFont(ui_font(10, QFont.Weight.DemiBold))
+                tag.setStyleSheet('color:%s;border:1px solid %s;border-radius:8px;padding:1px 7px;' % (T['kept'], T['kept']))
+                cv.addWidget(tag, 0, Qt.AlignmentFlag.AlignLeft)
             when = datetime.fromtimestamp(row["date"]).strftime("%b %d, %Y")
             first = row['folder'] if row['folder'] != row['name'] else when      # the scanner's own name, to match it on the scanner
-            folder_l = QLabel(first); folder_l.setProperty('role','hint'); folder_l.setFont(ui_font(11)); folder_l.setMinimumWidth(0); cv.addWidget(folder_l)
-            detail = QLabel(); detail.setProperty('base', f'{row["sides"]} ' + ('side' if row['sides'] == 1 else 'sides') + (' · Models only' if row.get('models_only') else '') + (' · ' + BACKUP_WORDS[row.get('backup', 'unknown')][0] if BACKUP_WORDS[row.get('backup', 'unknown')][0] else ''))
+            # the two small lines shorten with "..." instead of holding the card wider than the list: a wide card pushed Open under the scroll bar
+            folder_l = ElidedLabel(first); folder_l.setProperty('role','hint'); folder_l.setFont(ui_font(11)); cv.addWidget(folder_l)
+            made = project_scanner(row['path'])
+            detail = ElidedLabel(); detail.setProperty('base', (made + ' · ' if made else '') + f'{row["sides"]} ' + ('side' if row['sides'] == 1 else 'sides') + (' · Models only' if row.get('models_only') else '') + (' · ' + BACKUP_WORDS[row.get('backup', 'unknown')][0] if BACKUP_WORDS[row.get('backup', 'unknown')][0] else ''))
             self._size_labels[row['path']] = detail; self._show_size(row['path'])
             detail.setProperty('role','hint'); detail.setFont(ui_font(11)); cv.addWidget(detail)
             actions = QVBoxLayout(); actions.setSpacing(5)
-            open_b = QPushButton('Open'); open_b.setObjectName('WorkspaceProjectOpen'); open_b.setFixedHeight(28)
+            open_b = QPushButton('Open'); open_b.setObjectName('WorkspaceProjectOpen'); open_b.setFixedSize(76, 28)   # a set width: the words get the rest
             open_b.clicked.connect(lambda _=False, path=row['path']: self._choose_project(path))
             actions.addWidget(open_b)
+            if active:
+                close_b = QPushButton('Close'); close_b.setObjectName('WorkspaceProjectClose'); close_b.setFixedSize(76, 28)
+                close_b.setToolTip('Close this project. It stays on disk, and can then be deleted.')
+                close_b.clicked.connect(self.close_requested.emit); actions.addWidget(close_b)
             if needs_preparation(row['path']):
                 prepare_b = QPushButton('Prepare'); prepare_b.setFixedHeight(28)
                 prepare_b.setToolTip('Prepare imported scan: use the scanner poses so this full import can open in Build')
@@ -371,31 +455,63 @@ class WorkspaceHome(QWidget):
         if not rows:
             empty = QLabel('No local projects yet. Start a scan or import one from the scanner.')
             empty.setWordWrap(True); empty.setProperty('role','hint'); self.project_list.addWidget(empty)
+        others = other_folders(self.projects_dir, [r['path'] for r in rows], skip=(getattr(self, '_open_path', None),)) if self.projects_dir else []
+        self._other_paths = set(others)
+        if others:
+            head = QLabel('Other folders here (%d)' % len(others)); head.setObjectName('WorkspaceOtherHeading'); head.setFont(ui_font(13, QFont.Weight.DemiBold))
+            self.project_list.addSpacing(6); self.project_list.addWidget(head)
+            why = QLabel('These are in your projects folder but have no scan sides to open, so they are not on the list above. They still use disk space.')
+            why.setWordWrap(True); why.setProperty('role', 'hint'); why.setFont(ui_font(11)); self.project_list.addWidget(why)
+        for path in others: self.project_list.addWidget(self._other_card(path))
         self.project_list.addStretch(1)
-        self._sizes = {p: disk_usage.project_bytes(p) for p in (r['path'] for r in rows)}; self._show_total()
-        disk_usage.measure([r['path'] for r in rows], lambda p, n: self._sized.emit(p, n))
+        paths = [r['path'] for r in rows] + others
+        self._sizes = {p: disk_usage.project_bytes(p) for p in paths}; self._show_total()
+        disk_usage.measure(paths, lambda p, n: self._sized.emit(p, n))
 
-    def _delete_control(self, row):
-        """A small trash button at the card's left edge; it asks in the card's text area: "Delete 2.7 GB? Not undoable.  Delete  Keep". The open project's is
-        off."""
+    def _other_card(self, path):
+        """One folder the list cannot open: its name, what is inside, its size, Delete (asks first) and Open folder."""
+        card = QFrame(); card.setObjectName('WorkspaceOtherFolder'); card.path = path
+        card.setStyleSheet('#WorkspaceOtherFolder {background:%s;border:1px dashed %s;border-radius:8px;}' % (T['panel'], T['line']))
+        ch = QHBoxLayout(card); ch.setContentsMargins(12, 8, 12, 8); ch.setSpacing(10)
+        box = self._delete_control(dict(path=path), what='folder'); ch.addWidget(box); card.delete_box = box
+        cv = QVBoxLayout(); cv.setSpacing(3); ch.addLayout(cv, 1)
+        name = ElidedLabel(os.path.basename(path)); name.setFont(ui_font(12, QFont.Weight.DemiBold)); cv.addWidget(name)
+        inside = ElidedLabel(folder_summary(path)); inside.setProperty('role', 'hint'); inside.setFont(ui_font(11)); cv.addWidget(inside); card.inside = inside
+        size = ElidedLabel(); size.setProperty('base', ''); size.setProperty('role', 'hint'); size.setFont(ui_font(11)); cv.addWidget(size)
+        self._size_labels[path] = size; self._show_size(path)
+        show = QPushButton('Open folder'); show.setObjectName('WorkspaceOtherOpenFolder'); show.setFixedHeight(28)
+        show.clicked.connect(lambda _=False, p=path: self.open_folder(p)); ch.addWidget(show, 0, Qt.AlignmentFlag.AlignTop)
+        cv.addWidget(box.confirm); box.confirm.hide()
+        return card
+
+    def _delete_control(self, row, what='project'):
+        """A small trash button at the card's left edge; it asks in the card's text area: "Delete 2.7 GB? Not undoable.  Delete  Keep". The open project's
+        is dimmed but still answers a click: it says why in the card and offers Close project (a tooltip alone was missed, 2026-12-02)."""
         path = row['path']; box = QWidget(); lay = QVBoxLayout(box); lay.setContentsMargins(0, 0, 0, 0)
         ask = QToolButton(); ask.setObjectName('WorkspaceProjectTrash'); ask.setIcon(icon('delete')); ask.setIconSize(QSize(16, 16)); ask.setFixedSize(24, 24)
         ask.setAutoRaise(True); ask.setFocusPolicy(Qt.FocusPolicy.NoFocus); ask.setCursor(Qt.CursorShape.PointingHandCursor); lay.addWidget(ask, 0, Qt.AlignmentFlag.AlignVCenter)
         confirm = QWidget(); cv2 = QVBoxLayout(confirm); cv2.setContentsMargins(0, 2, 0, 0); cv2.setSpacing(4)
         q = QLabel(); q.setStyleSheet('color:#ff8a80;'); q.setFont(ui_font(11)); q.setWordWrap(True); cv2.addWidget(q)
         cl = QHBoxLayout(); cl.setContentsMargins(0, 0, 0, 0); cl.setSpacing(6); cv2.addLayout(cl)
-        yes = QPushButton('Delete'); yes.setObjectName('WorkspaceProjectDeleteYes'); yes.setFixedHeight(24); cl.addWidget(yes)
-        keep = QPushButton('Keep'); keep.setFixedHeight(24); cl.addWidget(keep); cl.addStretch(1)
-        if self._is_active(path) or path in self._deleting:
-            ask.setEnabled(False); ask.setToolTip('This project is open. Open another one first.' if self._is_active(path) else 'Deleting...')
-        else: ask.setToolTip('Delete this project and all its scans from disk. It asks first.')
+        yes = QPushButton('Delete'); yes.setObjectName('WorkspaceProjectDeleteYes'); yes.setFixedHeight(28); cl.addWidget(yes)        # 28 like Open: at 24 the words lost their bottom edge
+        close_b = QPushButton('Close project'); close_b.setObjectName('WorkspaceProjectCloseAsk'); close_b.setFixedHeight(28); cl.addWidget(close_b); close_b.hide()
+        keep = QPushButton('Keep'); keep.setFixedHeight(28); cl.addWidget(keep); cl.addStretch(1)
+        active = self._is_active(path)
+        if active:
+            ask.setIcon(QIcon(icon('delete').pixmap(QSize(16, 16), QIcon.Mode.Disabled))); ask.setProperty('dimmed', True)
+            ask.setToolTip(OPEN_NOW); ask.setCursor(Qt.CursorShape.ArrowCursor)
+            q.setStyleSheet('color:%s;' % T['warn']); yes.hide(); close_b.show(); keep.setText('OK')
+        elif path in self._deleting: ask.setEnabled(False); ask.setToolTip('Deleting...')
+        else: ask.setToolTip('Delete this %s from disk. It asks first.' % ('project and all its scans' if what == 'project' else 'folder and everything in it'))
         def arm():
+            if active: q.setText(OPEN_NOW); confirm.show(); return
             n = self._sizes.get(path); q.setText('Delete%s? Not undoable.' % ((' ' + disk_usage.nice(n)) if n else ''))
             confirm.show(); ask.setEnabled(False)
         def disarm(): confirm.hide(); ask.setEnabled(True)
-        ask.clicked.connect(arm); keep.clicked.connect(disarm)
+        def close_it(): q.setText('Closing the project...'); close_b.setEnabled(False); self.close_requested.emit()
+        ask.clicked.connect(arm); keep.clicked.connect(disarm); close_b.clicked.connect(close_it)
         yes.clicked.connect(lambda: self._delete_project(path, confirm))
-        box.ask, box.confirm = ask, confirm
+        box.ask, box.confirm, box.question = ask, confirm, q
         return box
 
     def _is_active(self, path):
@@ -425,7 +541,7 @@ class WorkspaceHome(QWidget):
     def _show_size(self, path):
         lab = self._size_labels.get(path)
         if lab is None: return
-        try: lab.setText('%s · %s' % (lab.property('base'), disk_usage.nice(disk_usage.project_bytes(path))))
+        try: lab.setText(' · '.join(t for t in (lab.property('base'), disk_usage.nice(disk_usage.project_bytes(path))) if t))
         except RuntimeError: self._size_labels.pop(path, None)       # card deleted by a refresh
 
     def _make_thumb(self, row):
@@ -449,6 +565,11 @@ class WorkspaceHome(QWidget):
         self._show_size(path)
 
     def _show_total(self):
-        known = [n for n in self._sizes.values() if n is not None]
-        self.space_note.setVisible(bool(self._sizes))
-        self.space_note.setText('All projects use %s on disk%s.' % (disk_usage.nice(sum(known)), '' if len(known) == len(self._sizes) else ' so far'))
+        """Two sums, said apart: the projects on the list, and the other folders, so the number is never a guess about what it counts."""
+        other = getattr(self, '_other_paths', set())
+        mine = {p: n for p, n in self._sizes.items() if p not in other}; rest = {p: n for p, n in self._sizes.items() if p in other}
+        def total(d): return disk_usage.nice(sum(n for n in d.values() if n is not None)) + ('' if all(n is not None for n in d.values()) else ' so far')
+        self.space_note.setVisible(bool(self._sizes)); self.space_note.setWordWrap(True)
+        text = 'Your %d project%s use%s %s on disk.' % (len(mine), '' if len(mine) == 1 else 's', 's' if len(mine) == 1 else '', total(mine)) if mine else ''
+        if rest: text += (' ' if text else '') + 'The %d other folder%s use%s %s more.' % (len(rest), '' if len(rest) == 1 else 's', 's' if len(rest) == 1 else '', total(rest))
+        self.space_note.setText(text)

@@ -15,6 +15,16 @@ import argparse, glob, os, platform, re, shutil, subprocess, sys, tempfile, time
 # What PointYoink's MIRACO support relies on (from its own capture code). Used only to say "this looks the same".
 MIRACO = dict(vendor="2207", product_ids=("0005", "110c"), depth_bytes=800 * 1200 * 2 * 2, depth_size="800x1200", depth_format="Y16")
 KNOWN_DEPTH = {("2207", "0005"): ("Y16", "800x1200"), ("2207", "110c"): ("Y16", "640x800")}     # the depth mode PointYoink streams from each scanner it supports
+RANGE_ID = ("2207", "110c")                         # the Revopoint RANGE's USB id
+FIRMWARE_XU = {"2207": (4, 6)}       # maker -> (extension unit, selector) holding the version text; read on a MIRACO Pro and a RANGE
+try:        # inside the app these come from the scanner profiles; the lines above are for this file run by itself (tests keep the two the same)
+    from app2.scan import profiles as _P
+    MIRACO.update(vendor=_P.MIRACO.vendor, product_ids=(_P.MIRACO.pc_product, _P.RANGE.pc_product), depth_bytes=2 * _P.MIRACO.frame_bytes,
+                  depth_size=_P.MIRACO.depth_mode[1], depth_format=_P.MIRACO.depth_mode[0])
+    KNOWN_DEPTH = {p.usb_id: p.depth_mode for p in _P.PROFILES.values()}
+    RANGE_ID = _P.RANGE.usb_id
+    FIRMWARE_XU = {p.vendor: p.firmware_xu for p in _P.PROFILES.values() if p.firmware_xu}
+except ImportError: pass
 VIDEO_CLASS = "0e"
 NOT_SCANNER = re.compile(r"hub|bluetooth|keyboard|mouse|receiver|led|aura|rgb|fan|power|psu|audio|headset|wireless adapter|wi-?fi|ethernet|card reader|storage|gamepad|controller", re.I)               # USB class code of camera (UVC) interfaces
 
@@ -121,7 +131,7 @@ def verdict(devs, nodes):
     same_id = [d for d in devs if d["vendor"] == MIRACO["vendor"] and d["product"] == MIRACO["product_ids"][0]]
     same_maker = [d for d in devs if d["vendor"] == MIRACO["vendor"] and d not in same_id]
     # one line per scanner found: with a MIRACO and a RANGE both plugged in, only the MIRACO got a verdict (2026-12-01)
-    range_dev = [d for d in devs if d["vendor"] == "2207" and d["product"] == "110c"]
+    range_dev = [d for d in devs if (d["vendor"], d["product"]) == RANGE_ID]
     same_maker = [d for d in same_maker if d not in range_dev]
     if same_id and offers: lines.append("This looks like the MIRACO in PC mode (%s:%s, Y16 800x1200 depth). PointYoink supports it." % (same_id[0]["vendor"], same_id[0]["product"]))
     elif same_id: lines.append("The USB id matches the MIRACO, but it does not offer Y16 800x1200 depth. Is it in PC mode?")
@@ -358,7 +368,7 @@ def assess(dev, streams, mtp_folders, det=None):
 
 def _assess(dev, streams, mtp_folders, det):
     is_miraco = dev["vendor"] == MIRACO["vendor"] and dev["product"] == MIRACO["product_ids"][0]
-    is_range = dev["vendor"] == "2207" and dev["product"] == "110c"
+    is_range = (dev["vendor"], dev["product"]) == RANGE_ID
     depth = [s for s in streams if s.get("filled_pct", 0) > 1
              and not (s.get("high", 0) >= 65000 and s.get("low", 0) >= 1000)]     # full scale with no near values: 16-bit pictures (IR), not depth
     empty16 = [s for s in streams if "first plane empty" in s.get("kind", "") or "not depth" in s.get("kind", "")]
@@ -444,8 +454,34 @@ def usb_details(usb_id, root="/sys/bus/usb/devices", mounts="/proc/mounts"):
     for n in video_nodes(usb_id):
         try: out["fourccs"] += [f for f, _s in (node_formats(n["dev"]) or [])]
         except Exception: pass
+        if not out.get("firmware"):
+            try: out["firmware"] = firmware(n["dev"], read(os.path.join(d, "idVendor")).strip())
+            except Exception: pass
     out["fourccs"] = sorted(set(out["fourccs"]))
     return out
+
+
+def firmware(dev, vendor):
+    """The version text a scanner's camera reports about itself, e.g. 'v2.3.103.20231212|v301.2.15.1204', or '' when it
+    has none we know how to ask for. Two standard UVC read queries (GET_LEN, GET_CUR): nothing is written to the scanner."""
+    where = FIRMWARE_XU.get((vendor or "").lower())
+    if not where: return ""
+    import ctypes, fcntl
+
+    class Query(ctypes.Structure):
+        _fields_ = [("unit", ctypes.c_uint8), ("selector", ctypes.c_uint8), ("query", ctypes.c_uint8), ("size", ctypes.c_uint16), ("data", ctypes.POINTER(ctypes.c_uint8))]
+
+    def ask(fd, kind, size):
+        buf = (ctypes.c_uint8 * size)(); fcntl.ioctl(fd, 0xC0107521, Query(where[0], where[1], kind, size, buf)); return bytes(buf)     # UVCIOC_CTRL_QUERY
+    try: fd = os.open(dev, os.O_RDWR | os.O_NONBLOCK)
+    except OSError: return ""
+    try:
+        size = int.from_bytes(ask(fd, 0x85, 2), "little")                    # GET_LEN
+        if not 0 < size <= 512: return ""
+        text = ask(fd, 0x81, size).split(b"\0")[0].decode("ascii", "replace").strip()     # GET_CUR
+    except OSError: return ""
+    finally: os.close(fd)
+    return text if re.fullmatch(r"v?\d+(\.\d+)+[\w.|\- ]{0,80}", text) else ""        # a version, not some other control's bytes
 
 
 def details_text(det):
@@ -460,6 +496,7 @@ def details_text(det):
     if det.get("serial_ports"): out.append("  serial ports: " + ", ".join(det["serial_ports"]))
     if det.get("storage"): out.append("  shows up as a drive: %s%s" % (", ".join(det["storage"]), (" mounted as " + ", ".join(os.path.basename(m.rstrip("/")) for m in det["mounted"])) if det.get("mounted") else ""))
     if det.get("fourccs"): out.append("  camera formats: " + ", ".join(det["fourccs"]))
+    if det.get("firmware"): out.append("  camera firmware, read from the scanner: " + det["firmware"])
     out += ["  WARNING: " + w for w in det.get("warnings", [])]
     if det.get("raw"): out.append("  raw descriptors: " + det["raw"])
     return out

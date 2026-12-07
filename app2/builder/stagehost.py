@@ -317,8 +317,13 @@ class StageHost:
 
     def h_custom_onetap(self, fragment, preset):
         from app2.builder.preset_store import validate_fragment, auto_for
-        preset, fragment = auto_for(preset, fragment, self._scanner())
-        return self.h_onetap(preset, None if fragment is None else validate_fragment(fragment))
+        asked = preset; preset, fragment = auto_for(preset, fragment, self._scanner())
+        out = self.h_onetap(preset, None if fragment is None else validate_fragment(fragment))
+        # The window matches the answer to the recipe it asked about. On a RANGE (or MIRACO Far) project Auto builds as Deep
+        # Clean, the answer came back named Deep Clean, the window dropped it and "Yoink it" stayed off for good
+        # (2026-12-03: "why cant i yoink").
+        out["built_as"] = out["preset"]; out["preset"] = asked
+        return out
 
     def h_apply_custom(self, fragment, preset):
         from app2.builder.preset_store import validate_fragment, auto_for

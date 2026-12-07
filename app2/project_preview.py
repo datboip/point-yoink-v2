@@ -8,6 +8,22 @@ import tempfile
 from pathlib import Path
 
 PREVIEW_NAME = '.pointyoink-preview.png'
+# How a saved preview was made, written into the PNG itself (a text field). Cards trust only these (2.0.8, "why this green,
+# rest not"): a preview with no tag, or an older number, was a grab of the Build view in whatever look it had, and is redone once.
+PREVIEW_TAG = 'pointyoink-preview'
+RENDERED = 'gray-3'          # drawn here from the model, plain shaded, the same way for every project
+CHOSEN = 'chosen'            # View > Use this view as the project picture: the user's own pick stays
+VIEW = 'view-2'              # a grab of the Build view in a plain look: only for a model too big to draw here
+RENDER_LIMIT = 256 * 1024 ** 2
+
+
+def preview_tag(path):
+    """How the preview at path was made (RENDERED, CHOSEN, VIEW), or '' for one saved before 2.0.8 or by anything else."""
+    from PIL import Image
+    try:
+        with Image.open(path) as im: return str((getattr(im, 'text', None) or {}).get(PREVIEW_TAG, ''))
+    except (OSError, ValueError, SyntaxError):
+        return ''
 
 
 META_NAME = '.pointyoink-home.json'
@@ -90,6 +106,8 @@ def project_rows(folder):
         models = [f for f in p.glob('*.ply') if f.is_file()]
         models.sort(key=lambda f: f.stat().st_mtime, reverse=True)
         model = p / 'model.ply' if (p / 'model.ply').is_file() else next(iter(models), None)
+        if model is None:                         # a model-only project: its first side's finished mesh is the model the card draws (not the scanner's white preview sheet)
+            model = next((f for f in sorted((p / 'data').glob('*/fuse_mesh.ply')) if f.is_file() and not f.is_symlink()), None)
         sides = [f for f in (p / 'data').iterdir() if f.is_dir()]
         stamp = scan_time(p.name) or max([f.stat().st_mtime for f in sides + models] or [(p / 'data').stat().st_mtime])   # a scanner project: when it was scanned
         pictures = [p / PREVIEW_NAME, p / 'model.png']
@@ -109,10 +127,11 @@ def preview_bytes(row, force=False):
     import io
     from PIL import Image
     cache = Path(row['path']) / PREVIEW_NAME
-    stale = False
+    stale = False; tag = preview_tag(cache) if cache.is_file() else ''
     if cache.is_file() and row['model']:
         try: stale = cache.stat().st_mtime_ns < Path(row['model']).stat().st_mtime_ns
         except OSError: stale = True
+        if tag not in (RENDERED, CHOSEN): stale = True      # made another way (an old view grab, maybe in a coverage look): draw it again
     pictures = [] if force or stale else ([str(cache)] if cache.is_file() else []) + row['pictures']
     if row['model']:
         pictures = [p for p in pictures if Path(p).name == PREVIEW_NAME]
@@ -127,8 +146,13 @@ def preview_bytes(row, force=False):
         if force: raise ValueError('Build a model to generate its preview.')
         return None
     from app2.builder.view_data import estimate_bytes, load_file
-    if estimate_bytes(row['model']) > 256 * 1024 ** 2:
+    if estimate_bytes(row['model']) > RENDER_LIMIT:
         if force: raise ValueError('Open the model in Build to save its preview.')
+        if tag == VIEW:                                     # too big to draw here: the plain-look grab Build saved is its picture
+            try:
+                with Image.open(cache) as source:
+                    source.thumbnail((560, 320)); data = io.BytesIO(); source.convert('RGB').save(data, format='PNG'); return data.getvalue()
+            except (OSError, ValueError): pass
         return None
     import numpy as np
     import shade
@@ -139,12 +163,12 @@ def preview_bytes(row, force=False):
     vertices -= (vertices.min(0) + vertices.max(0)) / 2
     vertices *= .85 / max(float(np.abs(vertices).max()), 1e-9)
     faces = model['F'][::max(1, (len(model['F']) + 39999) // 40000)]
-    if model.get("vrgb") is not None:
-        from app2.builder.color_preview import render
-        image = render(vertices,faces,model["vrgb"])
-    else:
-        image = shade.render(vertices, faces, size=(560, 320), grid=False, gizmo=False)
-    data = io.BytesIO(); image.save(data, format='PNG'); raw = data.getvalue()
+    # Plain gray for every project, a colored scan too: a black part drawn in its own color was a dark smudge on the dark card
+    # (2026-12-03: "does this have color or something"). The Build page still shows the color.
+    image = shade.render(vertices, faces, size=(560, 320), grid=False, gizmo=False)
+    from PIL.PngImagePlugin import PngInfo
+    info = PngInfo(); info.add_text(PREVIEW_TAG, RENDERED)
+    data = io.BytesIO(); image.save(data, format='PNG', pnginfo=info); raw = data.getvalue()
     dest = Path(row['path']) / PREVIEW_NAME
     if force or stale or not dest.exists():
         try: _atomic_write(dest, raw)

@@ -101,15 +101,73 @@ def axes_from(flat_acceleration, down_acceleration):
     return dict(up=up, forward=forward, right=_cross(forward, up))
 
 
-def body_angles(axes, acceleration, quaternion, zero):
+def standing_axes(flat_acceleration):
+    """Axes good enough to show tilt between the two calibration poses: up is known from the standing pose, forward is
+    not yet, so one is picked across it. Pitch and roll then come from gravity and read level when the scanner stands
+    still. (They were taken from the sensor's own turn count, which drifts: it showed 6 degrees of roll on a scanner that
+    had not moved; user, 2026-12-04.)"""
+    up = _unit(flat_acceleration)
+    if up is None: return None
+    seed = (0., 0., 1.) if abs(up[2]) < .9 else (1., 0., 0.)
+    along = _dot(seed, up); forward = _unit(tuple(f - along*u for f, u in zip(seed, up)))
+    return dict(up=up, forward=forward, right=_cross(forward, up))
+
+
+class TurnCounter:
+    """Heading as the turn about straight up, added up from the gyro: each reading's turn rate along gravity (the
+    accelerometer says which way is up in the same frame) times the time since the last one.
+
+    Why not the quaternion: its frame is not the accelerometer's (a recording of 2026-12-07 puts them about a quarter turn
+    apart), so heading read from it took a share of every tip. Standing still on its spot and tipped back to the scanning
+    angle it showed -30, and -115 pointing down. This count stayed within 2 degrees over the same recording.
+    The gyro's small standing offset (about 0.01 rad/s here, 0.5 degrees a second) is learned while the scanner is still."""
+    STILL = 0.03            # rad/s around the learned offset: under this the scanner is taken as not turning
+    GAP = 0.5               # seconds: a longer hole in the stream is not counted through
+
+    def __init__(self):
+        self.total = 0.; self.bias = [0., 0., 0.]; self.seen = 0; self.last = None; self.marks = deque(maxlen=4000)
+        self._lock = threading.Lock()       # add runs on the stream's thread, at on the window's: a deque may not grow while it is read
+
+    def add(self, sample):
+        g = sample.gyro; a = _unit(sample.acceleration)
+        if a is None or not all(math.isfinite(v) for v in g): return self.total
+        off = [g[k] - self.bias[k] for k in range(3)]
+        if self.seen < 5 or math.sqrt(sum(v * v for v in off)) < self.STILL:
+            self.bias = [self.bias[k] + .05 * off[k] for k in range(3)]; self.seen += 1; off = [g[k] - self.bias[k] for k in range(3)]
+        dt = None if self.last is None else sample.received - self.last
+        if dt is not None and 0 < dt <= self.GAP: self.total += math.degrees(_dot(off, a) * dt)
+        self.last = sample.received
+        with self._lock: self.marks.append((sample.received, self.total))
+        return self.total
+
+    def at(self, received):
+        """The count as it stood at that reading (the newest one not after it)."""
+        with self._lock: marks = list(self.marks)[-200:] if self.marks and received >= self.marks[-1][0] - 5. else list(self.marks)
+        for when, total in reversed(marks):
+            if when <= received: return total
+        return marks[0][1] if marks else self.total
+
+
+def body_angles(axes, acceleration, quaternion, zero, turn=None):
     """Heading, pitch, roll in degrees. Pitch is how far the scanner's forward points above level (negative: down) and
-    roll how far its right side is down, both from gravity; heading is the turn about up since the level pose."""
+    roll how far its right side is down, both from gravity; heading is the turn about up since the level pose: turn, the
+    TurnCounter's degrees since heading was last set to 0, when given (the live page gives it), else read from the quaternion."""
     a = _unit(acceleration)
     if a is None or axes is None: return None
     pitch = math.degrees(math.asin(max(-1., min(1., _dot(a, axes['forward'])))))
-    roll = math.degrees(math.atan2(-_dot(a, axes['right']), _dot(a, axes['up'])))
+    side, upward = -_dot(a, axes['right']), _dot(a, axes['up'])
+    # pointing straight down (or up) there is no roll to read: both parts are near zero, and their noise swung it between
+    # +180 and -180 with the scanner lying still on its front face after calibrating (user, 2026-12-04: "the roll is crazy")
+    roll = 0. if math.hypot(side, upward) < .17 else math.degrees(math.atan2(side, upward))
     x, y, z, w = quaternion if zero is None else quaternion_multiply((-zero[0], -zero[1], -zero[2], zero[3]), quaternion)
-    heading = math.degrees(2*math.atan2(_dot((x, y, z), axes['up']), w))
+    # Heading: where the scanner's right side points, seen from above. Tilting the camera up or down turns about that side,
+    # so it does not move the heading. (It was the twist of the whole turn about up, which wandered as the camera tilted and
+    # was meaningless pointing straight down: user, 2026-12-04.) Rolled fully onto its side there is none: the twist stands in.
+    r = axes['right']; t = _cross((x, y, z), r); t = tuple(2*v for v in t); c = _cross((x, y, z), t)
+    turned = tuple(r[k] + w*t[k] + c[k] for k in range(3))
+    across, along = _dot(turned, axes['forward']), _dot(turned, r)
+    heading = math.degrees(math.atan2(across, along)) if math.hypot(across, along) > .17 else math.degrees(2*math.atan2(_dot((x, y, z), axes['up']), w))
+    if turn is not None: heading = turn
     heading = (heading + 180) % 360 - 180
     return heading, pitch, roll
 
@@ -192,7 +250,7 @@ class TelemetryClient:
         self._socket = None
         self._sample = None
         self._state = 'Disconnected'
-        self._count = 0;self._history=deque();self._recorder=None
+        self._count = 0;self._history=deque();self._recorder=None;self.turn=TurnCounter()
 
     def set_recorder(self,recorder):
         with self._lock:self._recorder=recorder
@@ -206,7 +264,7 @@ class TelemetryClient:
         with self._lock:
             if stop is not None and (stop.is_set() or stop is not self._stop):return
             if self._history and sample.received<=self._history[-1].received:return
-            self._sample=sample;self._count+=1;self._state='Receiving';self._history.append(sample)
+            self._sample=sample;self._count+=1;self._state='Receiving';self._history.append(sample);self.turn.add(sample)
             while self._history and self._history[0].received<sample.received-self.stale_after:self._history.popleft()
             recorder=self._recorder
         if recorder is not None:recorder(sample)

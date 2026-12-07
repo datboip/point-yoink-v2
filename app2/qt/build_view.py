@@ -83,6 +83,27 @@ def merge_rows(events):
     return [(stamp, kind, title if n == 1 else "%s (%d)" % (title, n), "\n".join([head] + lines)) for stamp, kind, title, n, _t, head, lines in out]
 
 
+def failure_details(plain, raw, log_text="", scanner="", context=None):
+    """The text Copy details puts on the clipboard: what went wrong in plain words, the stage and the engine's own error,
+    the app version, scanner, system and graphics card, then the build log. All of it goes through diagnostics/scrub.py:
+    no home folder, no project or side names, no serial numbers."""
+    import platform
+    from app2.version import VERSION
+    from app2.diagnostics import log as L, report as R
+    from app2.diagnostics.scrub import Scrubber
+    node, error = W.failure_parts(raw)
+    try:
+        from app2.qt.usage_meter import sampler
+        gpu = sampler().gpu_name or ""
+    except Exception: gpu = ""
+    lines = ["PointYoink build failure", "", "What went wrong: " + (plain or W.failure_words(raw)), "Stage: " + (node or "not known"),
+             "Error: " + (error or str(raw or "")), "", "App version: PointYoink " + VERSION, "Scanner: " + (scanner or "not known"),
+             "OS: " + platform.platform(), "GPU: " + (gpu or "not known")]
+    lines += ["  " + l for l in R.system_lines(L.tail(20000))]         # the log's own start lines: Python, Qt platform, the OpenGL renderer
+    if log_text and log_text.strip(): lines += ["", "Build log:", log_text.strip()]
+    return Scrubber(context).scrub("\n".join(lines) + "\n")
+
+
 class ProgressCard(QFrame):
     stop = Signal()
     status = Signal(str, float)            # a one-line summary and the fraction (-1 = unknown) for the top bar's compact strip
@@ -106,6 +127,17 @@ class ProgressCard(QFrame):
         self.stop_b = button(W.PROGRESS["stop"], "stop", "Stop: nothing half-built is kept"); self.holding = False; self._hold_why = None
         self.stop_b.clicked.connect(lambda: self.close_failed() if self.holding else self.stop.emit())
         fit_width(self.stop_b, [W.PROGRESS["stop"], W.PROGRESS["stopping"]])
+        # a failed build: what went wrong in one plain sentence, the engine's lines behind Details, and the two ways to report it
+        self.fail_text = QLabel(""); self.fail_text.setWordWrap(True); self.fail_text.setFont(ui_font(14)); self.fail_text.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.fail_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse); self.fail_text.setObjectName("FailText"); self.fail_text.hide()
+        self.details_b = button(W.FAIL["details"], None, "The build's own lines, as the engine wrote them"); fit_width(self.details_b, [W.FAIL["details"], W.FAIL["hide_details"]])
+        self.copy_b = button(W.FAIL["copy"], None, W.FAIL["copy_tip"]); fit_width(self.copy_b, [W.FAIL["copy"], W.FAIL["copied"]])
+        self.send_b = button(W.FAIL["send"], None, W.FAIL["send_tip"])
+        self.fail_row = QWidget(); fr = QHBoxLayout(self.fail_row); fr.setContentsMargins(0, 0, 0, 0); fr.setSpacing(8)
+        fr.addWidget(self.details_b); fr.addStretch(1); fr.addWidget(self.copy_b); fr.addWidget(self.send_b); self.fail_row.hide()
+        self.details_b.clicked.connect(lambda: self.set_details(self.log.isHidden())); self.copy_b.clicked.connect(self.copy_details); self.send_b.clicked.connect(self.send_report)
+        self.details = None                                # the page's: () -> the full text for Copy details (else made here from the card)
+        self.open_url = lambda url: __import__("PySide6.QtGui", fromlist=["QDesktopServices"]).QDesktopServices.openUrl(__import__("PySide6.QtCore", fromlist=["QUrl"]).QUrl(url))
         self.pause_b = button("Pause", "quiet", "Freeze the build here and go on later (it keeps its memory while paused)"); self.paused = False
         fit_width(self.pause_b, ["Pause", "Resume"]); self.pause_b.clicked.connect(self._toggle_pause)
         h.addWidget(self.elapsed); h.addStretch(1); h.addWidget(self.pause_b); h.addWidget(self.stop_b)
@@ -113,9 +145,9 @@ class ProgressCard(QFrame):
         from app2.qt.build_animation import GlobeBuild
         self.anim = GlobeBuild(132)                       # the point globe that builds the logo; runs only while the card is shown
         self._onetap = False
-        self.size_b = button("\u2013", "quiet", "Minimize to the top bar"); self.size_b.setFixedSize(30, 28); self.collapsed = False
+        self.size_b = button("\u2013", "quiet", "Minimize to the top bar"); self.size_b.setFixedSize(36, 28); self.collapsed = False       # 30 cut the dash's padding (ui_lint, 2026-12-02)
         self.size_b.clicked.connect(self._toggle_size)
-        trow = QHBoxLayout(); trow.setContentsMargins(0, 0, 0, 0); trow.addSpacing(30); trow.addWidget(self.title, 1); trow.addWidget(self.size_b)
+        trow = QHBoxLayout(); trow.setContentsMargins(0, 0, 0, 0); trow.addSpacing(36); trow.addWidget(self.title, 1); trow.addWidget(self.size_b)
         v.addLayout(trow); v.addWidget(self.anim, 0, Qt.AlignmentFlag.AlignHCenter)
         for w in (self.overall, self.cached): w.setFixedHeight(24)
         self.l1.setFixedHeight(28); self.l2.setFixedHeight(20)   # the headline (the step, plain) and under it what it is doing now ("frame 635 of 635")
@@ -124,10 +156,11 @@ class ProgressCard(QFrame):
         self.log.setOpenLinks(False); self.log.setToolTip("What the build has done so far"); self.log.document().setDocumentMargin(2)
         self.log.setStyleSheet("QTextBrowser {background: #1a1f25; border: 1px solid #2c333c; border-radius: 6px; padding: 4px 6px; color: %s;}" % T["ink2"])
         self._events = []; self._live = ""; self._seen = {}; self._rows = {}; self._shown = None
-        v.addSpacing(4); v.addWidget(self.l1); v.addWidget(self.l2)
+        v.addSpacing(4); v.addWidget(self.l1); v.addWidget(self.l2); v.addWidget(self.fail_text)
         v.addWidget(self.bar)                                    # the bar runs the full width; the % sits under it, centered
         line = QHBoxLayout(); line.setSpacing(8); line.addStretch(1); line.addWidget(self.pct); line.addWidget(self.overall); line.addStretch(1)
         v.addLayout(line)
+        v.addWidget(self.fail_row)
         for w in (self.log, self.cached): v.addWidget(w)
         v.addLayout(h); self.hide()
 
@@ -152,17 +185,55 @@ class ProgressCard(QFrame):
         while p is not None and not hasattr(p, "_place"): p = p.parentWidget()
         if p is not None: p._place()
 
-    def show_failed(self, why, elapsed):
+    def show_failed(self, why, elapsed, plain=None):
         """A build that failed keeps its card up, with the reason in red at the end of the log and a Close button, so the log can be read
         (it used to vanish with the build, leaving one short notice)."""
         if getattr(self, "holding", False) and self._hold_why == why: return
         self.holding = True; self._hold_why = why
         self.add_failure(why, elapsed); self.pct.setText("Failed"); self.pause_b.setVisible(False)
-        self.stop_b.setText("Close"); self.stop_b.setEnabled(True); self.status.emit("Failed  \u00b7  " + self.title.text(), -2.0)
+        self.stop_b.setText(W.FAIL["close"]); self.stop_b.setEnabled(True); self.status.emit("Failed  \u00b7  " + self.title.text(), -2.0)
+        # plain words first (user, 2026-12-02: the card showed raw STAGE lines and JSON): one sentence, the lines behind Details
+        self.title.setText(W.FAIL["title"]); self.fail_text.setText(plain or W.failure_words(why, self.words))
+        for w in (self.l1, self.l2, self.anim, self.bar, self.pct, self.overall): w.hide()      # "Step 1 of 12, about 2 min left" is over
+        self.fail_text.show(); self.fail_row.show()
         if not self.docked: self.show(); self.raise_()
+        self.set_details(False)                              # also places the shown card (clear of the notice on a small window)
+
+    def _failed_look_off(self):
+        """Back to the running card's parts (a new build over the failed card, or its Close)."""
+        self.fail_text.hide(); self.fail_row.hide(); self.fail_text.setText(""); self.copy_b.setText(W.FAIL["copy"])
+        for w in (self.l1, self.l2, self.anim, self.bar, self.log, self.pct, self.overall): w.show()
+
+    def set_details(self, on):
+        """Details: the build's own lines (the step rows and the engine's error), hidden until asked for on a failed card."""
+        self.log.setVisible(bool(on)); self.details_b.setText(W.FAIL["hide_details"] if on else W.FAIL["details"]); self._replace()
+
+    def _replace(self):
+        p = self.parentWidget()
+        while p is not None and not hasattr(p, "_place"): p = p.parentWidget()
+        if p is not None: p._place()
+        else: self.fit_failure(self.width()); self.adjustSize()
+
+    def fit_failure(self, width):
+        """The plain sentence gets the lines it needs at the card's width (a wrapped label in a floating card is not sized by itself)."""
+        if self.fail_text.isHidden(): return
+        m = self.layout().contentsMargins(); inner = max(60, width - m.left() - m.right())
+        self.fail_text.setFixedHeight(self.fail_text.heightForWidth(inner) + 6)
+
+    def failure_text(self):
+        """The full, scrubbed text of this failure for the clipboard."""
+        if callable(self.details): return self.details()
+        return failure_details(self.fail_text.text(), self._hold_why, self.log.toPlainText())
+
+    def copy_details(self):
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setText(self.failure_text()); self.copy_b.setText(W.FAIL["copied"])
+        QTimer.singleShot(1800, lambda: self.copy_b.setText(W.FAIL["copy"]))
+
+    def send_report(self): self.open_url(W.SEND_URL)
 
     def close_failed(self):
-        self.holding = False; self._hold_why = None; self.pause_b.setVisible(True); self.stop_b.setText(W.PROGRESS["stop"]); self.hide()
+        self.holding = False; self._hold_why = None; self.pause_b.setVisible(True); self.stop_b.setText(W.PROGRESS["stop"]); self._failed_look_off(); self.hide(); self._replace()
 
     def hide(self):
         """The build is over (or idle): a docked card's strip goes too, and the log starts over for the next run. A failed build's card
@@ -243,7 +314,7 @@ class ProgressCard(QFrame):
 
     def show_state(self, title, what, params, frac, elapsed, cached_n, stopping=False, percent_label="Build", overall="", doing="", nodes=None):
         if self.holding:                                   # a new build starts over the failed one's card
-            self.holding = False; self._hold_why = None; self.pause_b.setVisible(True); self.stop_b.setText(W.PROGRESS["stop"])
+            self.holding = False; self._hold_why = None; self.pause_b.setVisible(True); self.stop_b.setText(W.PROGRESS["stop"]); self._failed_look_off()
             self._events = []; self._live = ""; self._seen = {}; self._rows = {}; self._shown = None; self.log.clear()
         if sum(n.get("state") == "start" for n in (nodes or {}).values()) > 1:          # several steps at once: one grouped headline
             from app2.builder.progress_words import headline
@@ -275,15 +346,97 @@ class ProgressCard(QFrame):
         if not self.docked: self.show(); self.raise_()
 
 
+class MovingBar(QWidget):
+    """A short piece that slides left and right while something of unknown length loads. Drawn here, not Qt's busy bar: that
+    one wraps around and left a trail (see ProgressCard.show_state). Runs only while shown."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent); self.setFixedHeight(8); self.pos = 0.0; self.step = 0.02
+        self.timer = QTimer(self); self.timer.setInterval(30); self.timer.timeout.connect(self._tick)
+
+    def _tick(self):
+        self.pos += self.step
+        if self.pos >= 1.0 or self.pos <= 0.0: self.pos = max(0.0, min(1.0, self.pos)); self.step = -self.step
+        self.update()
+
+    def showEvent(self, e): super().showEvent(e); self.timer.start()
+    def hideEvent(self, e): super().hideEvent(e); self.timer.stop()
+
+    def paintEvent(self, e):
+        p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing); p.setPen(Qt.PenStyle.NoPen)
+        r = QRectF(self.rect()); p.setBrush(QColor("#2a3038")); p.drawRoundedRect(r, 4, 4)
+        w = r.width() * 0.28; x = (r.width() - w) * self.pos
+        p.setBrush(qc("accent")); p.drawRoundedRect(QRectF(x, 0, w, r.height()), 4, 4); p.end()
+
+
+class LoadingVeil(QWidget):
+    """The one loading state of the Build view (user, 2026-12-02: a new project's name stood over the last project's model,
+    with a small gray line that was easy to miss). It covers the whole view, so nothing under it can be clicked, and
+    carries a centered card: the project's name, what is loading, and a moving bar."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent); self.setObjectName("LoadingVeil"); self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet("#LoadingVeil {background: rgba(12, 15, 19, 215);}")
+        self.card = QFrame(self); self.card.setObjectName("LoadingCard")
+        self.card.setStyleSheet("#LoadingCard {background: #1c2128; border: 1px solid #38434f; border-radius: 12px;}")
+        v = QVBoxLayout(self.card); v.setContentsMargins(26, 20, 26, 22); v.setSpacing(8)
+        self.title = QLabel(""); self.title.setFont(ui_font(17, QFont.Weight.DemiBold)); self.title.setWordWrap(True); self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.what = QLabel(""); self.what.setFont(ui_font(13)); self.what.setWordWrap(True); self.what.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.what.setStyleSheet("color: %s;" % T["ink2"]); self.bar = MovingBar()
+        v.addWidget(self.title); v.addWidget(self.what); v.addSpacing(6); v.addWidget(self.bar); self.hide()
+
+    def set_text(self, title, what):
+        self.title.setText(title or ""); self.what.setText(what or ""); self.place()
+
+    def place(self):
+        w = min(440, max(220, self.width() - 40)); self.card.setFixedWidth(w)
+        inner = w - 52                                      # the labels wrap inside the card: a long project name gets its lines
+        for lab in (self.title, self.what): lab.setFixedHeight(max(lab.fontMetrics().height(), lab.heightForWidth(inner)) + 4)
+        self.card.adjustSize(); self.card.move((self.width() - w) // 2, max(10, (self.height() - self.card.height()) // 2))
+
+    def resizeEvent(self, e): super().resizeEvent(e); self.place()
+
+    def mousePressEvent(self, e): e.accept()               # the view under it is not turned or clicked while it loads
+    def wheelEvent(self, e): e.accept()
+
+
+class FirstBuildSheet(QFrame):
+    """Asked before the first build of a scan with several sides: build all of them, or only the side shown, each with its
+    time estimate. A sheet inside the window (the page dims behind it), like the edit confirmation."""
+    all_picked = Signal()
+    side_picked = Signal()
+    cancelled = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent); self.setObjectName("KeysSheet"); self.setFixedWidth(460)
+        v = QVBoxLayout(self); v.setContentsMargins(22, 18, 22, 18); v.setSpacing(10)
+        self.title = QLabel(W.FIRST_BUILD["title"]); self.title.setFont(ui_font(17, QFont.Weight.DemiBold))
+        self.text = QLabel(""); self.text.setWordWrap(True); self.text.setFont(ui_font(13)); self.text.setStyleSheet("color: %s;" % T["ink2"])
+        self.all_b = button("", "build"); self.side_b = button("", None); self.cancel_b = button(W.FIRST_BUILD["cancel"], "quiet")
+        for b in (self.all_b, self.side_b, self.cancel_b): b.setFixedHeight(40)
+        v.addWidget(self.title); v.addWidget(self.text); v.addSpacing(4); v.addWidget(self.all_b); v.addWidget(self.side_b); v.addWidget(self.cancel_b)
+        self.all_b.clicked.connect(self.all_picked.emit); self.side_b.clicked.connect(self.side_picked.emit); self.cancel_b.clicked.connect(self.cancelled.emit)
+        self.hide()
+
+    def describe(self, sides, eta, side_k, side_eta=None):
+        """sides: how many are in the build; eta / side_eta: "50 min" (side_eta None until it has been worked out)."""
+        self.text.setText(W.FIRST_BUILD["text"].format(n=sides, eta=eta, k=side_k)); self.all_b.setText(W.FIRST_BUILD["all"].format(n=sides, eta=eta))
+        self.side_b.setText(W.FIRST_BUILD["side"].format(k=side_k, eta=side_eta) if side_eta else W.FIRST_BUILD["side_wait"].format(k=side_k))
+        self.text.setFixedHeight(self.text.heightForWidth(self.width() - 44) + 4); self.adjustSize()
+
+
 class Bar(QFrame):
     """The Rebuild bar (info blue, with its button) and the notice line (amber). Both float over the bottom of the view
     (the view never resizes when one comes or goes; it did, and the model jumped)."""
     clicked = Signal()
     changed = Signal()
+    copy_clicked = Signal()
+    send_clicked = Signal()
 
     def __init__(self, name, button_text=None, tip=None, parent=None):
         super().__init__(parent); self.setObjectName(name)
-        h = QHBoxLayout(self); h.setContentsMargins(12, 5, 6, 5); h.setSpacing(10)
+        outer = QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0); outer.setSpacing(0)
+        h = QHBoxLayout(); h.setContentsMargins(12, 5, 6, 5); h.setSpacing(10); outer.addLayout(h)
         self.text = QLabel(""); self.text.setWordWrap(True); self.text.setFont(ui_font(13, QFont.Weight.DemiBold))
         self.text.setStyleSheet("color: %s;" % (T["accent_hi"] if name == "RebuildBar" else T["warn"]))
         self.text.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -292,7 +445,21 @@ class Bar(QFrame):
         self.btn = None
         if button_text:
             self.btn = button(button_text, "build", tip); self.btn.clicked.connect(self.clicked.emit); h.addWidget(self.btn)
+        self.report_row = None
+        if name != "RebuildBar":                             # a failure notice: its text can be selected, and it carries Copy details and Send report
+            self.text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self.report_row = QWidget(); r = QHBoxLayout(self.report_row); r.setContentsMargins(12, 0, 8, 7); r.setSpacing(8)
+            self.copy_b = button(W.FAIL["copy"], None, W.FAIL["copy_tip"]); fit_width(self.copy_b, [W.FAIL["copy"], W.FAIL["copied"]])
+            self.send_b = button(W.FAIL["send"], None, W.FAIL["send_tip"])
+            r.addStretch(1); r.addWidget(self.copy_b); r.addWidget(self.send_b); r.addStretch(1)
+            self.copy_b.clicked.connect(self.copy_clicked.emit); self.send_b.clicked.connect(self.send_clicked.emit)
+            outer.addWidget(self.report_row); self.report_row.hide()
         self.hide()
+
+    def show_report(self, on):
+        """Copy details and Send report under the notice's text: on for a build that failed."""
+        if self.report_row is None or self.report_row.isHidden() != bool(on): return
+        self.report_row.setVisible(bool(on)); self.copy_b.setText(W.FAIL["copy"]); self.changed.emit()
 
     def show_text(self, text):
         was = (self.isVisible(), self.text.text())
@@ -379,7 +546,10 @@ class BuildViewPanel(QWidget):
         self.card = ProgressCard(self.area); self.card.stop.connect(self.stop_clicked.emit); self.card.pause.connect(self.pause_clicked.emit)
         self.empty = QLabel("", self.area); self.empty.setWordWrap(True); self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents); self.empty.setFont(ui_font(15))
-        self.empty.setStyleSheet("color: #8b95a1;"); self.empty.hide()
+        # on its own dark plate: the line also shows over a model (a project opening while the last one is still on screen),
+        # where plain gray text was lost in the picture (user, 2026-12-02)
+        self.empty.setStyleSheet("color: #e8eaed; background: rgba(20, 24, 29, 235); border: 1px solid #38434f; border-radius: 10px; padding: 14px 22px;"); self.empty.hide()
+        self.veil = LoadingVeil(self.area)
         self.compare.clicked.connect(self.compare_clicked.emit); self.home.clicked.connect(self.home_clicked.emit)
         menu = self.before_menu = QMenu(self.before_btn)
         self.before_change_action = menu.addAction("Before this change")
@@ -562,7 +732,12 @@ class BuildViewPanel(QWidget):
 
     def set_empty(self, text):
         """A plain line in the middle of the view while there is nothing to show (not built yet, or building)."""
-        self.empty.setText(text or ""); self.empty.setVisible(bool(text)); self._place()
+        self.empty.setText(text or ""); self.empty.setVisible(bool(text) and self.veil.isHidden()); self._place()
+
+    def set_loading(self, title, what=""):
+        """The loading card over a dimmed view (title None takes it away). While it shows, the view and its buttons take no clicks."""
+        if not title: self.veil.hide(); self.empty.setVisible(bool(self.empty.text())); self._place(); return
+        self.empty.hide(); self.veil.setGeometry(self.area.rect()); self.veil.set_text(title, what); self.veil.show(); self.veil.raise_()
 
     def resizeEvent(self, e):
         super().resizeEvent(e); self._place(); self._flow()
@@ -580,6 +755,10 @@ class BuildViewPanel(QWidget):
         right, the progress card top centre."""
         a = self.area
         view_b = self.colour_btn.more
+        # one height and one line for everything along the bottom: Home view and Compare were taller than View, the look
+        # buttons and the Overlay drop-down, so each sat on its own level (2026-12-03: "these need to be on the same level")
+        cb = self.colour_btn; row_h = self.home.sizeHint().height()
+        for w in (self.home, self.compare, view_b, cb.overlays, *cb.looks, *getattr(cb.left_kind, "buttons", ())): w.setFixedHeight(row_h)
         left_row = [b for b in (self.home, view_b) if not b.isHidden()]
         x = 10
         for b in left_row:
@@ -636,20 +815,29 @@ class BuildViewPanel(QWidget):
                 pane.view.overlay.update()
                 cube.set_bottom_inset(clearance)
 
+        # the view's own line never peeks out from behind the progress card or the loading card
+        self.empty.setVisible(bool(self.empty.text()) and self.veil.isHidden() and self.card.isHidden())
         if self.empty.isVisible():
-            w_ = min(420, max(160, a.width() - 60)); self.empty.setFixedWidth(w_); self.empty.adjustSize()
+            w_ = min(420, max(160, a.width() - 60))
+            longest = max((self.empty.fontMetrics().horizontalAdvance(line) for line in self.empty.text().split("\n")), default=0)
+            w_ = min(w_, longest + 50)                       # the plate hugs a short line, and wraps a long one at 420
+            self.empty.setFixedWidth(w_); self.empty.adjustSize()
             self.empty.move((a.width() - w_) // 2, (a.height() - self.empty.height()) // 2); self.empty.raise_()
         if self.before_btn.isVisible():
             self.before_btn.adjustSize(); self.before_btn.move(10, 44); self.before_btn.raise_()
+
+        if not self.veil.isHidden(): self.veil.setGeometry(a.rect()); self.veil.raise_()      # over the view and its floating buttons
 
         compact = self.window().height() <= 900
         w = min(420 if compact else CARD_W, max(240, a.width() - 40)); self.card.setFixedWidth(w)
         self.card.layout().setSpacing(4 if compact else 6)
         self.card.log.setFixedHeight(72 if compact else 150)
-        self.card.cached.setVisible(not compact and bool(self.card.cached.text()))
+        self.card.cached.setVisible(not compact)             # its line keeps its room while empty: the card grew a line when the count came in ("it jumps", 2026-12-03)
         side = 56 if compact else globe_side(a.height())
-        self.card.anim.setFixedSize(side, side); self.card.adjustSize()
+        self.card.anim.setFixedSize(side, side); self.card.fit_failure(w); self.card.adjustSize()
         self.card.move(10 if compact else (a.width() - w) // 2, 52 if compact else max(52, (a.height() - self.card.height()) // 2))
+        if not self.card.isHidden() and not self.notice.isHidden() and self.card.geometry().intersects(self.notice.geometry()):
+            self.card.move(self.card.x(), self.notice.geometry().bottom() + 8)      # a small window: the card sits under the notice, not on its buttons
         if self.card.isVisible(): self.card.raise_()
 
     def set_guide_state(self, guide):

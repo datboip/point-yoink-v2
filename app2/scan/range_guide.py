@@ -35,6 +35,16 @@ def center_distance(depth):
     return float(np.median(depth[keep]))*.1 if keep.any() else None
 
 
+def center_fill(depth):
+    """Share of the picture's middle that has depth, 0 to 1: how much the distance number can be trusted."""
+    h,w=depth.shape;ry,rx=h/np.sqrt(12),w/np.sqrt(12);v,u=np.indices(depth.shape)
+    middle=(np.abs(u-(w-1)/2)<=rx)&(np.abs(v-(h-1)/2)<=ry)
+    return float((depth[middle]>0).mean()) if middle.any() else 0.
+
+
+THIN_FILL=.02          # under 2% of the middle with depth: the number is a guess from stray dots
+
+
 def describe(depth,working_range):
     z=depth[depth>0].astype(float)*.1
     lo,hi=map(float,working_range)
@@ -88,18 +98,33 @@ def _measured(model,mode):
 def from_scene(depth,mode,scene,profile=None):
     """Distance observations and current foreground fill, with no extrapolated optical limit."""
     profile=profile or measured_profile(mode)
+    masked=True
     if scene['source']=='part':hist_depth=np.where(scene['mask'],depth,0)
     else:
-        guess=foreground_guess(depth);hist_depth=np.where(guess,depth,0) if guess is not None else depth
+        guess=foreground_guess(depth);masked=guess is not None;hist_depth=np.where(guess,depth,0) if masked else depth
     g=describe(hist_depth,profile['observed_distance_mm'])
     g['mode']=mode;g['zones']=distance_zones(profile);g['source']='saved depth fill and measured foreground'
-    center=scene['depth_mm'] if scene['rect'] is not None else center_distance(depth)
+    # No part found yet (the bed is still being looked for): the number must come from the same foreground the bars show.
+    # It used to read the whole picture's middle, so a wall behind a close part gave "956 mm, move closer" above bars
+    # sitting at 310 mm (2026-12-03: "its close but far").
+    # A part on a found bed is measured by the scene. Until then the scene's own number is the middle of ALL the depth in
+    # view (the label at 180 mm and the cup behind it at 280 gave "Part 250 mm"), so it is not used while bars are shown.
+    if scene['rect'] is not None and (scene['source']=='part' or not (masked and (hist_depth>0).any())):center=scene['depth_mm']
+    else:
+        # The marker is the middle of the bars themselves. It used to be the middle of the picture only, so a clear bottle
+        # (a few stray dots in the middle at 248 mm, the label above it at 180) put the marker in OK with "move closer"
+        # while every bar stood in Best (2026-12-07: "the line is one area and the best or ok is diff").
+        near=hist_depth[hist_depth>0]
+        center=float(np.median(near))*.1 if masked and near.size else g['center_mm'] if g['center_mm'] is not None else float(np.median(near))*.1 if near.size else None
     if scene['source']!='part':state='unmeasured'
     elif scene['rect'] is None:state='no part depth'
     else:
         a,b,c=profile['fill_quartiles'];fill=scene['fill']
         state='strong depth' if fill>=c else 'good depth' if fill>=b else 'usable depth' if fill>=a else 'sparse depth'
     measured=bool(center is not None and any(z['lo']<=center<=z['hi'] for z in profile['zones']))
+    # A handful of depth dots in the middle (a black part: only the bed's dots answer) still gave "Part 465 mm: Good
+    # distance" while the part itself had no depth at all (2026-12-03: "so what about this").
+    g['thin']=bool(scene['rect'] is None and center is not None and center_fill(depth)<THIN_FILL)
     g['profile_kind']=profile.get('source_kind','saved depth observations')
     g['bands_date']=profile.get('date') if profile.get('complete') else None
     g.update(center_mm=center,state=state,current_state=state,reference_distance_observed=measured,observed_distance=bool(measured or scene['source']=='part' and scene['rect'] is not None),center_source='part' if scene['source']=='part' else 'scene')
@@ -198,6 +223,8 @@ def distance_levels(z,profile):
 
 def distance_action(guide):
     z=guide.get('center_mm');zones=guide.get('zones',[])
+    if guide.get('center_source')=='last part':return 'No depth on it now. Try more IR gain or another Surface'
+    if guide.get('thin'):return 'Almost no depth here. Try more IR gain or another Surface'
     best=[x for x in zones if x.get('state') in ('strong depth','good depth') and not x.get('live')]
     if z is None:return 'Show the part'
     good='Good distance'

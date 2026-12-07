@@ -6,16 +6,29 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal, QEventLoop, QSaveFile, QIODevice
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QFrame, QLabel, QLineEdit, QComboBox, QScrollArea, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QApplication, QStackedWidget
-from app2.project_preview import project_rows, preview_bytes, PREVIEW_NAME, rename_project
+from app2.project_preview import project_rows, preview_bytes, PREVIEW_NAME, rename_project, preview_tag, PREVIEW_TAG, CHOSEN, VIEW, RENDER_LIMIT
 from app2.qt.widgets import button, ElidedLabel
 
 
-def save_scene_preview(project, view):
-    """Save the current rendered scene as a standard PNG without changing model files."""
+def save_scene_preview(project, view, chosen=False):
+    """Save the current rendered scene as a standard PNG without changing model files. chosen: the user picked this view
+    (View > Use this view as the project picture), so it stays. Not chosen (Build saves one by itself after a project opens):
+    only for a model too big for the card to draw, and never over the user's pick; every other card draws the plain gray
+    model itself, so they all look the same (2.0.8)."""
     if not project or not Path(project).is_dir() or not view.isVisible(): return False
+    if not chosen:
+        dest = Path(project) / PREVIEW_NAME; model = Path(project) / 'model.ply'
+        if dest.is_file() and preview_tag(dest) == CHOSEN:
+            try:
+                if not model.is_file() or dest.stat().st_mtime_ns >= model.stat().st_mtime_ns: return False
+            except OSError: return False
+        if model.is_file():
+            from app2.builder.view_data import estimate_bytes
+            if estimate_bytes(str(model)) <= RENDER_LIMIT: return False
     image = view.grabFramebuffer()
     if image.isNull(): return False
     image = image.scaled(560, 320, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    image.setText(PREVIEW_TAG, CHOSEN if chosen else VIEW)
     file = QSaveFile(str(Path(project) / PREVIEW_NAME))
     if not file.open(QIODevice.OpenModeFlag.WriteOnly): return False
     if not image.save(file, 'PNG'): file.cancelWriting(); return False

@@ -15,7 +15,7 @@ class EditPage(QWidget):
         self.edge_button = QPushButton("‹"); self.edge_button.setFixedSize(14, 56); self.edge_button.setToolTip("Show edit settings"); self.edge_button.setAccessibleName("Show edit settings"); self.edge_button.clicked.connect(lambda: self.set_tools_expanded(not self.tools_expanded)); self.edge_button.hide()
         self.palette = QScrollArea(); self.palette.setWidgetResizable(True); self.palette.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         from app2.qt.icons import icon
-        content = QWidget(); root = QVBoxLayout(content); root.setContentsMargins(4,8,12,8); root.setSpacing(8)      # the right gutter is the scroll bar's, so it never covers a button
+        content = QWidget(); root = QVBoxLayout(content); root.setContentsMargins(4,8,8,8); root.setSpacing(8)      # right gutter: 8, was 12 until the scroll bar grew from 10 to 14 px (2026-12-03) and "Cut shape" lost 2 px at the narrowest palette
         class _Target:
             """Where the palette's widgets go: the page's root column until the first step, then the current step's card
             (2026-10-25: the steps are cards with a numbered badge, not three gray labels in one long column)."""
@@ -128,7 +128,7 @@ class EditPage(QWidget):
         spots = narrow(QLabel("Click spots on the model (the right panel opens with the steps):")); spots.setFont(ui_font(11)); spots.setProperty("role", "hint"); layout.addWidget(spots)
         grid2 = QGridLayout(); grid2.setSpacing(6)
         for i, (label, tab, tip, ic) in enumerate((
-                ("Cut shape", "Cut shape", "Click a spot: a cylinder, box or sphere there is cut away. Arrows move it. Preview before Apply.", "box"),
+                ("Cut shape", "Cut shape", "Click a spot: a cylinder, box or sphere there is cut away. Arrows move it. Preview before Apply.", None),          # no icon: the six tools beside it have none (2026-12-06: "cut shape has an icon but the rest dont")
                 ("Add fin", "Add fin", "Click the fin's two ends, then a third spot for which way it faces. Preview before Apply.", None),
                 ("Cut gap", "Cut gap", "Click the two ends of a slot to cut through an unwanted join. Preview before Apply.", None),
                 ("Fill gap", "Smooth area", "Click beside a gap: a guess that continues the surface fills it (finished model only). Preview before Apply.", None),

@@ -76,3 +76,21 @@ def test_copy_uses_exactly_what_is_in_the_box_after_editing(window):
     window.preview.setPlainText("only this")
     window.copy()
     assert QGuiApplication.clipboard().text() == "only this"
+
+
+def test_the_window_points_at_the_upload_page_and_opens_it_in_the_browser(window, monkeypatch):
+    """2026-12-03: "report a problem should also show the site upload area". It only opens the browser: nothing is sent."""
+    from app2.diagnostics import report_window as RW
+    opened = []; monkeypatch.setattr(RW.webbrowser, "open", lambda url: opened.append(url))
+    assert "pointyoink.com" in window.how.text() and "Nothing is sent" in window.how.text() and window.how.isVisible()
+    window.send_b.click(); window.issue_b.click()
+    assert opened == ["https://pointyoink.com/send.html", RW.ISSUES_URL]
+
+
+def test_report_names_the_preset_as_the_app_does():
+    from app2.qt.shell import preset_words
+    assert preset_words("today") == "Classic Yoink"          # "preset: today" read like a date gone wrong (2026-12-06)
+    assert preset_words("auto") == "auto" and preset_words(None) is None
+    from app2.qt.shell import setting_words
+    assert setting_words("fused.method", "tsdf") == "Standard" and setting_words("meshed.method", "poisson") == "Watertight"
+    assert setting_words("lineup.place.base", "auto") == "Auto" and setting_words("lineup.place.base", "3") == "3"

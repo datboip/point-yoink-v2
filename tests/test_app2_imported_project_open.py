@@ -109,7 +109,7 @@ def test_models_open_in_read_only_build_view_and_export_without_changing_source(
         assert hashlib.sha256(source.read_bytes()).digest() == before
         win.show_workspace(); win._workspace_continue()
         assert win.stack.currentWidget() is win.build_slot and page.current_side()["name"] == "side02"
-        win.show_workspace(); assert win.workspace.continue_b.text() == "View scanner model"
+        win.show_workspace(); assert win.workspace.continue_b.text() == "View model"
         win._menu_action("new")
         assert win.imported_project is None and win.stack.currentWidget() is win.scan
         assert win.build_layout.currentWidget() is win.build and len(made) == 2

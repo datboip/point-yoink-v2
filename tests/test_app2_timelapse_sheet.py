@@ -87,7 +87,7 @@ def test_export_sheet_links_to_the_timelapse():
     from app2.qt.export_sheet import ExportDialog
     app(); host = QWidget(); host.resize(1280, 800); host.show(); d = ExportDialog(host); got = []
     d.timelapse.connect(lambda: got.append(1)); d.present(["stl"], "stl")
-    assert d.timelapse_b.text() == "Scan timelapse..." and d.timelapse_b.isVisible()
+    assert d.timelapse_b.text() == "Scan timelapse" and d.timelapse_b.isVisible() and d.kind_b["model"].isChecked()       # the switch under the title
     d.timelapse_b.click(); assert got == [1]
     host.close(); host.deleteLater()
 

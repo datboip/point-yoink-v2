@@ -594,10 +594,18 @@ class EditView(QOpenGLWidget):
         nearest pixel within reach that does."""
         if self.scene is None: return None
         r = self.devicePixelRatioF(); w, h = self._px(); x, y = pos.x() * r, pos.y() * r
+        xi, yi = int(min(max(x, 0), w - 1)), int(min(max(y, 0), h - 1))
         self.makeCurrent()
-        try: img = self.scene.read_depth_image(w, h)
+        try:
+            # Draw the scene again before reading: the last frame's depth is not promised to still be there (Qt may hand the buffer
+            # back to the driver after showing it). 2026-12-06, "any click is wrong": every Cut shape click landed on the surface
+            # nearest the eye on the NVIDIA card, and on the clicked spot with software drawing.
+            old = self.scene.read_depth_image(w, h)[yi, xi]
+            self.scene.draw(self.cam.view, self.cam.projection(w / max(h, 1)), w, h)
+            img = self.scene.read_depth_image(w, h)
         finally: self.doneCurrent()
-        xi, yi = int(min(max(x, 0), w - 1)), int(min(max(y, 0), h - 1)); d = img[yi, xi]
+        d = img[yi, xi]
+        if abs(float(old) - float(d)) > 1e-4: print("pick: the shown frame's depth was %.5f, drawn again it is %.5f" % (old, d), flush=True)
         if d >= 1.0 and reach:
             k = int(reach * r); y0, y1, x0, x1 = max(0, yi - k), min(h, yi + k + 1), max(0, xi - k), min(w, xi + k + 1)
             win = np.asarray(img[y0:y1, x0:x1]); ys, xs = np.nonzero(win < 1.0)
@@ -643,6 +651,7 @@ class EditView(QOpenGLWidget):
         view = self._edit_view()
         t0 = time.perf_counter(); self.makeCurrent(); got = None
         try:
+            if not through: self.scene.draw(self.cam.view, pj, w, h)          # fresh depth, as in world_at: the shown frame's may be gone
             depth = None if through else self.scene.read_depth_image(w, h)
             # the GPU holds the shown result's elements only after the next paint: until then, numpy
             gpu_fresh = self.gsel is not None and "elements" not in self._todo and self.gsel.n == self.n

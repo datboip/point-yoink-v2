@@ -65,3 +65,15 @@ def test_old_preset_preview_cannot_replace_new_one():
     p.calls[1]['then']({'new': True})
     p.calls[0]['then']({'old': True})
     assert p.results == [{'new': True}]
+
+
+def test_auto_on_a_range_answers_as_auto_so_yoink_it_turns_on(host):
+    """Auto builds as Deep Clean on a RANGE; the window asked about 'auto' and only takes an answer with that name."""
+    from app2.builder.preset_store import preset_facts
+    host.h_plan = lambda **kw: {'to_run': ['fused'], 'est_s': 60}
+    host._scanner = lambda: 'range'
+    summary = host.h_custom_onetap(recipe_fragment(preset_facts('auto')), 'auto')
+    assert summary['preset'] == 'auto' and summary['built_as'] != 'auto'
+    host._scanner = lambda: 'miraco'
+    summary = host.h_custom_onetap(recipe_fragment(preset_facts('auto')), 'auto')
+    assert summary['preset'] == 'auto'

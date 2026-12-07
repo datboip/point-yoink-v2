@@ -13,7 +13,8 @@ from app2.qt.widgets import button, StableLabel, Scrim
 from app2.qt.tool_panel import big_button
 from app2.qt import build_words as W
 
-WIDTH, HEIGHT = 560, 520
+from app2.qt.export_sheet import WIDTH, HEIGHT, PICTURE, WIDE       # the two export windows are one size
+SKETCH_W, SKETCH_H = PICTURE, PICTURE * 9 // 16            # the frame sketch on the right, when the window has the room
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CHECK_QSS = ("QCheckBox {spacing:8px;} QCheckBox::indicator {width:16px;height:16px;border:1px solid #8290a6;border-radius:3px;"
              "background:#151a21;} QCheckBox::indicator:checked {background:#5b9df0;border:2px solid #dceaff;}")
@@ -24,14 +25,32 @@ class TimelapseSheet(QFrame):
     failed = Signal(str)
     stopped = Signal()
     closed = Signal()
+    model = Signal()                       # the switch under the title: back to the Export model window
 
     def __init__(self, parent):
         super().__init__(parent); self.setObjectName("KeysSheet"); E = W.TIMELAPSE_SHEET
         self.scrim = Scrim(parent); self.scrim.hide(); self.scrim.clicked.connect(self.cancel)
         parent.installEventFilter(self)
-        v = QVBoxLayout(self); v.setContentsMargins(26, 20, 26, 16); v.setSpacing(8)
+        top = QVBoxLayout(self); top.setContentsMargins(26, 20, 26, 16); top.setSpacing(8)
         title = QLabel(E["title"]); title.setFont(ui_font(20, QFont.Weight.DemiBold)); title.setFixedHeight(34)
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter); v.addWidget(title)
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter); top.addWidget(title)
+        # Model file | Scan timelapse, side by side under the title: two things Export makes, one switch between them. The
+        # timelapse was a small link in a corner before (2026-12-03: "just an afterthought button, need a better place for it").
+        sw = QHBoxLayout(); sw.setSpacing(0); sw.addStretch(1); self.kind_b = {}
+        for key, label in E["kinds"]:
+            b = button(label, "seg"); b.setCheckable(True); b.setFixedHeight(32); b.setMinimumWidth(150); b.setChecked(key == "timelapse")
+            b.clicked.connect(lambda checked=False, k=key: self._kind(k)); sw.addWidget(b); self.kind_b[key] = b
+        sw.addStretch(1); top.addLayout(sw); top.addSpacing(4)
+        cols = QHBoxLayout(); cols.setSpacing(18); top.addLayout(cols, 1)
+        v = QVBoxLayout(); v.setSpacing(8); cols.addLayout(v, 1)
+        # A sketch of the frame: where the model, the camera picture, the side label and the mark go, and how big the clip is
+        # (2026-12-03: "still need to improve this ui with like a preview"). It follows every choice on the left.
+        self.side = QFrame(); self.side.setFixedWidth(SKETCH_W); sv = QVBoxLayout(self.side); sv.setContentsMargins(0, 0, 0, 0); sv.setSpacing(6)
+        self.sketch = QLabel(); self.sketch.setFixedSize(SKETCH_W, SKETCH_H); self.sketch.setObjectName("TimelapseSketch")
+        self.sketch.setStyleSheet("QLabel#TimelapseSketch {border: 1px solid #38434f;}")
+        self.facts = StableLabel("", 1); self.facts.setFont(ui_font(13, QFont.Weight.DemiBold))
+        self.sketch_note = StableLabel(E["sketch_note"], 3); self.sketch_note.setProperty("role", "hint")
+        sv.addWidget(self.sketch); sv.addWidget(self.facts); sv.addWidget(self.sketch_note); sv.addStretch(1); cols.addWidget(self.side)
         intro = StableLabel(E["intro"], 2); intro.setProperty("role", "hint"); v.addWidget(intro)
         g = QGridLayout(); g.setHorizontalSpacing(12); g.setVerticalSpacing(8); self.seg = {}
         self.sides = QComboBox(); self.sides.setFixedHeight(30)
@@ -41,11 +60,14 @@ class TimelapseSheet(QFrame):
             row = QHBoxLayout(); row.setSpacing(6); self.seg[key] = {}
             for val, text in items:
                 b = button(text, "seg"); b.setCheckable(True); b.setFixedHeight(30)
+                bold = QFont(b.font()); bold.setBold(True)      # the picked one is drawn bold: room for that, or "Camera and model" lost its last letter
+                from PySide6.QtGui import QFontMetrics
+                b.setMinimumWidth(QFontMetrics(bold).horizontalAdvance(text) + 26)
                 b.clicked.connect(lambda checked=False, k=key, x=val: self.pick(k, x)); row.addWidget(b); self.seg[key][val] = b
             row.addStretch(1); g.addWidget(QLabel(label), r, 0); g.addLayout(row, r, 1)
         v.addLayout(g)
         self.hint = StableLabel("", 2, alts=list(E["hints"].values()) + [E["no_mp4"]]); self.hint.setProperty("role", "hint"); v.addWidget(self.hint)
-        self.orbit = QCheckBox(E["orbit"]); self.mark = QCheckBox(E["mark"])
+        self.orbit = QCheckBox(E["orbit"]); self.mark = QCheckBox(E["mark"]); self.mark.setToolTip(E["mark_tip"])
         for c in (self.orbit, self.mark): c.setFixedHeight(28); c.setStyleSheet(CHECK_QSS); c.setChecked(True); v.addWidget(c)
         from app2 import general_prefs; self.mark.setChecked(bool(general_prefs.get("timelapse_watermark")))
         turn_row=QHBoxLayout();turn_row.addWidget(QLabel("Camera turns"))
@@ -59,10 +81,11 @@ class TimelapseSheet(QFrame):
         v.addStretch(1)
         foot = QHBoxLayout(); self.cancel_b = big_button(E["cancel"], "quiet"); self.ok_b = big_button(E["ok"], "build")
         self.cancel_b.setFixedHeight(44); self.ok_b.setFixedHeight(44); foot.addWidget(self.cancel_b); foot.addWidget(self.ok_b)
-        v.addLayout(foot)
+        top.addLayout(foot)
         self.cancel_b.clicked.connect(self.cancel); self.ok_b.clicked.connect(self.run)
         self.choice = dict(layout="model", size="720p", length=8, format="mp4")
         self.turns.setText("1")
+        self.mark.toggled.connect(lambda _on: self._sketch()); self.sides.currentIndexChanged.connect(lambda _i: self._sketch())
         self.project = None; self.formats = ("mp4", "gif"); self.proc = None; self.out = None; self._buf = ""
         self._result = None; self._why = ""; self._stopping = False
         self.hide()
@@ -79,7 +102,7 @@ class TimelapseSheet(QFrame):
         fmt_ = self.choice["format"] if self.choice["format"] in self.formats else self.formats[0]
         for k in ("layout", "size", "length"): self.pick(k, self.choice[k])
         self.pick("format", fmt_, sized=False)
-        self._running(False); self.bar.setValue(0); self.status.setText("")
+        self._running(False); self.bar.setValue(0); self.status.setText(""); self._sketch()
         self._place(); self.scrim.show(); self.scrim.raise_(); self.show(); self.raise_()
 
     def pick(self, key, val, sized=True):
@@ -91,6 +114,26 @@ class TimelapseSheet(QFrame):
             if sized: self.pick("size", "480p" if val == "gif" else "720p")
             self.hint.setText(E["hints"][val] if "mp4" in self.formats else E["no_mp4"])
             self._where()
+        self._sketch()
+
+    def _sketch(self):
+        """Draw the frame sketch and its facts line for the choices as they are."""
+        if not self.project or not hasattr(self, "choice"): return
+        from PySide6.QtGui import QImage, QPixmap
+        from app2.scan import timelapse as TL
+        from app2.project_preview import PREVIEW_NAME
+        E = W.TIMELAPSE_SHEET; c = self.choice; n = self.sides.count() - 1
+        label = "Side 1 of %d" % n if n > 1 and self.sides.currentData() is None else ""
+        try:
+            im = TL.frame_sketch(os.path.join(self.project, PREVIEW_NAME), c["layout"], self.mark.isChecked(), label, 360).resize((SKETCH_W, SKETCH_H))
+            self.sketch.setPixmap(QPixmap.fromImage(QImage(im.tobytes(), im.width, im.height, im.width * 3, QImage.Format.Format_RGB888).copy()))
+        except Exception: self.sketch.setText("")                     # the choices still work without the sketch
+        w, h = TL.frame_size(TL.SIZES[c["size"]])
+        self.facts.setText(E["facts"].format(w=w, h=h, s=c["length"], fmt=str(c["format"]).upper()))
+
+    def _kind(self, key):
+        for k, b in self.kind_b.items(): b.setChecked(k == "timelapse")
+        if key == "model" and not self.busy: self.close_sheet(); self.model.emit()
 
     def _where(self):
         from app2.scan import timelapse as TL
@@ -172,6 +215,7 @@ class TimelapseSheet(QFrame):
     def _running(self, on):
         E = W.TIMELAPSE_SHEET
         self.cancel_b.setText(E["stop"] if on else E["cancel"]); self.ok_b.setEnabled(not on)
+        self.kind_b["model"].setEnabled(not on)               # no leaving while a clip is being made
         for w in [self.sides, self.orbit, self.mark, self.turns] + [b for row in self.seg.values() for b in row.values()]:
             w.setEnabled(not on and (w is not self.seg["format"]["mp4"] or "mp4" in self.formats))
 
@@ -186,7 +230,8 @@ class TimelapseSheet(QFrame):
         super().keyPressEvent(e)
 
     def _place(self):
-        p = self.parentWidget(); w = min(WIDTH, max(340, p.width() - 24)); h = min(max(HEIGHT,self.layout().sizeHint().height()), max(360, p.height() - 24))
+        p = self.parentWidget(); wide = p.width() - 24 >= WIDE; self.side.setVisible(wide)      # a narrow window keeps the choices and drops the sketch
+        w = WIDE if wide else min(WIDTH, max(340, p.width() - 24)); h = min(HEIGHT, max(360, p.height() - 24))
         self.setFixedSize(w, h); self.move((p.width() - w) // 2, max(10, (p.height() - h) // 2))
         self.scrim.setGeometry(p.rect())
 

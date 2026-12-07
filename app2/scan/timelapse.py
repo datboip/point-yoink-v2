@@ -444,6 +444,35 @@ def draw_label(img, text, h):
     cv2.putText(img, text, (m, m + int(22 * s)), cv2.FONT_HERSHEY_SIMPLEX, 0.7 * s, (200, 208, 220), max(1, int(2 * s)), cv2.LINE_AA)
 
 
+def frame_sketch(picture=None, layout="model", watermark=True, label="", height=360):
+    """A sketch of one frame for the Export scan timelapse window (2026-12-03: "improve this ui with like a preview"): the
+    project's own picture where the model goes, a labeled box where the camera picture goes, the real mark and side label
+    where the clip puts them. Not a frame of the clip: making one means reading the whole scan. -> PIL image (16:9)."""
+    from PIL import Image, ImageDraw, ImageFont
+    w, h = frame_size(height); pw = w // 2 if layout == "camera+model" else w
+    img = Image.new("RGB", (w, h), BACKGROUND); dr = ImageDraw.Draw(img)
+    font = None
+    for f in FONTS:
+        if os.path.exists(f):
+            try: font = ImageFont.truetype(f, max(10, h // 22)); break
+            except OSError: pass
+    if font is None: font = ImageFont.load_default()
+    def words(text, x0, x1):
+        tb = dr.textbbox((0, 0), text, font=font); dr.text(((x0 + x1 - tb[2]) // 2, (h - tb[3]) // 2), text, font=font, fill=(120, 132, 148))
+    try:
+        with Image.open(picture) as src: pic = src.convert("RGB")
+        k = min(pw / pic.width, h / pic.height) * .9; pic = pic.resize((max(1, int(pic.width * k)), max(1, int(pic.height * k))), Image.LANCZOS)
+        dr.rectangle([w - pw, 0, w, h], fill=pic.getpixel((0, 0)))               # the picture's own background, so no box shows around it
+        img.paste(pic, (w - pw + (pw - pic.width) // 2, (h - pic.height) // 2))
+    except (OSError, ValueError, TypeError, AttributeError): words("Model", w - pw, w)
+    if layout == "camera+model":
+        dr.rectangle([0, 0, w - pw - 1, h], fill=(22, 26, 32)); words("Camera picture", 0, w - pw)
+    out = np.array(img)
+    if label: draw_label(out, label, h)
+    if watermark: Watermark(w, h).apply(out)
+    return Image.fromarray(out)
+
+
 # --------------------------------------------------------------------------------------------------- encoding
 class Encoder:
     """Frames in (HxWx3 uint8) as they are drawn, a file out. MP4: ffmpeg libx264, yuv420p, crf 20. GIF: ffmpeg's

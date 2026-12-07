@@ -190,7 +190,7 @@ class WayCard(QFrame):
         v = QVBoxLayout(); v.setSpacing(2)
         t = QLabel(title); t.setStyleSheet('font-size:15px; font-weight:600;'); v.addWidget(t)
         d = QLabel(no_widow(sub)); d.setObjectName('ImportHint'); d.setWordWrap(True); v.addWidget(d)
-        v.addSpacing(6)
+        v.addSpacing(3)
         row = QHBoxLayout(); row.setSpacing(6)                  # status: the dot in its own gutter, the words beside it
         self.dot = QLabel('\u25cf'); self.dot.setFixedWidth(14); self.dot.setAlignment(Qt.AlignTop | Qt.AlignHCenter); row.addWidget(self.dot, 0, Qt.AlignTop)
         self.state = QLabel(''); self.state.setWordWrap(True); self.state.setAlignment(Qt.AlignTop | Qt.AlignLeft); self.state.setStyleSheet('font-size:12px;')
@@ -200,7 +200,7 @@ class WayCard(QFrame):
         # Keep the title, two subtitle lines and two status lines readable.
         # The containing connection panel scrolls when these need more room.
         self.setMinimumHeight(20 + t.sizeHint().height() + 2 * d.fontMetrics().lineSpacing()
-                              + self.state.minimumHeight() + 12)
+                              + self.state.minimumHeight() + 9)
 
     def setChecked(self, on):
         self._on = on
@@ -275,7 +275,10 @@ class DeviceProjects(QFrame):
         self.connection_scroll.setStyleSheet('QScrollArea {border:none; background:transparent;}')
         body = QWidget(); body.setObjectName('ImportConnectionBody'); body.setStyleSheet('#ImportConnectionBody {background:transparent;}')
         self.connection_scroll.setWidget(body); connection_layout.addWidget(self.connection_scroll)
-        left = QVBoxLayout(body); left.setContentsMargins(18, 18, 18, 18); left.setSpacing(12)
+        # Packed a little tighter (it needed 646 px, now about 600): at an everyday window size the card overflowed by a few
+        # pixels and grew a scroll bar for that (2026-12-03: "if we just squish it we dont need scroll bar?"). The bar is
+        # still there for a window too short to show it all.
+        left = QVBoxLayout(body); left.setContentsMargins(18, 14, 18, 12); left.setSpacing(9)
         left.setSizeConstraint(QLayout.SetMinimumSize)
         eyebrow = QLabel('STEP 1 · CONNECT SCANNER'); eyebrow.setObjectName('ImportEyebrow'); left.addWidget(eyebrow)
         # two plain choices instead of a dropdown and a paragraph; the (hidden) combo still carries which one is picked
@@ -354,9 +357,9 @@ class DeviceProjects(QFrame):
             if self.files.columnWidth(col) < need: self.files.setColumnWidth(col, need)
         self.files.setStyleSheet('QHeaderView::section {border:none; border-right:1px solid #3a414b; padding-left:8px; padding-right:18px;}'   # room for the sort arrow
                                  'QHeaderView::section:hover {background:#2f3640;}'
-                                 'QScrollBar:vertical {background:#14191f; width:10px; margin:0; border:none;}'
-                                 'QScrollBar::handle:vertical {background:#4a525d; border-radius:3px; min-height:30px; margin:2px;}'
-                                 'QScrollBar::handle:vertical:hover {background:#5b6470;}'
+                                 'QScrollBar:vertical {background:#14191f; width:14px; margin:0; border:none;}'
+                                 'QScrollBar::handle:vertical {background:#4b5663; border-radius:3px; min-height:30px; margin:2px 3px;}'
+                                 'QScrollBar::handle:vertical:hover {background:#5b6673;}'
                                  'QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height:0;}'
                                  'QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {background:none;}'
                                  )
@@ -374,13 +377,20 @@ class DeviceProjects(QFrame):
         self.caps = CapList()
         self.caps.setIconSize(QSize(CAP_W, CAP_H)); self.caps.setWordWrap(True)
         self.caps.setStyleSheet('QListWidget {background:#14191f; border:1px solid #36414f; border-radius:6px;} QListWidget::item {background:transparent; border:none;}'
-                                'QScrollBar:vertical {background:#14191f; width:10px; margin:0; border:none;} QScrollBar::handle:vertical {background:#4a525d; border-radius:3px; min-height:30px; margin:2px;}'
-                                'QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height:0;}')
+                                'QScrollBar:vertical {background:#14191f; width:14px; margin:0; border:none;} QScrollBar::handle:vertical {background:#4b5663; border-radius:3px; min-height:30px; margin:2px 3px;}'
+                                'QScrollBar::handle:vertical:hover {background:#5b6673;}'
+                                'QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height:0;} QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {background:none;}')
         self.caps_look = self.caps.look
         self.caps.itemClicked.connect(self._cap_clicked); self._cap_data = {}
         self.caps_bar = QWidget(); cb2 = QHBoxLayout(self.caps_bar); cb2.setContentsMargins(0, 0, 0, 0); cb2.setSpacing(8)
         self.caps_dest = ElidedLabel(); self.caps_change = QPushButton('Change folder'); self.caps_change.clicked.connect(self.pick_caps_dir)
-        cb2.addWidget(QLabel('Saves to')); cb2.addWidget(self.caps_dest, 1); cb2.addWidget(self.caps_change); self.caps_bar.hide()
+        # The same look as SAVE TO in Step 1 (2026-12-03: "make screenshot and screen recording save to look a bit more like the
+        # import from scanner one"): the small heading, the folder in a box with its icon and ~ for home, the button beside it.
+        caps_title = QLabel('SAVE TO'); caps_title.setObjectName('ImportEyebrow'); cb2.addWidget(caps_title)
+        caps_box = QFrame(); caps_box.setObjectName('ImportDest'); caps_box.setStyleSheet('QFrame#ImportDest {border:1px solid #3a414b; border-radius:8px; background:#1a1e24;}')
+        cr = QHBoxLayout(caps_box); cr.setContentsMargins(10, 6, 6, 6); cr.setSpacing(8)
+        ci = QLabel(); ci.setPixmap(icon('projects').pixmap(20, 20)); cr.addWidget(ci); cr.addWidget(self.caps_dest, 1)
+        caps_box.setFixedWidth(360); cb2.addWidget(caps_box); cb2.addWidget(self.caps_change); cb2.addStretch(1); self.caps_bar.hide()
         right.addWidget(self.caps_bar)
         self.caps.itemChanged.connect(self.update_selection); self.caps.hide(); right.addWidget(self.caps, 1)
         self._capsListed.connect(self._caps_ready); self._capThumb.connect(self._cap_thumb)
@@ -598,7 +608,8 @@ class DeviceProjects(QFrame):
     def _kind(self): return ('screenshots', 'recordings')[self.tabs.currentIndex() - 1]
 
     def _show_caps_dest(self):
-        d = capture_dir(self._kind()); self.caps_dest.setText(d); self.caps_dest.setToolTip(d + '\nChange it here, or for all of them in File > Preferences.')
+        d = capture_dir(self._kind()); home = str(Path.home())
+        self.caps_dest.setText(d.replace(home, '~', 1) if d.startswith(home) else d); self.caps_dest.setToolTip(d + '\nChange it here, or for all of them in File > Preferences.')
 
     def pick_caps_dir(self):
         d = QFileDialog.getExistingDirectory(self, 'Save %s to' % self._kind(), capture_dir(self._kind()))

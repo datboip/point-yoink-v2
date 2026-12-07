@@ -97,7 +97,7 @@ MODES = [   # (icon, answer, what it means): the ways a scanner meets the PC (Re
     ("screen", "PC mode, picked on its screen", "Scanners with their own screen (like MIRACO): PC mode sends live pictures to the PC."),
     ("folder", "USB file transfer", "A scanner with a screen sharing its saved scans, the way a phone does. No live pictures."),
     ("wifi", "Wi-Fi", "No cable. This test needs USB: if the scanner has a USB port for data, plug it in with a cable."),
-    ("help", "Not sure", "That is fine. This test finds out what it can by itself."),
+    ("help", "Not sure", "That is fine: the test works it out."),
 ]
 ICONS = {   # simple line icons, 24x24
     "timer": '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/>',
@@ -205,7 +205,7 @@ def guess_mode(dev, n_pictures, files):
     return None
 
 
-NEXT_STEPS = [("camera", "Pictures", "checked by itself, about 15 seconds"), ("button", "Button", "press it once"),
+NEXT_STEPS = [("camera", "Pictures", "checked by itself, in about 15 s"), ("button", "Button", "press it once"),
               ("list", "A few questions", "skip what you don't know"), ("doc", "Report", "save it and send it to us")]
 TIPS = ["Put the scanner on a table, pointing at something with detail, like a shelf or a box. Not at people.",
         "Close other apps that use the scanner first, like RevoScan or a camera app.",
@@ -222,6 +222,7 @@ def next_steps():
         if n: a = QLabel("\u2192"); a.setStyleSheet("font-size:16px;color:%s;background:transparent" % T["ink3"]); row.addWidget(a)
         ic = QLabel(); ic.setPixmap(icon_pix(icon, 26, T["accent"])); ic.setStyleSheet("background:transparent"); row.addWidget(ic)
         t = QLabel("<b>%s</b><br><span style='color:%s;font-size:12px'>%s</span>" % (title, T["ink2"], info)); t.setStyleSheet("font-size:14px;background:transparent")
+        t.setWordWrap(True)                  # the small line wraps instead of being cut ("checked by itself, abo", 2.0.8)
         row.addWidget(t, 1)
     v.addWidget(strip); v.addSpacing(4); box.strip = (q, strip)
     tips = QWidget(); tv = QVBoxLayout(tips); tv.setContentsMargins(18, 0, 0, 0); tv.setSpacing(4)
@@ -976,6 +977,9 @@ class Pager(QWidget):
         if key == "port" and self.dlg.pick:
             sp = {"480": "USB 2", "5000": "USB 3", "10000": "USB 3", "12": "USB 1"}.get(self.dlg.pick["speed"], "?")
             self.help.setText("This PC sees it running at %s speed." % sp)
+        fw = (getattr(self.dlg, "det", None) or {}).get("firmware")
+        if key == "firmware" and fw:                                         # read from the scanner: the owner only adds what the PC cannot see
+            self.help.setText("The scanner reports camera firmware %s by itself, and that goes in the report. Add the version its own app or screen shows, if you know it." % fw.split("|")[0])
         self.next_b.setVisible(kind != "choice")
         if kind in ("text", "long"):
             w = QLineEdit(old or "") if kind == "text" else QPlainTextEdit(old or "")
@@ -1723,7 +1727,9 @@ class Guided(QWidget):
         self.found_types.setStyleSheet("color:%(ink)s;background:%(raised)s;border:1px solid %(line)s;border-radius:11px;padding:2px 10px;font-size:12px" % T)
         self.ports_b = QPushButton("Test USB ports"); self.ports_b.setCursor(Qt.PointingHandCursor); self.ports_b.setStyleSheet(self.mode_change.styleSheet())
         self.ports_b.clicked.connect(self.dlg.port_check)
-        chips.addWidget(self.found_types); chips.addWidget(self.mode_change); chips.addWidget(self.ports_b); chips.addStretch(1); fv.addLayout(chips)
+        self.found_fw = QLabel(); self.found_fw.setStyleSheet(self.found_types.styleSheet()); self.found_fw.hide()      # the firmware the scanner itself reports (2026-12-03: "i dont see where version is")
+        self.found_fw.setToolTip("Read from the scanner's camera. It goes in the report.")
+        chips.addWidget(self.found_types); chips.addWidget(self.found_fw); chips.addWidget(self.mode_change); chips.addWidget(self.ports_b); chips.addStretch(1); fv.addLayout(chips)
         self.found_warn = QLabel(); self.found_warn.setWordWrap(True); self.found_warn.setStyleSheet("font-size:13px;color:%s" % T["ink2"]); fv.addWidget(self.found_warn)
         fv.addSpacing(6); nq = QLabel("What is the name of this scanner?"); nq.setStyleSheet("font-size:15px;font-weight:600"); fv.addWidget(nq)
         fv.addWidget(self.model)
@@ -1937,6 +1943,8 @@ class Guided(QWidget):
                 self.mode_change.setText("%s %s  \u00b7  change" % ("\u2714" if self.dlg.answers.get("mode") else "?", short))
                 self.found_name.setText("%s %s" % (found["maker"], found["name"]))
                 self.found_types.setText("%d camera view%s to try" % (len(self.items), "" if len(self.items) == 1 else "s"))
+                fw = ((getattr(self.dlg, "det", None) or {}).get("firmware") or "").split("|")[0]
+                self.found_fw.setText("Camera firmware %s" % fw); self.found_fw.setVisible(bool(fw))
                 self.found_warn.setText(warn[4:]); self.found_warn.setVisible(bool(warn)); self.found.show()
                 self.next.setText("Start picture test  \u2192" if self.items else "Next")
             else: self.found.hide()
@@ -1977,8 +1985,12 @@ class ScannerTest(QDialog):
                             "QPlainTextEdit {background:%(well)s;color:%(ink)s;border:1px solid %(line)s;border-radius:8px;}"
                             "QLineEdit, QSpinBox {background:%(well)s;color:%(ink)s;border:1px solid %(line)s;border-radius:6px;padding:5px 8px;}"
                             "QLineEdit:focus, QSpinBox:focus {border-color:%(accent)s;}"
-                            "QScrollBar:vertical {background:transparent;width:10px;margin:0;} QScrollBar::handle:vertical {background:%(raised_hi)s;border-radius:5px;min-height:30px;}"
-                            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height:0;} QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {background:none;}"
+                            # the app's one scroll bar (theme.SCROLLBAR_QSS): this window had its own, darker and rounder
+                            "QScrollBar:vertical {background:transparent;width:14px;margin:2px 4px;border:none;} QScrollBar::handle:vertical {background:#4b5663;border-radius:3px;min-height:30px;}"
+                            "QScrollBar::handle:vertical:hover {background:#5b6673;}"
+                            "QScrollBar:horizontal {background:transparent;height:14px;margin:4px 2px;border:none;} QScrollBar::handle:horizontal {background:#4b5663;border-radius:3px;min-width:30px;}"
+                            "QScrollBar::handle:horizontal:hover {background:#5b6673;}"
+                            "QScrollBar::add-line, QScrollBar::sub-line {height:0;width:0;} QScrollBar::add-page, QScrollBar::sub-page {background:transparent;}"
                             "QSpinBox {padding-right:22px;} QSpinBox::up-button, QSpinBox::down-button {subcontrol-origin:border;width:20px;background:%(raised)s;border-left:1px solid %(line)s;}"
                             "QSpinBox::up-button {subcontrol-position:top right;border-top-right-radius:6px;} QSpinBox::down-button {subcontrol-position:bottom right;border-bottom-right-radius:6px;}"
                             "QSpinBox::up-button:hover, QSpinBox::down-button:hover {background:%(raised_hi)s;}"

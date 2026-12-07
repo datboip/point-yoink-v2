@@ -25,8 +25,18 @@ from seeded_sample import sample
 import support
 
 R = o3d.pipelines.registration
-VERSION = 3                                     # bump when the fitting changes, so old cached fits are not reused
+VERSION = 4                                     # bump when the fitting changes, so old cached fits are not reused
 SAME_POSE_MM = 2.0                              # the table dots' placement this close to the winner: the part stayed put
+# Thin sheet parts (2026-12-04, "3 wheel dolly", 2 mm stamped steel: "its missing the middle it removed it"). Side 1 saw
+# the top face and side 2 the bottom face; ICP pairs each point with the nearest one whichever way it faces, so it laid
+# the bottom face ON the top face (0.2 mm apart). Fusion then saw one surface from both directions, the two cancelled,
+# and the plate came out as shreds that Isolation removed. When that many matched points face each other, the fit is
+# finished on clouds pushed FACE_OUT mm along their normals: faces that look the same way stay where they were relative
+# to each other, opposite faces of a wall move 2 x FACE_OUT apart and can no longer pair. A solid part never gets here.
+OPPOSED = 0.25                                  # share of matched points whose partner faces the other way: a pressed-flat wall (the dolly 0.61; six solid or plastic parts 0.00 to 0.11)
+FACE_OUT = 5.0                                  # mm
+FACED_MIN_FIT = 0.10                            # the same-facing overlap must carry the fit (a flat sheet seen top-only and bottom-only has none)
+FACED_MAX_MM, FACED_MAX_DEG = 6.0, 3.0          # it finishes a fit, it does not find a new one
 
 
 def emit(stage, **kw): print("STAGE %s %s" % (stage, json.dumps(kw)), flush=True)
@@ -51,7 +61,34 @@ def refine(base, mov, T0, max_dist):
     res2 = R.registration_icp(mov["B"], base["B"], max(base["voxel"] * 1.5, 1.0), T, R.TransformationEstimationPointToPlane(),
                               R.ICPConvergenceCriteria(max_iteration=15))
     if res2.fitness > 0.2: T = np.asarray(res2.transformation); f, e = float(res2.fitness), float(res2.inlier_rmse)
+    T, _thin = faced(base, mov, T)                 # f and e stay the overlap of the fit it started from: what place_sides scores
     return T, f, e
+
+
+def opposed(base, mov, T, reach=1.0):
+    """Share of the moving side's points that, within reach mm of the base side, sit on a point facing the other way."""
+    from scipy.spatial import cKDTree
+    Rm = T[:3, :3]; P = np.asarray(mov["B"].points) @ Rm.T + T[:3, 3]; N = np.asarray(mov["B"].normals) @ Rm.T
+    d, j = cKDTree(np.asarray(base["B"].points)).query(P, distance_upper_bound=reach); hit = np.isfinite(d)
+    if hit.sum() < 100: return 0.0
+    return float((((N[hit] * np.asarray(base["B"].normals)[j[hit]]).sum(1)) < -0.5).mean())
+
+
+def _out(pc, d):
+    q = o3d.geometry.PointCloud(); q.points = o3d.utility.Vector3dVector(np.asarray(pc.points) + d * np.asarray(pc.normals)); q.normals = pc.normals
+    return q
+
+
+def faced(base, mov, T):
+    """Finish a fit that pressed a thin wall flat (see OPPOSED). Returns (4x4, True) when it took over, else (T, False)."""
+    if opposed(base, mov, T) < OPPOSED: return T, False
+    est = R.TransformationEstimationPointToPlane()
+    r = R.registration_icp(_out(mov["C"], FACE_OUT), _out(base["C"], FACE_OUT), 4.0, T, est, R.ICPConvergenceCriteria(max_iteration=40))
+    r2 = R.registration_icp(_out(mov["B"], FACE_OUT), _out(base["B"], FACE_OUT), 1.5, np.asarray(r.transformation), est, R.ICPConvergenceCriteria(max_iteration=30))
+    T2 = np.asarray(r2.transformation); dT = np.linalg.inv(T) @ T2
+    deg = float(np.degrees(np.arccos(np.clip((np.trace(dT[:3, :3]) - 1) / 2, -1, 1))))
+    if r2.fitness < FACED_MIN_FIT or np.linalg.norm(dT[:3, 3]) > FACED_MAX_MM or deg > FACED_MAX_DEG: return T, False
+    return T2, True
 
 
 def ransac(base, mov):

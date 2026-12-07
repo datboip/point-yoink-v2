@@ -87,24 +87,24 @@ class Driver(QObject):
         """The text of the closest label above or to the left of w in the same parent."""
         best, bd = "", 1e9
         for l in (w.parentWidget().findChildren(QLabel) if w.parentWidget() else []):
-            if l is w or not l.text() or not l.isVisible(): continue
+            if l is w or not QLabel.text(l) or not l.isVisible(): continue
             a, b = l.mapTo(QWidget.window(w), QPoint(0, 0)), w.mapTo(QWidget.window(w), QPoint(0, 0))
             if a.y() <= b.y() + 4 and a.x() <= b.x() + 4:
                 d = abs(b.y() - a.y()) * 3 + abs(b.x() - a.x())
-                if d < bd: best, bd = l.text()[:60], d
+                if d < bd: best, bd = QLabel.text(l)[:60], d
         return best
 
     def _controls(self):
         out = []
         for w in self._visible():
             origin = w.mapTo(QWidget.window(w), QPoint(0, 0)); rect = [origin.x(), origin.y(), w.width(), w.height()]
-            if isinstance(w, QAbstractButton) and (w.text() or w.accessibleName()): out.append((w, "check" if w.isCheckable() else "button", w.text() or w.accessibleName(), w.isChecked() if w.isCheckable() else None, rect, None))
+            if isinstance(w, QAbstractButton) and (QAbstractButton.text(w) or w.accessibleName()): out.append((w, "check" if w.isCheckable() else "button", QAbstractButton.text(w) or w.accessibleName(), w.isChecked() if w.isCheckable() else None, rect, None))
             elif isinstance(w, QTabBar):
                 for i in range(w.count()):
                     r = w.tabRect(i); o = w.mapTo(QWidget.window(w), r.topLeft()); out.append((w, "tab", w.tabText(i), w.currentIndex() == i, [o.x(), o.y(), r.width(), r.height()], i))
             elif isinstance(w, QComboBox): out.append((w, "combo", w.currentText(), None, rect, None))
-            elif isinstance(w, QAbstractSpinBox): out.append((w, "spin", w.text(), None, rect, None))
-            elif isinstance(w, QLineEdit): out.append((w, "edit", w.text() or w.placeholderText(), None, rect, None))
+            elif isinstance(w, QAbstractSpinBox): out.append((w, "spin", QAbstractSpinBox.text(w), None, rect, None))
+            elif isinstance(w, QLineEdit): out.append((w, "edit", QLineEdit.text(w) or w.placeholderText(), None, rect, None))
             elif hasattr(w, "sid") and hasattr(w, "name") and isinstance(getattr(w, "name"), QLabel): out.append((w, "row", w.name.text(), getattr(w, "current", None), rect, None))
         return out
 
@@ -174,8 +174,8 @@ class Driver(QObject):
     def cmd_texts(self, req):
         needle = str(req.get("contains", "")).lower(); seen, rows = set(), []
         for w in self._visible():
-            if isinstance(w, QLabel) and w.text().strip():
-                o = w.mapTo(QWidget.window(w), QPoint(0, 0)); rows.append((o.y(), o.x(), w.text().strip().replace("\n", " ")[:200]))
+            if isinstance(w, QLabel) and QLabel.text(w).strip():
+                o = w.mapTo(QWidget.window(w), QPoint(0, 0)); rows.append((o.y(), o.x(), QLabel.text(w).strip().replace("\n", " ")[:200]))
             elif hasattr(w, "parts") and hasattr(w, "note"):                    # the chips painted over a 3D view
                 o = w.mapTo(QWidget.window(w), QPoint(0, 0)); rows.append((o.y(), o.x(), " | ".join([str(p[0]) for p in w.parts] + ([str(w.note)] if w.note else []) + ([str(w.center)] if getattr(w, "center", None) else []))[:200]))
             elif isinstance(w, QPlainTextEdit) and w.toPlainText().strip():

@@ -3,10 +3,13 @@
 MIRACO changes its USB identity with its mode, so "plugged in but in File Transfer" can be told from "not plugged in";
 the RANGE has one identity and is always ready to scan."""
 import os
+from app2.scan import profiles
 
-VENDOR = "2207"                                     # Rockchip, the MIRACO's board
-MODES = {"0017": "transfer", "0005": "pc", "110c": "pc"}   # File Transfer (MTP) / PC mode (cameras)
-MODELS = {"0017": "miraco", "0005": "miraco", "110c": "range"}   # which scanner each identity belongs to
+# from the scanner profiles (profiles.py): today "2207", {"0017": "transfer", "0005": "pc", "110c": "pc"} and
+# {"0017": "miraco", "0005": "miraco", "110c": "range"}
+VENDOR = profiles.DEFAULT.vendor                    # Rockchip, the MIRACO's board
+MODES = profiles.usb_modes()                        # File Transfer (MTP) / PC mode (cameras)
+MODELS = profiles.usb_models()                      # which scanner each identity belongs to
 TEXT = {
     "transfer": ("Scanner in File Transfer mode",
                  "The scanner is plugged in with File Transfer on. Choose PC mode on the scanner to scan, or use Import to copy its projects."),
@@ -18,7 +21,8 @@ RANGE_READY = ("Scanner starting", "The RANGE is plugged in. Waiting for its cam
 
 wifi_alive = False                                  # set by the motion panel: the scanner is sending motion over Wi-Fi right now
 HUNG = ("Scanner not on USB",
-        "The scanner is on Wi-Fi but its USB side stopped answering, so a new cable will not help. Turn the scanner off and on, then choose PC mode.")
+        # it used to say "its USB side stopped answering, so a new cable will not help": shown with the cable pulled out too (user, 2026-12-07)
+        "The scanner is on Wi-Fi but not on USB. Check that the USB cable is plugged in at both ends. If it is, turn the scanner off and on, then choose PC mode.")
 
 
 def usb_mode(root="/sys/bus/usb/devices"):

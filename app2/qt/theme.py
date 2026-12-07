@@ -217,13 +217,15 @@ QLabel[role="badge-auto"] { color: %(ink2)s; border: 1px solid %(line)s; border-
 QLabel[role="lost"] { color: %(lost)s; }
 QLabel[role="live"] { color: %(kept)s; font-weight: 600; }
 
-QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
-QScrollBar::handle:vertical { background: %(raised_hi)s; border-radius: 3px; min-height: 30px; }
-QScrollBar::handle:vertical:hover { background: %(ink3)s; }
+QScrollBar:vertical { background: transparent; width: 14px; margin: 2px 3px; }   /* an 8 px handle with 3 px of air each side (6 px was thin enough to look off-center, 2026-12-03) */
+/* one look for every scroll bar in every window, kept in SCROLLBAR_QSS below ("check all scroll bars ... unify em all", 2026-12-03) */
+QScrollBar::handle:vertical { background: #4b5663; border-radius: 3px; min-height: 30px; }
+QScrollBar::handle:vertical:hover { background: #5b6673; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
-QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
-QScrollBar::handle:horizontal { background: %(raised_hi)s; border-radius: 3px; min-width: 30px; }
+QScrollBar:horizontal { background: transparent; height: 14px; margin: 3px 2px; }
+QScrollBar::handle:horizontal { background: #4b5663; border-radius: 3px; min-width: 30px; }
+QScrollBar::handle:horizontal:hover { background: #5b6673; }
 
 /* ---- build and log ---- */
 QProgressBar { background: %(well)s; border: 1px solid %(line)s; border-radius: 5px; height: 10px; text-align: center; }
@@ -241,6 +243,18 @@ QLabel[role="stat"] { color: %(ink2)s; }
 #BannerText { font-weight: 600; }
 """ % scan_style
 
+
+# The scroll bar, for a widget that carries its own style sheet (its own rules would otherwise win over the app's and the
+# bar fell back to another gray or to the system's). Same numbers as the QScrollBar rules in the sheet above.
+SCROLL_HANDLE = "#4b5663"; SCROLL_HOVER = "#5b6673"
+SCROLLBAR_QSS = ("QScrollBar:vertical {background: transparent; width: 14px; margin: 2px 3px; border: none;}"
+                 "QScrollBar::handle:vertical {background: #4b5663; border-radius: 3px; min-height: 30px;}"
+                 "QScrollBar::handle:vertical:hover {background: #5b6673;}"
+                 "QScrollBar:horizontal {background: transparent; height: 14px; margin: 3px 2px; border: none;}"
+                 "QScrollBar::handle:horizontal {background: #4b5663; border-radius: 3px; min-width: 30px;}"
+                 "QScrollBar::handle:horizontal:hover {background: #5b6673;}"
+                 "QScrollBar::add-line, QScrollBar::sub-line {height: 0; width: 0;}"
+                 "QScrollBar::add-page, QScrollBar::sub-page {background: transparent;}")
 
 def install(app):
     """Fonts and the style sheet for the whole app. Call once, before any window is shown; a second call is a no-op

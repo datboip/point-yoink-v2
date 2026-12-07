@@ -154,3 +154,124 @@ def test_missing_gpu_data_is_unavailable_and_not_zero(app):
     assert 'unavailable' in panel.current.text() and '0.0%' not in panel.current.text()
     assert 'no build samples' in panel.average.text()
     panel.close()
+
+
+def test_details_window_is_drawn_with_the_apps_own_parts(app):
+    """2026-12-04: "its a bit diff from what we normally got": app colors, a number beside each slider, an empty table
+    hidden, Save as the main button beside Close, and a Scanner window whose text stays together at the top."""
+    from app2.qt.resource_panel import ResourcePanel
+    from app2.qt.theme import T
+    sm=NS(last={'gpu':5},samples=[],build_usage=NS(average={}))
+    panel=ResourcePanel('GPU',sampler=sm);panel.show();app.processEvents()
+    try:
+        assert T['accent'] in panel.styleSheet() and panel.save.property('kind')=='primary'
+        panel.values['memory'].setValue(3);assert panel.number_labels['memory'].text()=='3 GiB' and panel.value_labels['memory'].text()=='RAM budget'
+        assert panel.fusion_table.isHidden()                                   # no rows: no table
+        assert panel.save.geometry().left()>panel.close_button.geometry().right() and panel.save.geometry().top()==panel.close_button.geometry().top()
+    finally:panel.close()
+    panel=ResourcePanel('SCANNER',sampler=sm);panel.resize(600,900);panel.show();app.processEvents()
+    try:
+        assert panel.windowTitle()=='Scanner details'
+        top=panel.current.mapTo(panel,panel.current.rect().topLeft()).y();low=panel.facts.mapTo(panel,panel.facts.rect().bottomLeft()).y()
+        assert low-top<200                                                     # it was spread over the whole 900
+    finally:panel.close()
+
+
+def test_scanner_details_has_no_lone_tab(app):
+    # one tab by itself looked like a stray button above the title (user, 2026-12-04)
+    from app2.qt.resource_panel import ResourcePanel
+    d=ResourcePanel('SCANNER')
+    assert d.motion_tab is None and not d.tabs.tabBar().isVisibleTo(d)
+    assert 'own tab' not in d.note.text()
+    d.close()
+
+
+def test_scanner_details_says_plugged_in_when_the_tile_does(app, monkeypatch):
+    # the tile said USB while the window said "Scanner not connected" (user, 2026-12-04)
+    from app2.qt import resource_panel as RP
+    from app2.scan import usb_mode as UM
+    monkeypatch.setattr(UM, 'usb_mode', lambda *a: 'pc'); monkeypatch.setattr(UM, 'scanner_model', lambda *a: 'miraco')
+    d=RP.ResourcePanel('SCANNER'); d.refresh_scanner()
+    assert d.current.text()=='MIRACO plugged in over USB, in PC mode' and 'Ready to scan' in d.accounting.text()
+    monkeypatch.setattr(UM, 'usb_mode', lambda *a: None); d.refresh_scanner()
+    assert d.current.text()=='Scanner not connected'
+    d.close()
+
+
+def test_scanner_status_card_and_scan_button(app, monkeypatch):
+    # plugged in but not streaming: what is known as a small table, and one button to the Scan page (user, 2026-12-04)
+    from PySide6.QtWidgets import QWidget
+    from app2.qt import resource_panel as RP
+    from app2.scan import usb_mode as UM
+    monkeypatch.setattr(UM, 'usb_mode', lambda *a: 'pc'); monkeypatch.setattr(UM, 'scanner_model', lambda *a: 'miraco')
+    win=QWidget(); went=[]; win.show_step=went.append
+    d=RP.ResourcePanel('SCANNER',win); d.refresh_scanner()
+    rows=[(n.text(),v.text()) for n,v in d.fact_labels if n.isVisibleTo(d)]
+    assert rows[:3]==[('Scanner','MIRACO'),('Link','USB, PC mode'),('Camera','Off until the Scan page is open')]
+    assert d.open_scan.isVisibleTo(d) and not d.note.isVisibleTo(d)
+    d.open_scan.click(); assert went==[0]
+    monkeypatch.setattr(UM, 'usb_mode', lambda *a: None)
+    d=RP.ResourcePanel('SCANNER',win); d.refresh_scanner()
+    rows=[(n.text(),v.text()) for n,v in d.fact_labels if n.isVisibleTo(d)]
+    assert rows[0]==('Scanner','None found') and 'USB cable' in rows[1][1] and d.open_scan.isVisibleTo(d)      # nothing plugged in: what to do, and the Scan page
+    d.close()
+
+
+def test_scanner_details_follow_a_swapped_scanner(app, monkeypatch):
+    # RANGE out, MIRACO in: the window kept "RANGE on USB, 0.0 frames per second" from the old stream (user, 2026-12-07)
+    from PySide6.QtWidgets import QMainWindow
+    from app2.qt import resource_panel as RP
+    from app2.scan import usb_mode as UM
+    monkeypatch.setattr(UM, 'usb_mode', lambda *a: 'pc'); monkeypatch.setattr(UM, 'scanner_model', lambda *a: 'miraco')
+    words='A MIRACO is plugged in, and this project was made with a RANGE. Start a new project to scan with the MIRACO.'
+    win=QMainWindow(); win.show_step=lambda i: None
+    win.session=NS(source=NS(running=True, kind='range', label='RANGE on USB', seq=5, present=lambda: False, gone_text=lambda: words))
+    d=RP.ResourcePanel('SCANNER', win); d.refresh_scanner()
+    assert d.current.text()=='MIRACO plugged in over USB, in PC mode' and d.accounting.text()==words
+    assert 'RANGE on USB' not in ' '.join(l.text() for l in d.facts.findChildren(type(d.current)))
+    win.session.source.present=lambda: True; d.refresh_scanner()
+    assert 'RANGE on USB' in d.current.text()
+    d.close(); win.close()
+
+
+def test_open_the_scan_page_starts_a_scan_when_no_project_is_open(app):
+    # "open scan page loads to a dead page" (user, 2026-12-07): no session, so black cameras and no Start button
+    from PySide6.QtWidgets import QMainWindow
+    from app2.qt import resource_panel as RP
+    for session, imported, want in ((None, None, ['start', 'step 0']), (object(), None, ['step 0']), (None, 'x.rvproj', ['step 0'])):
+        calls=[]; win=QMainWindow(); win.session=session; win.imported_project=imported
+        win.start_session=lambda **k: calls.append('start'); win.show_step=lambda i: calls.append('step %d' % i)
+        d=RP.ResourcePanel('SCANNER', win); d.go_scan(); assert calls==want, (session, imported, calls)
+        win.close()
+
+
+def test_quick_clicks_on_raw_numbers_make_one_resize(app, monkeypatch):
+    # every toggle queued its own measure-and-resize: a run of quick clicks left the app answering nothing (user, 2026-12-07)
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QWidget
+    from app2.qt import resource_panel as RP
+    d=RP.ResourcePanel('SCANNER'); queued=[]
+    d.tabs=NS(currentWidget=lambda: object()); d.body_scroll=object(); d.motion_tab=QWidget()
+    monkeypatch.setattr(QTimer, 'singleShot', staticmethod(lambda ms, fn: queued.append(fn)))
+    for _ in range(12): d.motion_resized()
+    assert len(queued)==1
+    d.motion_tab=None; queued[0](); d.motion_tab=QWidget(); d.motion_resized(); assert len(queued)==2      # after it ran, the next click queues again
+    d.tabs=None; d.motion_tab=None; d.close()
+
+
+def test_closing_the_scanner_window_gives_the_motion_page_back_cleanly(app):
+    # The scroll area kept owning and watching the page after the window closed: a crash in Qt's text layout, seen as
+    # "froze" (core dumps of 2026-12-04 and 2026-12-07). After a close, and after the window is destroyed, the page lives.
+    import gc, shiboken6
+    from PySide6.QtWidgets import QMainWindow, QLabel, QVBoxLayout, QWidget
+    from app2.qt import resource_panel as RP
+    win=QMainWindow(); page=QWidget(win); lay=QVBoxLayout(page); words=QLabel('wrapped words '*30); words.setWordWrap(True); lay.addWidget(words)
+    win.motion_panel=page
+    for _ in range(3):                                   # opened and closed a few times, as in use
+        d=RP.ResourcePanel('SCANNER', win); scroll=d.motion_scroll; assert scroll.widget() is page
+        d.show(); app.processEvents(); d.close(); app.processEvents()
+        assert scroll.widget() is None and page.parent() is win
+        d.deleteLater(); del d, scroll; gc.collect(); app.processEvents(); app.processEvents()
+        assert shiboken6.isValid(page) and shiboken6.isValid(words)
+        page.resize(300 + _, 200); page.show(); app.processEvents(); assert words.heightForWidth(200) > 0; page.hide()
+    win.close()

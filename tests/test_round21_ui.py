@@ -144,7 +144,7 @@ def test_gpu_build_controls_follow_known_cuda_capability(app,monkeypatch,capabil
         assert panel.values['gpu'].isHidden() is (capability is False)
         assert panel.value_labels['gpu'].isHidden() is (capability is False)
         if capability is False:assert panel.gpu_note.text()=='Builds run on the CPU.'
-        else:assert 'Standard GPU side budget' in panel.gpu_note.text()
+        else:assert 'A GPU job is planned' in panel.gpu_note.text()
     finally:panel.close()
 
 
@@ -163,7 +163,7 @@ def test_edit_blank_edge_handle_replaced_by_left_options_toggle(app):
             assert edit.title.fontMetrics().horizontalAdvance(title)<=edit.title.width()
         edit.options_button.click();app.processEvents();assert build.right.isVisible()
         edit.options_button.click();assert not build.right.isVisible()
-        assert build.scroll.verticalScrollBarPolicy()==Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        assert build.scroll.verticalScrollBarPolicy()==Qt.ScrollBarPolicy.ScrollBarAlwaysOn      # always there since 2.0.8, so the cards do not shift when it appears
     finally:edit.detach();build.shutdown();build.close();window.close()
 
 

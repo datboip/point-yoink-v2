@@ -135,10 +135,29 @@ class BuildKeysSheet(KeysSheet):
         if t is not None: t.setText("Keys on the Build step")
 
 
+
+def _corner_view():
+    """World -> camera rotation for a camera above the front right corner, as the nav cube names the sides: z up, Front is
+    the -y face and Right the -x face (seen on the cube itself: from +x it reads Left)."""
+    back = np.array([-1., -1., .8]); back /= np.linalg.norm(back)            # from the part towards the camera
+    right = np.cross([0., 0., 1.], back); right /= np.linalg.norm(right); up = np.cross(back, right)
+    return np.array([right, up, back])
+
+
+HOME_CORNER = _corner_view()
+ASK_FIRST_BUILD_S = 180        # a whole build shorter than this starts right away, without the all-or-one-side question
+
+
+# The right panel's scroll bar sits in the middle of the space between the cards and the window's edge: 7 px before its
+# handle and 7 after (2026-12-03: "spacing for scroll bar still not right"). 14 = the bar: an 8 px handle with 3 of air on each side.
+RIGHT_AIR = 4; RIGHT_EDGE = 4; RIGHT_GUTTER = 14 + RIGHT_AIR
+
+
 class BuildStepPage(QWidget):
     timelapse_requested = Signal()
     coverage_result = Signal(object)
     closed_counted = Signal(object)     # (key, open edges) from the open-edges thread, for the Export sheet
+    export_drawn = Signal(object)       # (key, {"text", "png"}) from the thread that draws the model as Export writes it
     project_sized = Signal(str, object) # (project path, bytes) from the disk-usage thread, for the info block
     message = Signal(str, str)          # (text, level) of every notice: the shell shows it on the page the user is on
     status_changed = Signal()           # a new engine status (the shell's Export turns on when a built model is there)
@@ -162,10 +181,11 @@ class BuildStepPage(QWidget):
         self.side_note_shown = False; self.busy_call = None; self.pending_view = None; self.before_kind = "tool"; self.change_baseline = None
         self.colour_mode = {}; self.platter_cut = None; self.platter_share = 0.0; self._cut_msg_on = False
         self.want_built = False; self.published = None      # show_built(): open on the model; model.ply when Meshed is not built
+        self._opening = None                                # a project is opening: {"name", "hold"} (see begin_opening)
         self._ended = False; self._export_after_status = False
         self.ask_save = self._ask_save                              # Export STL's file dialog (a test puts its own)
         self.setStyleSheet(EXTRA_QSS); self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        outer = QHBoxLayout(self); outer.setContentsMargins(14, 12, 14, 12); outer.setSpacing(14)
+        outer = QHBoxLayout(self); outer.setContentsMargins(14, 12, RIGHT_EDGE, 12); outer.setSpacing(0)      # the gaps are set where the columns are added
         # ---- left
         self.left = QWidget(); lv = QVBoxLayout(self.left); lv.setContentsMargins(0, 0, 0, 0); lv.setSpacing(8)
         self.info = InfoBlock(); self.stages = StageList(); self.pager = Pager()
@@ -178,12 +198,13 @@ class BuildStepPage(QWidget):
         self.check = CheckList(); self.check.go.connect(self._check_go); self._announce_check = False
         self.check.act.connect(self._check_act)
         self.check.thumb_for = lambda sid: os.path.join(self.host_root or "", "data", sid, "thumb_model.png") if self.host_root else None
-        inset = self.rail_row.bar.width()                         # the buttons under the lists line up with the boxes, not the scroll bars' gutter
+        inset = self.rail_row.gutter                         # the buttons under the lists line up with the boxes, not the scroll bars' gutter
         cw = QVBoxLayout(); cw.setContentsMargins(0, 0, inset, 0); cw.addWidget(self.pager)      # the card keeps the full width: its scroll bar uses the gutter
         lv.addWidget(self.info); lv.addWidget(self.rail_row, 1); lv.addWidget(self.check); lv.addLayout(cw)       # the rail scrolls up and down when it is taller than the window
-        outer.addWidget(self.left)
+        from app2.qt.widgets import GUTTER_GAP
+        outer.addWidget(self.left); outer.addSpacing(GUTTER_GAP)           # as much after the rail's handle as before it: 5 + the bar's own 2 on each side (it was 7 and 9)
         # ---- centre
-        self.vp = BuildViewPanel(gl); outer.addWidget(self.vp, 1)
+        self.vp = BuildViewPanel(gl); outer.addWidget(self.vp, 1); outer.addSpacing(14)
         self.vp.card.words = lambda nid: self._what(nid)[0]          # the log says "Side 1: Cut base", not "Side 1 platter"
         # ---- right
         self.right = QWidget(); rv = QVBoxLayout(self.right); rv.setContentsMargins(0, 0, 0, 0); rv.setSpacing(8)
@@ -193,11 +214,13 @@ class BuildStepPage(QWidget):
         from pathlib import Path
         self.onetap.setIcon(QIcon(str(Path(__file__).with_name("assets") / "yoink-arrow.svg")))
         self.onetap.setIconSize(QSize(30, 24)); self.onetap.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        rv.addWidget(self.onetap)
+        # the button and the note end where the cards end, not over the scroll bar's lane (2026-12-03: the bar hugged the cards
+        # with all the air on its other side, under the button's corner)
+        ow = QVBoxLayout(); ow.setContentsMargins(0, 0, RIGHT_GUTTER, 0); ow.setSpacing(8); ow.addWidget(self.onetap); rv.addLayout(ow)
         self.off_note = QLabel(""); self.off_note.setWordWrap(True); self.off_note.setProperty("role", "hint"); self.off_note.hide()
-        self.off_note.setObjectName("ToolsOffNote"); rv.addWidget(self.off_note)
+        self.off_note.setObjectName("ToolsOffNote"); ow.addWidget(self.off_note)
         self.scroll = QScrollArea(); self.scroll.setWidgetResizable(True); self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        inner = QWidget(); iv = QVBoxLayout(inner); iv.setContentsMargins(0, 0, 4, 0); iv.setSpacing(8); iv.setAlignment(Qt.AlignmentFlag.AlignTop)
+        inner = QWidget(); iv = QVBoxLayout(inner); iv.setContentsMargins(0, 0, RIGHT_AIR, 0); iv.setSpacing(8); iv.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.panels = CurrentStack(); self.panel = {}
         extra = self._method_chips()
         for sid in ("raw", "side", "fused", "meshed"):
@@ -212,13 +235,17 @@ class BuildStepPage(QWidget):
         self.mesh_alias=QLabel("Same as Fused (As scanned). Pick Watertight for a closed surface.")
         self.mesh_alias.setWordWrap(True);self.mesh_alias.hide();iv.addWidget(self.mesh_alias)
         self.job_state=QLabel("");self.job_state.setWordWrap(True);self.job_state.hide();iv.addWidget(self.job_state)
-        self.coverage_state=QLabel(""); self.coverage_state.setWordWrap(True); self.coverage_state.hide(); iv.addWidget(self.coverage_state)
+        # One line that keeps its room while hidden: it came and went above the panel ("Coverage measured."), and everything
+        # under it moved down and back up each time (2026-12-03: "it gets bigger and smaller").
+        self.coverage_state=QLabel(""); self.coverage_state.setFixedHeight(self.coverage_state.fontMetrics().height()+6)
+        _sp=QSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed); _sp.setRetainSizeWhenHidden(True); self.coverage_state.setSizePolicy(_sp)
+        self.coverage_state.hide(); iv.addWidget(self.coverage_state)
         from PySide6.QtWidgets import QProgressBar
         self.job_progress=QProgressBar();self.job_progress.setRange(0,0);self.job_progress.setTextVisible(False);self.job_progress.hide();iv.addWidget(self.job_progress)
         self._one_shot_jobs={}
         self.panels.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         iv.addWidget(self.panels, 0, Qt.AlignmentFlag.AlignTop); self.applied = AppliedList(); iv.addWidget(self.applied, 1)
-        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded); self.scroll.setWidget(inner)
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn); self.scroll.setWidget(inner)
         # a line under YOLO Yoink while the cards are scrolled: the cut card's edge reads as "more above", not a broken box
         # (user, 2026-11-28)
         self.scroll_edge = QFrame(); self.scroll_edge.setFixedHeight(1); self.scroll_edge.setStyleSheet("background: %s;" % T["line"])
@@ -279,7 +306,7 @@ class BuildStepPage(QWidget):
         self.applied.apply_pending.connect(self._confirm_pending_edits)
         vp = self.vp
         vp.compare_clicked.connect(self.toggle_compare); vp.home_clicked.connect(self.home); vp.home_set_clicked.connect(self.set_home_view); vp.home_reset_clicked.connect(self.reset_home_view); vp.stop_clicked.connect(self.stop)
-        vp.rebuild_clicked.connect(self.rebuild_rest); vp.notice.clicked.connect(lambda: (getattr(self, '_notice_action', None) or (lambda: None))()); vp.pause_clicked.connect(self.pause_build); vp.tool_picked.connect(self.set_tool); vp.through_toggled.connect(self.set_through)
+        vp.rebuild_clicked.connect(self.rebuild_rest); vp.notice.clicked.connect(lambda: (getattr(self, '_notice_action', None) or (lambda: None))()); vp.notice.copy_clicked.connect(self.copy_failure); vp.notice.send_clicked.connect(self.send_report); vp.pause_clicked.connect(self.pause_build); vp.tool_picked.connect(self.set_tool); vp.through_toggled.connect(self.set_through)
         vp.delete_clicked.connect(self.delete_selection); vp.invert_clicked.connect(self.invert); vp.clear_clicked.connect(self.clear_selection)
         vp.before_picked.connect(self.pick_before); vp.before_version_picked.connect(self.compare_version); vp.colour_picked.connect(self.pick_colour)
         if gl:
@@ -361,14 +388,71 @@ class BuildStepPage(QWidget):
         self._reset_orientation_prompt()
         self._clear_compare_change()
         self.session = session; self.state = None; self.prog = None; self.run_mine = None; self._ended = False
-        self._export_after_status = False; self.close_onetap(); self.close_export()
+        self._export_after_status = False; self.close_onetap(); self.close_export(); BuildStepPage._close_first_build(self)
         self.log.clear(); self.result.clear(); self._update_log_button()
         self.want_built = False; self.published = None
         self._spots = {}; self._spots_built = set(); self._cspots = {"fused": [], "meshed": []}; self._orient_spots = []
-        self._drop_host(); self.snap = None; self._refresh_all()
+        self._drop_host(); self.snap = None
+        BuildStepPage._clear_view(self)                     # the last project's model never stays under the new one's name
+        self._refresh_all()
+        if session is None: BuildStepPage._end_opening(self)
+        elif getattr(self, "_opening", None): self._opening.pop("hold", None); self._opening_step(W.VIEW["opening_reading"])
+
+    def _clear_view(self):
+        """Nothing in the view, and no picture on its way to it (a test's stand-in page may have no view at all)."""
+        self.view_id = getattr(self, "view_id", 0) + 1; self.pending_view = None; self.shown = {}
+        vp = getattr(self, "vp", None)
+        if vp is None: return
+        try:
+            if self.gl: vp.view.clear()
+            else: vp.main.set_image(None)
+        except Exception: pass                               # the loading card covers the view either way
+        vp.set_empty(None)
+
+    # ---------------------------------------------------------------- opening a project: one loading state
+    def begin_opening(self, name=None, saving=False, land=False):
+        """A project starts to open: the last model leaves the view at once and a card says what is opening, until the
+        first picture of the new one is in (user, 2026-12-02: the new project's name stood over the old model, with a small
+        gray line that was easy to miss). saving: the project that was open is still being saved, so nothing of it is read
+        or shown again (hold) until attach() brings the new session. land: another project was picked, so it opens where
+        a first open lands (its model when it has one), not on the stage the last project was left on."""
+        from PySide6.QtWidgets import QToolTip
+        QToolTip.hideText()                                  # a tooltip of the page that is going away stayed up
+        self._opening = {"name": name or W.VIEW["opening_project"], "land": land}
+        if saving:
+            self._opening["hold"] = True; self._cancel_measurements(); self._drop_host(); self.snap = None; self.published = None; self.want_built = False
+        self._clear_view(); self.left.setEnabled(False); self.right.setEnabled(False)
+        self._opening_step(W.VIEW["opening_saving"] if saving else W.VIEW["opening_reading"])
+        if saving: self._refresh_all()
+
+    def _view_failed(self, error):
+        """A picture that could not be prepared: the loading card does not wait for it, and the reason is said as before."""
+        self._end_opening()
+        if error != "cancelled" and not self._needs_rebuild_first(error): self.notice(W.NOTICE["engine_error"].format(why=str(error).splitlines()[0][:200]))
+
+    def _opening_step(self, what):
+        if self._opening: self.vp.set_loading(W.VIEW["opening_title"].format(name=self._opening["name"]), what)
+
+    def _end_opening(self):
+        if getattr(self, "_opening", None) is None: return
+        self._opening = None; self.vp.set_loading(None); self.left.setEnabled(True); self.right.setEnabled(True)
+
+    def _end_opening_drawn(self):
+        """The loading card stays until the first picture is on screen: sending a big model to the graphics card holds the
+        window for a moment (330 ms for 1 million polygons without a graphics card, measured 2026-12-02), and that moment
+        belongs under the card, not after it."""
+        token = getattr(self, "_opening", None)
+        if token is None: return
+        v = self.vp.view if self.gl else None; swapped = getattr(v, "frameSwapped", None)
+        if swapped is None or not v.isVisible(): self._end_opening(); return
+        def done():
+            try: swapped.disconnect(done)
+            except (RuntimeError, TypeError): pass
+            if self._opening is token: self._end_opening()
+        swapped.connect(done); QTimer.singleShot(3000, done)        # never left up if the view is not drawn (covered, or the page was left)
 
     def set_ended(self):
-        self.session = None; self._ended = True; self.close_onetap(); self._refresh_tools()
+        self.session = None; self._ended = True; self.close_onetap(); self._end_opening(); self._refresh_tools()
 
     @property
     def busy(self):
@@ -386,7 +470,7 @@ class BuildStepPage(QWidget):
         BuildStepPage._cancel_run_check(self)
         self._cancel_memory_choice()
         self._cancel_measurements()
-        self._reset_orientation_prompt()
+        self._reset_orientation_prompt(); self._end_opening()
         self._shut = True
         for t in (self.clock, self.poll, self.debounce): t.stop()
         busy = self.host is not None and self.host.busy
@@ -464,6 +548,9 @@ class BuildStepPage(QWidget):
         if self.onetap_dlg.isVisible():
             if seq == "Esc": self.close_onetap()
             return
+        if hasattr(self, "first_build") and self.first_build.isVisible():
+            if seq == "Esc": self._close_first_build()
+            return
         if seq == "Up": self.step_stage(-1)
         elif seq == "Down": self.step_stage(1)
         elif seq == "Del": self.delete_selection()
@@ -494,6 +581,7 @@ class BuildStepPage(QWidget):
         if self._shut: return
         self._ensure_host()
         if self.host is not None: self.host.status()
+        elif self._opening and not self._opening.get("hold"): self._end_opening()      # no project to read (a new one with no side yet)
         QTimer.singleShot(0, self._layout_sizes)
 
     def eventFilter(self, obj, e):
@@ -517,12 +605,15 @@ class BuildStepPage(QWidget):
         s = self.state
         root = s.project if s is not None else None
         if not root or not (force or self.isVisible()) or self._shut: return
+        if self._opening and self._opening.get("hold"): return          # the last project is still saving: its build is not read again
         if self.host is not None and self.host_root == root: return
         self._drop_host(); self.host_root = root
         sb = self.sb = StageBridge(self)
         sb.stages_status.connect(self.on_status); sb.stages_result.connect(self.on_result); sb.stages_busy.connect(self.on_busy)
         self.host = StageHost(root, sb, engine_factory=self.engine_factory)
-        if self.snap is None: self.vp.set_empty(W.VIEW["opening"])     # the first status takes a while on a big scan: not a blank page
+        if self.snap is None and self._opening is None:                # the first status takes a while on a big scan: not a blank page
+            from app2.project_preview import project_name
+            self.begin_opening(project_name(root) or os.path.basename(os.path.normpath(root)))
         if self.gl and self.loader is None:
             from app2.builder.view_data import ViewLoader
             self.loader = ViewLoader(self.vb)
@@ -556,6 +647,7 @@ class BuildStepPage(QWidget):
             self._refresh_progress()
         if TRACE: print("trace call %s %.2fs" % (r["name"], r.get("secs") or 0), flush=True)
         if r["name"] == "open" and not r["ok"]:
+            self._end_opening()
             if self._export_after_status: self._export_after_status = False; self.tell(W.EXPORT["failed"].format(why=r["error"])); return
             if not self._needs_rebuild_first(r["error"]): self.notice(W.NOTICE["engine_error"].format(why=r["error"]))
             return
@@ -575,6 +667,14 @@ class BuildStepPage(QWidget):
 
     # ================================================================ status
     def on_status(self, snap):
+        """The engine's status. While a project is opening, the first one leads to its first picture (or to "nothing built yet"),
+        which is what takes the loading card away."""
+        vid = self.view_id; self._on_status(snap)
+        if self._opening and not self._opening.get("hold") and self.view_id == vid:
+            if snap.error or self.snap is None: self._end_opening()
+            elif self.isVisible(): self.request_view()
+
+    def _on_status(self, snap):
         if TRACE: print("trace status %.2fs" % (getattr(snap, "secs", 0) or 0), flush=True)
         if snap.error:
             if self._export_after_status: self._export_after_status = False; self.tell(W.EXPORT["failed"].format(why=snap.error)); return
@@ -594,12 +694,15 @@ class BuildStepPage(QWidget):
             self.published = None; self.shown = {}                   # the stage's own result takes over
         if not self.running() and not getattr(self, "_shut", False): QTimer.singleShot(3000, self._prefetch_quality)     # Quality ready before it is asked for
         if self.want_built: self._open_built(); self.status_changed.emit(); return
+        landed = bool(old is None and self._opening and self._opening.pop("land", False) and self.stage not in ("fused", "meshed"))
+        if landed: self.stage = "fused"; self.side_k = 1    # a built armrest opened on Raw frames because the project before it was left there
         if old is None and self.stage == "fused" and (snap.node(snap.final("meshed")) or {}).get("status") in DONE_STATES:
             self.show_stage("meshed")                       # a built project opens on the finished model, not the Fused step's crumbs
         elif old is None and self.stage in ("fused", "meshed") and not any(
                 (snap.node(snap.final(k)) or {}).get("status") in DONE_STATES for k in ("fused", "meshed")):
             if self._has_model(): self._open_built(); self.status_changed.emit(); return    # built before (now out of date): open on that model
             self.show_stage("raw")                          # a project with nothing built yet opens on its scanned frames, not an empty page
+        elif landed: self.show_stage("fused")
         if snap.sides and 1 <= self.side_k <= len(snap.sides):  # "base cut by hand" goes when Auto takes the side back
             self.pager.set_page(self.side_k, len(snap.sides), self.stage in ("raw", "side"), self._pager_note())
         self._refresh_all()
@@ -637,9 +740,13 @@ class BuildStepPage(QWidget):
     def _run_ended(self):
         prog = self.prog; mine = self.run_mine; self.run_mine = None; self.stopping = False; was_stopped = self._stopped
         if mine is not None and prog is not None:
-            if prog.done: self.notice(mine.done_text(prog).replace(os.path.dirname(prog.model or "") + os.sep, "") if prog.model else mine.done_text(prog), level="info")
+            if prog.done:
+                # a build that left damaged color pictures out says so where it says it is done, not only in the log (2026-12-02)
+                left_out = sorted({w for n in (getattr(prog, "nodes", None) or {}).values() for w in (n.get("warn") or []) if "damaged and left out" in str(w)})
+                done = mine.done_text(prog).replace(os.path.dirname(prog.model or "") + os.sep, "") if prog.model else mine.done_text(prog)
+                self.notice(done + ("\n" + left_out[0] + "." if left_out else ""), level="info", secs=16 if left_out else 8)
             elif self._stopped: self.notice(W.NOTICE["stopped"])
-            elif prog.failed: self.notice(prog.failed); self.vp.card.show_failed(prog.failed, prog.elapsed())
+            elif prog.failed: self._show_failure(prog.failed, prog.elapsed())
         self._stopped = False; self.prog = None
         if prog is not None and prog.done and mine is not None: self.check.forget_seen(); self._announce_check = True
         if prog is not None and prog.done:
@@ -649,6 +756,8 @@ class BuildStepPage(QWidget):
         self._refresh_all()
         if prog is not None and prog.done and getattr(mine, "what", None) == "onetap" and not getattr(self, "_ultra", None): self._keep_recipe_picture()
         if getattr(self, "_ultra", None) and getattr(mine, "what", None) == "onetap": self._ultra_done(bool(prog is not None and prog.done and not was_stopped))
+        if getattr(mine, "show_side", None) and prog is not None and prog.done and not was_stopped:      # "Build only side 3": that side, built, on screen
+            self.side_k = mine.show_side; QTimer.singleShot(0, lambda: self.show_stage("side"))
         if getattr(mine, "onetap_phase", 0) == 1 and prog is not None and prog.done and not was_stopped: self._onetap_check()
         elif (getattr(mine, "what", None) == "onetap" or getattr(mine, "land", False)) and prog is not None and prog.done and not was_stopped: self.show_built()   # YOLO / Build it done: the model, not side 1's raw frames
         q = getattr(self, "_queued", None)
@@ -924,7 +1033,7 @@ class BuildStepPage(QWidget):
         if sid == "meshed":
             ntools = sum(1 for lk, j, o in (s.chains or {}).get("meshed", []) if o.get("on", True))
             if s.meshed_method=="as_fused" or (s.meshed_method=="auto" and s.fused_kind=="mesh"):
-                return "Same as Fused (As scanned). Pick Watertight for a closed surface."
+                return "Same as Fused (As scanned)"       # the "Pick Watertight" half lives once, above the Surface buttons (2026-12-06: "we have this twice?")
             return "%s, %s" % (MESH_NAMES.get(s.meshed_method, s.meshed_method), "no tools" if not ntools else "%d tool%s" % (ntools, "" if ntools == 1 else "s"))
         if sid == "report":
             st = (s.node("report") or {}).get("stats") or {}; k = len(st.get("places") or [])
@@ -1781,11 +1890,29 @@ class BuildStepPage(QWidget):
         if R is None:
             try: os.remove(path)
             except OSError: pass
+            if self.gl: self._apply_home_view()
             return
         with open(path, "w") as f: json.dump({"R": [[float(x) for x in row] for row in R]}, f)
+        if self.gl: self._apply_home_view()               # Home follows the new up and front
+
+    def _view_basis(self):
+        """The sides the project named on the view cube (bed as bottom, scanner start as front, or the user's own Front and
+        Top), as a rotation; None when they are the model's own axes."""
+        cube = getattr(getattr(getattr(self, "vp", None), "view", None), "_cube", None)
+        try:
+            if cube is not None: B = np.asarray(cube.basis, float)
+            else:
+                from app2.view_orientation import load_orientation
+                B = load_orientation(self.host_root) if self.host_root else np.eye(3)
+        except Exception: return None
+        return None if np.allclose(B, np.eye(3), atol=1e-9) else B
 
     def _orient_kw(self):
+        """The orientation an export is written in. Orient's own choice first; without one, the sides shown on the cube: the
+        first-open question says the way the model is shown is the way it is exported, and until 2.0.8 it was not (the
+        file came out in the scanner's raw axes). User, 2026-12-03: "if u set orientation once it should use it everywhere"."""
         R = self._orient_load()
+        if R is None: R = self._view_basis()
         return {"orient": R.tolist()} if R is not None else {}
 
     def _build_orient_ui(self):
@@ -1968,7 +2095,7 @@ class BuildStepPage(QWidget):
 
     def _refresh_rows(self):
         if "orient" in self.stages.rows and self.snap is not None and self.snap.sides:
-            self.stages.rows["orient"].set_info("Set" if self._orient_load() is not None else "Not set, optional", dim=self._orient_load() is None)
+            self.stages.rows["orient"].set_info("Set" if self._orient_load() is not None else "As shown on the cube" if self._view_basis() is not None else "Not set, optional", dim=self._orient_load() is None and self._view_basis() is None)
         if self.snap is not None and not self.snap.sides:       # nothing scanned yet: every row blank and gray, no states
             for sid, r in self.stages.rows.items():
                 if sid != "textured": r.set_info("", "", None, None, dim=True)
@@ -1987,10 +2114,12 @@ class BuildStepPage(QWidget):
 
     def _refresh_info(self):
         s = self.snap
-        if s is None: self.info.set_lines([W.NOTICE["loading"] if self.host else ""]); return
+        if s is None: self.info.set_lines([W.NOTICE["loading"] if self.host and not self._opening else ""]); return     # the loading card says it
         raw = self._nodes("raw"); fr = sum(int((n.get("stats") or {}).get("frames") or 0) for n in raw)
         l1 = W.INFO["line1"].format(sides=len(raw), frames=fr)
         if len(raw) == 1: l1 = l1.replace("1 sides", "1 side")
+        if raw and getattr(self, "_scanner_for", None) != self.host_root: self._scanner_for = self.host_root; self._scanner_said = self._scanner_name()   # read once a project, and only once it has a side
+        if raw and getattr(self, "_scanner_said", ""): l1 = W.INFO["scanner" if len(self._scanner_said) + len(l1) <= 26 else "scanner_short"].format(scanner=self._scanner_said, line=l1)   # a long count drops the word "scan" before it would be cut off
         mod = self._camera_module(); l2 = W.INFO["line2"].format(module=mod) if mod else ""
         dims = self._model_dims(self._export_src()) if self.stage == "meshed" and self.isVisible() else None
         if dims: l2 = (l2 + "    " if l2 else "") + W.INFO["size"].format(dims=dims)
@@ -2402,7 +2531,9 @@ class BuildStepPage(QWidget):
     def running(self): return bool(self.state is not None and self.state.building)
 
     def _refresh_tools(self):
-        run = self.running(); host_busy = self.busy_call is not None
+        # our own run counts from its start to its finish: the session's "building" drops for a moment between steps, and the
+        # YOLO Yoink button went green and gray with every one (2026-12-03: "this flashes green a bunch of times")
+        run = self._busy(); host_busy = self.busy_call is not None
         elsewhere = bool(self.snap is not None and self.snap.running and not run       # a CLI run holds the project's lock
                          and running_elsewhere(os.path.join(self.host_root or "", "stages")))   # snap lags our own run's end
         no_sides = self.snap is not None and not self._nodes("raw")
@@ -2546,9 +2677,44 @@ class BuildStepPage(QWidget):
         if self.notice_until and time.time() > self.notice_until: self.notice_until = 0; self.vp.notice.show_text(None)
 
     # ---------------- notices
-    def notice(self, text, level="warn", secs=8, action=None, button_text=None):
-        """action: what the notice's button does (no button without one); button_text: its words (Show me by default)."""
-        n = self.vp.notice; self._notice_action = action if text else None
+    # ---------------------------------------------------------------- a build that failed: plain words, Copy details, Send report
+    def _show_failure(self, raw, elapsed):
+        """The failed card and the yellow notice say it in one plain sentence; the engine's own lines sit behind Details, and
+        both carry Copy details and Send report (user, 2026-12-02)."""
+        plain = W.failure_words(raw, lambda nid: self._what(nid)[0])
+        self._failure = {"raw": raw, "plain": plain}
+        self.vp.card.details = self.failure_details
+        self.notice(plain, secs=30, report=True); self.vp.card.show_failed(raw, elapsed, plain=plain)
+
+    def _scanner_name(self):
+        """The scanner the open project was made with, told by its calibration (nothing is asked of a plugged-in scanner)."""
+        try:
+            from app2.__main__ import side_params, depth_size
+            from app2.scan import profiles
+            for param in side_params(self.host_root): return (profiles.for_calibration_size(depth_size(param)) or profiles.DEFAULT).name
+        except Exception: pass
+        return ""
+
+    def failure_details(self):
+        """The full text of the last failed build for Copy details: stage, error, build log, app version, scanner, OS and
+        graphics card, with the home folder, project names and serial numbers taken out (diagnostics/scrub.py)."""
+        from app2.qt.build_view import failure_details
+        f = getattr(self, "_failure", None) or {}
+        log = "\n".join(x for x in (self.vp.card.log.toPlainText().strip(), "\n".join(self.log_pop.log.toPlainText().splitlines()[-60:]).strip()) if x)
+        root = self.host_root or (self.state.project if self.state is not None else None)
+        context = dict(roots=[os.path.dirname(os.path.normpath(root))] if root else [], projects=[root] if root else [])
+        return failure_details(f.get("plain", ""), f.get("raw", ""), log, scanner=self._scanner_name(), context=context)
+
+    def copy_failure(self):
+        QApplication.clipboard().setText(self.failure_details()); self.vp.notice.copy_b.setText(W.FAIL["copied"])
+        self.notice_until = max(self.notice_until, time.time() + 10)         # the notice stays to be read after the click
+
+    def send_report(self): self.vp.card.send_report()
+
+    def notice(self, text, level="warn", secs=8, action=None, button_text=None, report=False):
+        """action: what the notice's button does (no button without one); button_text: its words (Show me by default).
+        report: a build failed, so the notice carries Copy details and Send report."""
+        n = self.vp.notice; self._notice_action = action if text else None; n.show_report(bool(report and text))
         if n.btn is not None:
             n.btn.setText(button_text or "Show me"); n.btn.setVisible(bool(self._notice_action))
         if n.property("level") != level:
@@ -2556,9 +2722,16 @@ class BuildStepPage(QWidget):
         n.show_text(text); self.notice_until = time.time() + secs if text else 0
         n.text.setStyleSheet("color: %s;" % (T["warn"] if level == "warn" else T["accent_hi"]))
 
-    def tell(self, text, level="warn", secs=8):
+    def tell(self, text, level="warn", secs=8, action=None, button_text=None):
         """A notice the user must see wherever they are (Export's result): here, and on the shell's current page."""
-        self.notice(text, level, secs); self.message.emit(text, level)
+        self.notice(text, level, secs, action=action, button_text=button_text); self.message.emit(text, level)
+
+    @staticmethod
+    def open_folder_of(path):
+        """The folder a file was saved to, in the desktop's file manager (2.0.8: export said where, but not one click away)."""
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+        QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(os.path.abspath(path))))
 
     # ================================================================ stages and sides
     def show_stage(self, sid, keep_published=False):
@@ -2856,6 +3029,8 @@ class BuildStepPage(QWidget):
         if self.gl: self._apply_home_view()
         self.view_id += 1
         path = path or self._display_path()
+        if self._opening and (not self.gl or self.loader is None or not path or self._opening.get("hold")): self._end_opening()   # nothing to wait for
+        else: self._opening_step(W.VIEW["opening_model"])
         if self.stage=="report" and path and self.gl:
             from app2.scan.guide_mode import selected_mode
             self.colour_mode.setdefault("report","scan_guide_handheld" if selected_mode(self.host_root)=="handheld" else "scan_guide")
@@ -2877,6 +3052,7 @@ class BuildStepPage(QWidget):
         if not path:
             self.view_id+=1
             self.vp.view.clear(); self.shown = {}; self._refresh_chips(); self._refresh_tools()
+            self._refresh_colours()                          # the Look row had two empty buttons on a project opened with nothing built
             self.vp.set_empty(W.VIEW["empty_busy"] if self.running() else None); return        # the view draws its own "not built yet" line
         self.vp.set_empty(None)
         self.view_id += 1
@@ -2992,14 +3168,14 @@ class BuildStepPage(QWidget):
             self.view_id += 1
             self.loader.request(dict(id=self.view_id, slot="main", items=items, edit=None, mode="shaded", stage="lineup",
                                      path=self._view_path(), check_mem=True))
-        self.call("h_lineup", then=got)
+        self.call("h_lineup", then=got, fail=self._view_failed)
 
     def on_view(self, out):
         if TRACE: print("trace view id=%s/%s %.2fs" % (out.get("id"), self.view_id, out.get("secs") or 0), flush=True)
         if out.get("slot") == "fill-preview": self._on_fill_preview(out); return
         if out.get("slot") == "before": self._on_before_view(out); return
         if out.get("id") != self.view_id: return
-        if out.get("error"): self.notice(W.NOTICE["engine_error"].format(why=out["error"])); return
+        if out.get("error"): BuildStepPage._end_opening(self); self.notice(W.NOTICE["engine_error"].format(why=out["error"])); return
         req = out.get("req") or {}
         if out.get("too_big") and req.get("published"):
             self.published = None; self.shown = {}; self.request_view(); return      # too big to show here: the stage as it is
@@ -3010,8 +3186,9 @@ class BuildStepPage(QWidget):
             def light(vp):
                 if vp and self.loader is not None and self.view_id == vid:
                     self.loader.request(dict(req, id=vid, items=[dict(req["items"][0], path=vp)], readonly=True, check_mem=False, edit=None))
-            self.call("h_view_file", node, then=light)
+            self.call("h_view_file", node, then=light, fail=self._view_failed)
             return
+        BuildStepPage._end_opening_drawn(self)               # the first picture is here: the loading card goes once it is drawn
         self.fin.clear(); self.slice_tool.clear()
         if hasattr(self, "drill"): self.drill.clear()
         v = self.vp.view
@@ -3098,7 +3275,8 @@ class BuildStepPage(QWidget):
             if self.shown.get("published"): return [(W.VIEW["chip"].format(stage=W.VIEW["built"], summary=sides), None), (W.VIEW["published"], None)]
             f = self._finished()
             if f is not None: return [(W.VIEW["chip"].format(stage=W.VIEW["finished"], summary=W.VIEW["triangles"].format(n=tri_text(f)) if f else sides), None)]
-            return [(W.VIEW["chip"].format(stage=W.VIEW["built"], summary=sides), None), (self._stage_sub("meshed"), None)]
+            sub = self._stage_sub("meshed")       # "Same as Fused" is said once, above the Surface buttons (2026-12-06: "do we remove one and only keep one why 2")
+            return [(W.VIEW["chip"].format(stage=W.VIEW["built"], summary=sides), None)] + ([] if sub.startswith("Same as Fused") else [(sub, None)])
         if sid == "report": return [(W.VIEW["chip"].format(stage="What is left", summary=self._stage_sub("report") or sides), None)]
         return [(LABEL.get(sid, ""), None)]
 
@@ -3158,6 +3336,15 @@ class BuildStepPage(QWidget):
         try:
             with open(self._home_path()) as f: R = np.asarray(json.load(f)["R"], float).reshape(3, 3)
         except (OSError, ValueError, KeyError, TypeError): R = None
+        # No Home view of the user's own: the built model is looked at from above its front right corner, the way the cube reads
+        # Top, Front and Right. It used to be seen straight down the scanner's own axis, which is no side of the part at all
+        # (2026-12-03: "home is set to this weird view"). Sides and raw frames keep the scanner's view: that is how they were seen.
+        if R is None and getattr(self, "stage", None) in ("fused", "meshed", "report"):
+            # The cube's sides are the project's own (right-click the cube: Set this view as Front / Top), kept as a basis: a
+            # named view is its rotation times that basis. Without it Home was the corner of the raw axes, not of the cube
+            # ("homeview still wrong", with Front and Top set).
+            cube = getattr(getattr(getattr(self, "vp", None), "view", None), "_cube", None)
+            R = HOME_CORNER @ np.asarray(cube.basis, float) if cube is not None else HOME_CORNER
         for cam in self._home_cams(): cam.home_rotation = R
 
     def set_home_view(self):
@@ -3177,7 +3364,7 @@ class BuildStepPage(QWidget):
         self._apply_home_view(); self.notice(W.NOTICE["home_reset"], level="info"); self.home()
 
     def home(self):
-        if self.gl: self.vp.view.go_home()
+        if self.gl: self._apply_home_view(); self.vp.view.go_home()      # fresh each time: Front or Top may have been set since
 
     def _sync_cam(self, src, dst):
         if not self.gl or not self.comparing or dst is None: return
@@ -4005,6 +4192,50 @@ class BuildStepPage(QWidget):
         if self._busy(): self._queue_run(StagesRun()); return
         if getattr(self, "pending_edits", 0): self.flush_pending_edits(); return   # the strip's Rebuild while deletes wait
         run = StagesRun(); run.land = self._never_built()                    # "Build it": open on the model after
+        if run.land and self._ask_first_build(run): return                   # several sides, nothing built: asked first
+        self._with_pending_sides(lambda: self.start_run(run))
+
+    # ---------------- the first build of a scan with several sides: all of it, or only the side shown
+    def _ask_first_build(self, run):
+        """True when the question is up (the build starts from its answer). A scan with one side is not asked: there is
+        nothing to choose, and its time is on the button already."""
+        s = self.snap; sides = [x for x in (s.sides if s else []) if x.get("active", True)]
+        side = self._side()
+        if len(sides) < 2 or not side or not side.get("active", True): return False
+        # The question is for long builds ("38 mins lol"). On a short one it only got in the way: a scan whose sides were built
+        # already was asked "Build all 2 sides (about 1 min) or only side 1 (about 1 s)" (2026-12-03).
+        if (s.est_s or 0) < ASK_FIRST_BUILD_S: return False
+        from app2.qt.build_view import FirstBuildSheet
+        if not hasattr(self, "first_build"):
+            self.first_build_scrim = Scrim(self); self.first_build_scrim.hide(); self.first_build = FirstBuildSheet(self)
+            self.first_build_scrim.clicked.connect(self._close_first_build); self.first_build.cancelled.connect(self._close_first_build)
+            self.first_build.all_picked.connect(lambda: self._first_build_go(False)); self.first_build.side_picked.connect(lambda: self._first_build_go(True))
+        self._first_build_run = run; self._first_build_side = side
+        eta = mins(s.est_s); self.first_build.describe(len(sides), eta, side["n"])
+        token = self._first_build_token = object()
+
+        def planned(plan):                                  # the one side's own time, when the engine has worked it out
+            if getattr(self, "_first_build_token", None) is token and self.first_build.isVisible():
+                self.first_build.describe(len(sides), eta, side["n"], mins(plan.get("est_s"))); self._place_first_build()
+        self.call("h_plan", "side@" + side["id"], then=planned, fail=lambda _e: None)
+        self._place_first_build(); self.first_build_scrim.show(); self.first_build_scrim.raise_(); self.first_build.show(); self.first_build.raise_()
+        return True
+
+    def _place_first_build(self):
+        if not hasattr(self, "first_build"): return
+        self.first_build_scrim.setGeometry(self.rect()); d = self.first_build
+        d.move((self.width() - d.width()) // 2, max(8, (self.height() - d.height()) // 2))
+
+    def _close_first_build(self):
+        self._first_build_token = None
+        if hasattr(self, "first_build"): self.first_build.hide(); self.first_build_scrim.hide()
+
+    def _first_build_go(self, only_side):
+        run = getattr(self, "_first_build_run", None); side = getattr(self, "_first_build_side", None); self._close_first_build()
+        if run is None: return
+        if only_side and side:
+            # the same run as Raw frames' "Rebuild this side", without its force: nothing is built yet
+            run = StagesRun(to="side@" + side["id"], publish=False); run.show_side = side["n"]
         self._with_pending_sides(lambda: self.start_run(run))
 
     def pause_build(self, on):
@@ -4279,7 +4510,7 @@ class BuildStepPage(QWidget):
         def done(r):
             text = W.EXPORT["done"].format(name=name, mb="%.1f" % (r["bytes"] / 1e6), faces=r["faces"])
             if stale: text += " It is the last built model.ply: Meshed is out of date."
-            b.set_note(text); self.tell(text, level="warn" if stale else "info", secs=12)
+            b.set_note(text); self.tell(text, level="warn" if stale else "info", secs=12, action=lambda p=dst: self.open_folder_of(p), button_text="Open folder")
 
         def failed(e):
             text = W.EXPORT["failed"].format(why=str(e).splitlines()[0][:160]); b.set_note(text); self.tell(text)
@@ -4333,6 +4564,37 @@ class BuildStepPage(QWidget):
             self._closed_wired = True; self.closed_counted.connect(self._export_closed_got)
         threading.Thread(target=work, daemon=True, name="open-edges").start()
 
+    def _export_draw(self, src, d):
+        """The sheet's picture and Size, off the window's thread: the model turned as the file is written (Orient, or the
+        cube's sides), so both match what a slicer shows. Until 2.0.8 Size was the raw scan box, tilted."""
+        import threading
+        from app2.builder import export_model as X
+        R = self._orient_kw().get("orient")
+        try: key = (src, os.path.getmtime(src), repr(R))
+        except OSError: d.set_dims(""); d.set_picture(b""); return
+        cache = self.__dict__.setdefault("_export_drawn", {})
+        if key in cache: self._export_drawn_show(d, cache[key]); return
+        self._export_draw_key = key
+        def work():
+            try: r = X.as_written(src, R)
+            except Exception: r = {"text": "", "png": None}
+            if not self._shut: self.export_drawn.emit((key, r))
+        if not self.__dict__.get("_drawn_wired"):
+            self._drawn_wired = True; self.export_drawn.connect(self._export_drawn_got)
+        threading.Thread(target=work, daemon=True, name="export-picture").start()
+
+    def _export_drawn_show(self, d, r):
+        d.set_picture(r["png"] or b"", W.EXPORT_SHEET["picture_big"] if r["text"] else "")
+        if r["text"]: d.set_dims(r["text"]); return
+        src = self._export_src()                               # the file could not be read here: the engine's own measurement, as before
+        dims = self._model_dims(src, then=lambda t: d.set_dims(t) if d.isVisible() else None) if src else ""
+        if dims is not None: d.set_dims(dims)
+
+    def _export_drawn_got(self, item):
+        key, r = item; cache = self.__dict__.setdefault("_export_drawn", {}); cache.clear(); cache[key] = r      # one picture kept
+        d = self.__dict__.get("export_dlg")
+        if d is not None and d.isVisible() and self.__dict__.get("_export_draw_key") == key: self._export_drawn_show(d, r)
+
     def _export_closed_got(self, item):
         key, n = item; self.__dict__.setdefault("_closed_cache", {})[key] = n
         d = self.__dict__.get("export_dlg")
@@ -4364,8 +4626,7 @@ class BuildStepPage(QWidget):
             self._export_after_status = True; self.host.status(); self.tell(EXPORT_CHECKING, level="info", secs=4); return
         d = self.export_sheet(); root = self.host_root or os.path.dirname(src)
         d.present([k for k, _l in X.formats()], X.last_format(), can_zip=bool(X.side_folders(root)))
-        dims = self._model_dims(src, then=lambda t: d.set_dims(t) if d.isVisible() else None)
-        if dims is not None: d.set_dims(dims)
+        self._export_draw(src, d)
         v, f, col = X.ply_counts(src); d.set_has_color(col); est = X.size_estimates(v, f, col)
         scan = X.folders_bytes(X.side_folders(root)) if X.side_folders(root) else 0
         d.set_files(est, scan)
@@ -4393,7 +4654,7 @@ class BuildStepPage(QWidget):
             if with_scan: text = E["zip_done"].format(name=name, mb=mb, faces=r["faces"], dims=dims, sides=r.get("sides", 0), s="" if r.get("sides") == 1 else "s")
             else: text = E["done"].format(name=name, mb=mb, faces=r["faces"], dims=dims)
             if stale: text += " It is the last built model.ply: Meshed is out of date."
-            b.set_note(text); self.tell(text, level="warn" if stale else "info", secs=12)
+            b.set_note(text); self.tell(text, level="warn" if stale else "info", secs=12, action=lambda p=dst: self.open_folder_of(p), button_text="Open folder")
 
         def failed(e):
             text = E["failed"].format(why=str(e).splitlines()[0][:160]); b.set_note(text); self.tell(text)
@@ -4590,10 +4851,11 @@ class BuildStepPage(QWidget):
         if hasattr(self, "edit_confirm") and self.edit_confirm.isVisible():
             self.edit_confirm_scrim.setGeometry(self.rect())
             self.edit_confirm.move((self.width()-self.edit_confirm.width())//2, max(8,(self.height()-self.edit_confirm.height())//2))
+        if hasattr(self, "first_build") and self.first_build.isVisible(): self._place_first_build()
 
     def _layout_sizes(self):
         narrow = self.window().width() < 1280 if self.window() is not None else self.width() < 1100
-        self.left.setFixedWidth(200 if narrow else 248); self.right.setFixedWidth(330 if narrow else 400)
+        self.left.setFixedWidth(200 if narrow else 248); self.right.setFixedWidth((330 if narrow else 400) + RIGHT_AIR)
         self.info.set_narrow(narrow)
         self.stages.set_compact(self.window().height() <= 900); self.check.set_max_rows(2 if self.window().height() <= 900 else 3)
         self.check.set_max_px(int(self.left.height() * .4) - 40)     # the card's rows get at most ~40% of the column; the rest scroll

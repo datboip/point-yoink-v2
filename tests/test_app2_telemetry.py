@@ -184,7 +184,7 @@ def test_scanner_panel_has_one_tab_for_use_and_one_for_motion(tmp_path,monkeypat
     app=_qapp()
     win=QMainWindow(); win.session=None; win.motion_panel=TelemetryPanel(win,TelemetryClient())
     panel=ResourcePanel('SCANNER',win,sampler=NS(last={},samples=[],build_usage=NS(average={})))
-    assert [panel.tabs.tabText(i) for i in range(panel.tabs.count())]==['Use and limits','Motion']
+    assert [panel.tabs.tabText(i) for i in range(panel.tabs.count())]==['Status','Motion']
     panel.show_tab('Motion'); assert panel.tabs.currentIndex()==1
     assert win.motion_panel.parentWidget() is not win
     panel.close(); assert win.motion_panel.parentWidget() is win
@@ -249,7 +249,7 @@ def test_panel_calibrates_in_two_poses_and_remembers(tmp_path,monkeypatch):
     hold((-.5,0,math.sqrt(.75))); panel.refresh(); assert panel.view.angles[1]==pytest.approx(-30)
     moving=TelemetryClient(); panel.client=moving; now=time.monotonic()
     for i in range(8): moving.ingest(packet((0.2+i*.02,0.1,0.05,0.97)),now-.5+i*.05)
-    panel.calibrate(); assert 'moved' in panel.zero_note.text()
+    panel.calibrate(); assert 'captures by itself' in panel.zero_note.text(); panel.forget_level()   # 2026-12-04: a moving scanner is waited for, not refused
     panel.forget_level(); assert panel.axes is None and T.configured_axes() is None and not panel.clear_level.isEnabled()
     panel.shutdown(); parent.close()
 
@@ -268,3 +268,13 @@ def test_set_heading_here_zeroes_heading_only(tmp_path, monkeypatch):
     panel.set_heading_here()
     heading, pitch, roll = tp.body_angles(panel.axes, s.acceleration, s.quaternion, panel.zero)
     assert abs(heading) < .5 and abs(pitch) < .5 and abs(roll) < .5
+
+
+def test_raw_numbers_are_always_shown():
+    # "just show the raw numbers no reason to hide it" (user, 2026-12-07): no button to open them, no window growth
+    from PySide6.QtWidgets import QApplication
+    from app2.qt.telemetry_panel import TelemetryPanel
+    app = QApplication.instance() or QApplication([])
+    panel = TelemetryPanel(); panel.show(); app.processEvents()
+    assert panel.raw.isVisible() and not panel.raw_toggle.isVisible()
+    panel.close()

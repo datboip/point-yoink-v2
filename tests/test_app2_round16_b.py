@@ -88,7 +88,7 @@ def test_saved_gain_keeps_other_app_config(tmp_path):
 
 def test_meshed_summary_explains_alias():
     snap=NS(meshed_method='as_fused',fused_kind='mesh',chains={})
-    assert 'Same as Fused (As scanned). Pick Watertight for a closed surface.' in B.BuildStepPage._stage_sub(NS(snap=snap),'meshed')
+    assert B.BuildStepPage._stage_sub(NS(snap=snap),'meshed')=='Same as Fused (As scanned)'      # the Watertight hint shows once, in the panel (mesh_alias)
 
 def test_wifi_waiting_hides_progress(app,tmp_path):
     from app2.qt.device_projects import DeviceProjects

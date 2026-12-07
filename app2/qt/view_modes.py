@@ -30,6 +30,11 @@ class PairButton(QPushButton):
 
     def set_members(self, members):
         self.members=list(members)
+        # as wide as its widest name, whichever one shows: "Shaded" to "Scan color" made the button grow and pushed the whole
+        # row sideways under the pointer (2026-12-03: "buttons jump when clicked")
+        self.ensurePolished();wide=0
+        for _k,t in self.members:QPushButton.setText(self,t);wide=max(wide,self.sizeHint().width())
+        if wide:self.setFixedWidth(wide)
         if self.member not in [k for k,_ in self.members]:self.show_member(self.members[0][0] if self.members else None)
         else:self.show_member(self.member)
 
@@ -78,12 +83,16 @@ class ViewModes(QWidget):
         self.home_set=QPushButton('Set this view as Home view');self.home_reset=QPushButton('Reset Home view')
         self.home_set.clicked.connect(panel.home_set_clicked);self.home_reset.clicked.connect(panel.home_reset_clicked)
         form.addWidget(self.home_set);form.addWidget(self.home_reset)
+        box='QToolButton {background:#20262e;color:#c6d4e4;border:1px solid #46515e;border-radius:5px;padding:0.18em 0.5em;} QToolButton:hover {border-color:#67c5e8;}'
+        self.more.setStyleSheet(box);self.overlays.setStyleSheet(box)      # the same box as the look buttons beside them
         self.more.setVisible(panel.gl)
         self.more.clicked.connect(self.open_options)
         self._set_overlay_text(NONE)
 
     def _label(self, text):
-        lab=QLabel(text);lab.setProperty('role','hint');lab.setStyleSheet('color:#9aa5b4;');return lab
+        # the model draws under this row, and a light part behind bare gray text left "ok" of "Look" (2026-12-04: "copy the small
+        # black background like in top left built model text"): the same dark pill as the view's label (widgets.chip)
+        lab=QLabel(text);lab.setProperty('role','hint');lab.setStyleSheet('color:#c6d4e4;background:rgba(10,12,15,232);border-radius:6px;padding:0.18em 0.5em;');return lab
 
     # ---- overlay drop-down
     def overlay_keys(self):return [k for k,_ in self._overlay_items]

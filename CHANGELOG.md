@@ -2,6 +2,23 @@
 
 All notable changes to PointYoink.
 
+## 2.0.8
+
+- Clicks on the model land where you click (Cut shape and Visible only selection were off on some graphics cards).
+- Fixed a crash that could follow closing the Scanner window.
+- Thin sheet parts keep their walls when sides are lined up.
+- A frame with nothing of the part in it is skipped instead of failing the build.
+- Projects built with 2.0.7 no longer ask to be rebuilt after the update.
+- The app says which scanner a project was made with, and offers New scan when a different one is plugged in.
+- Scanner window: says what is plugged in and how to connect, with a button to the Scan page.
+- MIRACO motion: one Start button for calibration, a heading that holds when you tip the scanner, and Record motion saves a file you can send in.
+- Scan page: the aim mark shows before the bed is found, and the distance number matches its bars.
+- Test a scanner gives one verdict per scanner and shows the camera firmware.
+- Home view looks from the front right corner, and the sides named on the view cube are used for export too.
+- Export: model file and timelapse are one switch in one window.
+- Projects page: Open now, Close and Other folders.
+- One scroll bar style everywhere, and panels that no longer jump or repeat themselves.
+
 ## 2.0.7
 
 - Revopoint RANGE support: scanning, calibration and builds.

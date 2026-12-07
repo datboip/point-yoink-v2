@@ -17,6 +17,8 @@ class LiveRates(QLabel):
         self.last_color = None
         self.last_token = 0
         self.active = False
+        # in from the window's edge like the page's own text above it, with a little air under it (2026-12-03: "give the fps some padding")
+        self.setContentsMargins(18, 0, 0, 6); self.setFixedHeight(self.fontMetrics().height() + 4 + 6)
         self.hide()
         self.timer = QTimer(self); self.timer.setInterval(1000)
         self.timer.timeout.connect(self.refresh); self.timer.start()
@@ -42,5 +44,7 @@ class LiveRates(QLabel):
             fresh |= recent
             rate = (len(stamps) - 1) / (stamps[-1] - stamps[0]) if recent and len(stamps) > 1 and stamps[-1] > stamps[0] else 0.
             values.append('%s %.1f fps' % (name, rate))
-        self.setText('   '.join(values))
-        self.setVisible(self.active and fresh)
+        # On its page the line always has its room, empty until frames come: it used to appear a few seconds after the page did
+        # and the whole window's contents grew by a line (2026-12-03: "load after and makes window grow").
+        self.setText('   '.join(values) if fresh else '')
+        self.setVisible(self.active)

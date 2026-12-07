@@ -2,6 +2,8 @@
 
 The ribbon reads **Projects, Import, Scan, Build, Edit, Export**. Build, Edit and Export stay greyed out until a project is open. You can go back to any step. No scanner yet? **Import** a project scanned on the MIRACO and build it here.
 
+The app works with the MIRACO and the RANGE. Steps that are different for the RANGE say so.
+
 ## 1. Set up the camera, once
 
 The MIRACO is calibrated at the factory. The app only needs a copy of its camera files, once per camera.
@@ -12,9 +14,13 @@ The MIRACO is calibrated at the factory. The app only needs a copy of its camera
 
 **Settings → Camera setup** on the Scan page shows which camera is set up.
 
+**RANGE:** skip this step. Plug it in over USB and it is ready.
+
+Another scanner, or not sure yours is seen? **Help → Test a scanner** checks what the app can see of it and changes nothing on it.
+
 ## 2. Open or name a project
 
-**Projects** in the top bar lists your projects with a picture, side count and size. **Open** opens one. The trash icon at the card's left edge deletes it, after asking.
+**Projects** in the top bar lists your projects with a picture, side count and size. **Open** opens one. The open project is marked **Open now** and has a **Close** button. The trash icon at the card's left edge deletes a project, after asking; close the open one first. Under the list, **Open folder...** opens a project from anywhere, **Import from scanner...** copies scans off the scanner and **Save folder** shows where projects are kept.
 
 **File → New scan** starts a new one. With a project open it asks whether to save it, discard it (the folder is deleted) or cancel. Name the new one in the header and press Enter. The name is for the app, the folder keeps its scan number.
 
@@ -22,24 +28,26 @@ The MIRACO is calibrated at the factory. The app only needs a copy of its camera
 
 **Help → First scan steps** walks these steps one at a time on the Scan page.
 
-1. Plug in USB and pick **PC mode** on the scanner.
+1. Plug in USB and pick **PC mode** on the scanner. The RANGE has no screen: plug it in and it shows up by itself.
 2. **Learn bed.** With table dots, take the part off and let the empty table make a full turn. **Learn a new bed...** in the Bed card's list asks the bed's name and how many dots it has, so the result can say whether it found them all. The last entry, **Freehand (no bed)**, scans with no bed at all: nothing is cut and the part or the scanner can move freely.
-3. **Place the part** in the middle of the bed. Hold the scanner so the distance bar reads **Best**. Keep **Range** and **IR gain** on Auto to start.
+3. **Place the part** in the middle of the bed. Hold the scanner so the distance bar reads **Best**. Keep **Range** and **IR gain** on Auto to start. With the RANGE, pick the **Surface** that matches the part (Normal, Dark, Shiny or Sprayed) and stay about 430 to 530 mm away; the line under the view says when there is almost no depth. Use one scanner on a part at a time: two disturb each other.
 4. **Start side.** Turn the part or move the scanner slowly. **Pause** stops adding frames and saves in the background, so **Continue** is there at once. **Back 30 / 10 / 5 / 1** drops the last frames if tracking went wrong.
 5. **Flip the part** and click **+ New side.** Keep some of the same shape in view so the sides can line up.
-6. **Build combined model** when the sides cover the part.
+6. **Build combined model** when the sides cover the part. On a long first build the app asks whether to build every side or only the first one, and says about how long each takes.
 
 **Touch up** scans a built model again only where it needs it: red is a hole, purple is rough. Aim at them until they turn green, or at any area you want better.
 
 **Fill LED** is the scanner's light. After five minutes the app asks whether you still need it.
 
-The **SCANNER** tile at the top right opens the scanner window. **Use and limits** shows the frame rate and limits. **Motion** shows how the scanner is turned over Wi-Fi: it connects by itself when it can find the scanner and asks for its address when it can't. Calibrate it in two steps (stand the scanner on its base, then lay it on its front face), and **Set heading to here** calls the way it points now 0.
+The **SCANNER** tile at the top right opens the scanner window. **Status** shows the scanner, its link and the frame rate. **Motion** shows how the scanner is turned over Wi-Fi: it connects by itself when it can find the scanner and asks for its address when it can't. Calibrate it in two steps (stand the scanner on its base, then lay it on its front face), and **Reset heading to 0** calls the way it points now 0.
 
 ## 4. Build a solid model
 
 **Build combined model** uses the current settings. **YOLO Yoink** picks a recipe first: **Classic** for everyday, **Sharp** for fine detail from many sides, **Quick Peek** for a fast look, **Detail** or **Deep Clean** for a smooth new surface, **Print** for a small closed model.
 
 The stages: **Side** builds each view and cuts the table under it, **Line-up** fits the views together, **Fused** joins them, **Meshed** makes the surface, **Coverage** shows in red where to scan more.
+
+If a build fails, a card says what happened in plain words. **Copy details** copies the log with your folder names taken out, and **Send report** opens pointyoink.com/send.html in your browser. Nothing is sent from the app.
 
 Each tool tab shows what it will change before **Apply**: **Fill holes** outlines the holes it closes in blue and the ones it leaves in red. **Detect** tools show the affected area in red first.
 
@@ -49,7 +57,7 @@ Each tool tab shows what it will change before **Apply**: **Fill holes** outline
 
 Along the bottom of the view: **Look** has two buttons. **Shaded** flips to **Scan color**, **Flat facets** flips to **Points**. **Overlay** colors the model by **What is left** to scan, **Frame support** or **Capture distance**. **Home view** and **View** sit above the corner cube. Click a face of the cube to look straight at that side. While scanning, a dragged view keeps riding along with the scanner from your angle; Home view snaps back to the scanner's own view.
 
-**View → Perspective** or **Orthographic**. **Set this view as Front** or **Top** saves the direction with the project without rotating the mesh.
+**View → Perspective** or **Orthographic**. **Set this view as Front** or **Top** saves the direction with the project without rotating the mesh. The sides you name are used everywhere: **Home view** looks from above the front right corner (Top, Right and Front on the cube), and exports come out standing that way. **Orient for export** in Meshed sets it by the face that sits on the bed.
 
 ## 6. Edit the shape
 
@@ -67,9 +75,9 @@ Red is always what Apply will change. Inspect it first.
 
 ## 7. Save for printing
 
-**Finish for print** in Build sets the triangle count, smoothness and hole filling. **File → Export STL** saves it, **Export...** offers OBJ, PLY and 3MF. Check scale, thin parts and intended holes in your slicer.
+**Finish for print** in Build sets the triangle count, smoothness and hole filling. **File → Export STL** saves it, **Export...** offers OBJ, PLY and 3MF. The Export window shows the model the way the file is written, standing on the bed, and its size measured that way. It also says whether the model is closed. Check scale, thin parts and intended holes in your slicer.
 
-**File → Export scan timelapse...** makes a GIF or MP4 of a side growing.
+The switch under the Export window's title goes to **Scan timelapse**, which makes a GIF or MP4 of the model growing as you scanned it. **File → Export scan timelapse...** opens it too.
 
 ## 8. Import from the scanner
 
@@ -79,4 +87,4 @@ Red is always what Apply will change. Inspect it first.
 
 ## Find help
 
-The **?** buttons explain nearby tools. **Help → Keyboard shortcuts** lists the keys. **Help → Report a problem...** gathers the log for a report.
+The **?** buttons explain nearby tools. **Help → Keyboard shortcuts** lists the keys. **Help → Report a problem...** gathers the log for a report. The website, with more help pages and a place to send a scan or a log, is pointyoink.com.

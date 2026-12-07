@@ -13,14 +13,16 @@ import glob, json, os, queue, subprocess, sys, threading, time
 import numpy as np
 from app2 import REPO
 from app2.scan import fmt
+from app2.scan import profiles
 from app2.scan import timing
 
-W, H = fmt.W, fmt.H
+MIRACO, RANGE = profiles.MIRACO, profiles.RANGE     # nodes, formats and sizes come from the scanner profiles (profiles.py)
+W, H = MIRACO.size                  # 800x600, the MIRACO's depth picture (replays are checked against it too)
 COLOR_SYNC_S = .1   # nearest color exposure may be at most 100 ms from a depth frame
-FS = W * H * 4                      # Y16 800x1200: depth u16 | IR left u8 | IR right u8
-DEPTH_DEV, COLOUR_DEV = "/dev/video0", "/dev/video2"
-DEPTH_ARGV = ["v4l2-ctl", "-d", DEPTH_DEV, "--set-fmt-video", "width=800,height=1200,pixelformat=Y16 ", "--stream-mmap", "--stream-to=-"]
-COLOUR_ARGV = ["v4l2-ctl", "-d", COLOUR_DEV, "--set-fmt-video", "width=2000,height=1500,pixelformat=MJPG", "--stream-mmap", "--stream-to=-"]
+FS = MIRACO.frame_bytes             # Y16 800x1200: depth u16 | IR left u8 | IR right u8
+DEPTH_DEV, COLOUR_DEV = MIRACO.depth_node, MIRACO.color_node        # /dev/video0, /dev/video2
+DEPTH_ARGV = MIRACO.depth_argv()    # v4l2-ctl -d /dev/video0 --set-fmt-video width=800,height=1200,pixelformat=Y16  --stream-mmap --stream-to=-
+COLOUR_ARGV = MIRACO.color_argv()   # the same on /dev/video2 with width=2000,height=1500,pixelformat=MJPG
 
 try:
     from app2.scan.scanner_led import set_fill_led, send_start
@@ -201,9 +203,9 @@ class LiveSource(FrameSource):
     live = True
     kind = "live"
     label = "Scanner in PC mode"
-    model = "miraco"
-    size = (W, H)                          # the depth picture
-    frame_bytes = FS
+    model = MIRACO.id
+    size = MIRACO.size                     # the depth picture
+    frame_bytes = MIRACO.frame_bytes
     split = staticmethod(split_y16)
 
     def __init__(self, depth_argv=None, colour_argv=None, gain_fn=None, led_fn=None, depth_dev=DEPTH_DEV, start_fn=None):
@@ -336,9 +338,9 @@ class RangeSource(LiveSource):
     depth_argv / colour_argv: stand-in stream commands for tests (then no camera is looked up and nothing is sent).
     settings: the lines to send (default START). send_fn(lines, node): what sends them (a test passes a recorder)."""
     label = "RANGE on USB"
-    model = "range"
-    size = (640, 400)
-    frame_bytes = 640 * 800 * 2
+    model = RANGE.id
+    size = RANGE.size
+    frame_bytes = RANGE.frame_bytes
     split = staticmethod(split_range)
     START = (("exposure", 8000), ("exposure2", 8000), ("gain", 56), ("depth_range", 300, 1500))    # about 10 fps, for a part at 0.5 to 1 m
 
@@ -358,6 +360,9 @@ class RangeSource(LiveSource):
         return "depth" in range_device.nodes()
 
     def gone_text(self):
+        from app2.scan.usb_mode import scanner_model
+        if self.default_argv and scanner_model() == "miraco":      # the RANGE came out and a MIRACO went in (user, 2026-12-04: it only said "connect the RANGE")
+            return "A MIRACO is plugged in, and this project was made with a RANGE. Start a new project to scan with the MIRACO."
         return "Scanner disconnected. Connect the RANGE's USB cable. We will reconnect automatically."
 
     RESTART_S = 3.5                        # measured 2026-11-22: cameras gone 2.3 s after a close, back at 2.9 s
@@ -370,9 +375,8 @@ class RangeSource(LiveSource):
         while time.monotonic() < end and self.running: time.sleep(.1)             # cameras found before that are about to go
         found = range_device.nodes()
         if "depth" not in found: raise RuntimeError("the RANGE's cameras are not there (it takes about 10 s after plugging in or closing)")
-        stream = lambda dev, fmt: ["v4l2-ctl", "-d", dev, "--set-fmt-video", fmt, "--stream-mmap", "--stream-to=-"]
-        self.depth_dev = found["depth"]; self.depth_argv = stream(found["depth"], "width=640,height=800,pixelformat=Y16 ")
-        self.colour_argv = stream(found["color"], "width=1280,height=800,pixelformat=MJPG") if "color" in found else None
+        self.depth_dev = found["depth"]; self.depth_argv = RANGE.depth_argv(found["depth"])        # Y16 640x800
+        self.colour_argv = RANGE.color_argv(found["color"]) if "color" in found else None           # MJPG 1280x800
 
     def stop(self): self.leaving = True; super().stop()
 

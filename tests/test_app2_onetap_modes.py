@@ -20,7 +20,7 @@ def test_simple_advanced_keep_recipe_and_geometry(size):
         sheet.custom_changed.connect(changed.append)
         for advanced in (True,False,True):
             sheet.set_mode(advanced);app.processEvents()
-            assert sheet.width()==760
+            assert sheet.width()==768
             assert sheet.height()==720
             assert sheet.profile_cards["auto"].isChecked()
             assert sheet.payload()==original and not changed

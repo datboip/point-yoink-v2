@@ -16,7 +16,8 @@ def use(model):
     """Which scanner's controls load() and save() work on from now on: the MIRACO's ("scan") or another model's own
     set ("scan_range"), so a RANGE session never changes the range, gain or calibration saved for the MIRACO."""
     global SECTION
-    SECTION="scan" if model in (None,"miraco") else "scan_"+str(model)
+    from app2.scan import profiles
+    SECTION=profiles.section(model)      # "scan" for None or "miraco", "scan_range" for a RANGE
 
 
 def load():

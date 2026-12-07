@@ -78,7 +78,8 @@ def test_raw_content_starts_at_top_without_completed_coverage(app):
         page.stage="raw";page.coverage_state.setText("Coverage measured.");page.coverage_state.show()
         page._show_panel("raw");page.show();app.processEvents()
         assert not page.coverage_state.isVisible()
-        assert page.panels.mapTo(page.scroll.widget(),QPoint(0,0)).y()<=8
+        # the hidden coverage line keeps its room since 2026-12-03 (nothing under it jumps), so the panel starts one line down
+        assert page.panels.mapTo(page.scroll.widget(),QPoint(0,0)).y()<=page.coverage_state.height()+16
     finally:
         app.removeEventFilter(page); page.shutdown(); page.close(); app.processEvents()
 

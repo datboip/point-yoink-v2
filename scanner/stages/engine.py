@@ -662,7 +662,8 @@ class Engine:
     def _file_code(self, path):
         if path not in self._fcode:
             try:
-                with open(path, "rb") as f: self._fcode[path] = hashlib.blake2b(f.read(), digest_size=16).hexdigest()
+                with open(path, "rb") as f: h = hashlib.blake2b(f.read(), digest_size=16).hexdigest()
+                from .code_same import SAME; self._fcode[path] = SAME.get(h, h)      # an edit that changes no output keeps the old fingerprint
             except OSError: self._fcode[path] = "-"
         return self._fcode[path]
 
@@ -920,7 +921,10 @@ class Engine:
                 from .color import has_colors
                 target=os.path.join(ctx.out_dir,res["outputs"][filekey])
                 if st.kind=="fused" and filekey=="points" and ctx.params.get("color")=="on":
-                    ctx.job("color:frame_job",{"target":target,"sides_json":ins["lineup"].files["sides"],"project":self.p.root,"frames_per_side":ctx.params.get("frames_per_side",300),"white":bool(ctx.params.get("white_balance",True))},mem_gb=4)
+                    color_stats=ctx.job("color:frame_job",{"target":target,"sides_json":ins["lineup"].files["sides"],"project":self.p.root,"frames_per_side":ctx.params.get("frames_per_side",300),"white":bool(ctx.params.get("white_balance",True))},mem_gb=4)
+                    if (color_stats or {}).get("damaged"):          # in the build log and the report; the build goes on without those pictures
+                        from scanner.color_frames import damaged_words
+                        ctx.warn(damaged_words(int(color_stats["damaged"])))
                 source=next((path for item in ins.values() for name,path in item.files.items() if name in ("mesh","points") and has_colors(path)),None)
                 if source and (st.kind=="meshed" or (st.kind=="op" and st.method.name!="isolation") or not has_colors(target)):
                     ctx.job("color:carry_job",{"source":source,"target":target},mem_gb=4)

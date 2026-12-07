@@ -61,6 +61,8 @@ ROW_STATE = {
 # the info block above the stage list; counts are printed without separators ("Points: 1860966")
 INFO = {
     "line1": "{sides} sides, {frames} frames",
+    "scanner_short": "{scanner} · {line}",
+    "scanner": "{scanner} scan · {line}",      # "RANGE scan · 1 side, 1116 frames". "RANGE:" alone was read past, and "Scanned with RANGE" was cut off at "1116 f..." in the left column (both 2026-12-07): the scanner the project was made with (2026-12-06: "where does it say what scanner built the model?")
     "line2": "Camera: {module}",               # "Near" from the project's property.rvproj; hidden when unknown
     "raw": "Frames: {frames}",
     "side": "Side {n} of {sides}    Faces: {faces}",
@@ -681,6 +683,7 @@ EXPORT = dict(
 # ------------------------------------------------------------------------------------------------ Export sheet (File > Export..., the ribbon's Export)
 EXPORT_SHEET = dict(
     title="Export model", format="File type", cancel="Cancel", ok="Export",
+    kinds=(("model", "Model file"), ("timelapse", "Scan timelapse")),
     formats=(("stl", "STL"), ("obj", "OBJ"), ("ply", "PLY"), ("3mf", "3MF")),
     hints={"stl": "For your slicer. Shape only, no color.",
            "obj": "For 3D apps like Blender. Keeps color when the model has it.",
@@ -690,6 +693,8 @@ EXPORT_SHEET = dict(
     zip_hint="The model plus every side's scan folder, to back up the scan or share it. This file can be large.",
     zip_none="This project has no scan folders to add.",
     measuring="Size: measuring...", size="Size: {dims}",
+    picture_wait="Drawing the model...", picture_none="No picture of this model.", picture_big="This model is too big to draw here. The size is still right.",
+    picture_note="How the file is written: this way up, standing on the bed. Size is measured this way too.",
     file_measuring="File: working it out...", file="File: about {size}", zip_file="ZIP: about {size} (the model and the scan data)",
     save_title="Export {fmt}", filter="{fmt} files (*.{ext})", zip_filter="ZIP files (*.zip)",
     suffix="_print", zip_suffix="_scan",               # <project name>_print.stl, <project name>_scan.zip
@@ -733,6 +738,9 @@ VIEW = dict(
     not_built_edit="Nothing to edit yet. Build the model on the Build step first.",   # Edit: no Apply, no YOLO Yoink
     stale_chip="Out of date: built before {changed} changed",
     loading="Loading {what}...",
+    # the loading card (one clear state while a project opens): the title names the project, the line says the step
+    opening_title="Opening {name}", opening_saving="Saving the project that was open...", opening_reading="Reading the project...",
+    opening_model="Loading the model...", opening_project="the project",
     platter_chip="Turntable: {source}, tilt {tilt:.1f} deg",   # source = found while scanning / searched / manual / off
 )
 
@@ -788,6 +796,78 @@ NOTICE = dict(
     out_of_date_chip="Old build: settings changed, Rebuild to update",       # was "Out of date": nobody knew what was old (user, 2026-11-28)
 )
 
+# ------------------------------------------------------------------------------------------------ the first build of a scan
+# Asked before a never-built scan with several sides is built (user, 2026-12-02: "we might need a build 1 side only or
+# something, 38 mins lol"): all of it, or only the side shown, each with its time.
+FIRST_BUILD = dict(
+    title="Build this scan?",
+    # 2026-12-03 "need more info here": says what each choice makes, and no longer claims nothing is built
+    text="All {n} sides: every side is built, then they are lined up and joined into the finished model. About {eta}.\n\n"
+         "Only side {k}: builds just that side, so you can check the scan sooner. The other sides and the joined model can be built later.",
+    all="Build all {n} sides (about {eta})", side="Build only side {k} (about {eta})", side_wait="Build only side {k}", cancel="Cancel",
+)
+
+# ------------------------------------------------------------------------------------------------ a build that failed
+# The failed card and the yellow notice say what went wrong in one plain sentence; the engine's own lines (STAGE ..., JSON)
+# wait behind Details (user, 2026-12-02: "this weird", and "we need a copy button for those ... to be reported to the site").
+SEND_URL = "https://pointyoink.com/send.html"
+FAIL = dict(
+    title="Build failed",
+    details="Details", hide_details="Hide details", copy="Copy details", copied="Copied", send="Send report", close="Close",
+    copy_tip="Copies what failed with the app version, scanner, system and graphics card. Your home folder, project names and serial numbers are taken out.",
+    send_tip="Opens pointyoink.com/send.html in your browser. Nothing is sent from here: paste the copied details there.",
+    stopped_at="The build stopped at {step}.", stopped="The build stopped.",
+    photo="A color picture in {where} is damaged.",
+    cut_file="A file in {where} is cut short or damaged and could not be read.",
+    memory="The computer ran out of memory during this step. Close other programs and build again.",
+    disk="The disk is full. Free some space and build again.",
+    denied="The app could not write to the project folder. Check that the folder is not read only.",
+    missing="A file this build needs is missing from {where}.",
+    stop="The build was stopped before it finished.",
+    empty="Nothing of the part was left to build. Widen the Range, or undo the last cut, and build again.",
+    unknown="The build hit a problem the app cannot explain yet. Copy details and send a report so it can be fixed.",
+    this_scan="this scan",
+)
+# what the raw error says (lower case) -> the sentence; the first match wins
+FAIL_CAUSES = (
+    (("truncated file read", "image file is truncated", "cannot identify image", "broken data stream"), "photo"),
+    (("out of memory", "memoryerror", "cannot allocate", "exit -9", "exit 137", "killed"), "memory"),
+    (("no space left",), "disk"),
+    (("permission denied", "read-only file system"), "denied"),
+    (("unpack requires a buffer", "truncated", "unexpected end", "unexpected eof", "cannot reshape", "bad magic"), "cut_file"),
+    (("no such file", "filenotfounderror", "does not exist"), "missing"),
+    (("build stopped", "cancelled"), "stop"),
+    (("nothing left to build", "no block is touched"), "empty"),
+)
+
+
+def failure_parts(raw):
+    """(node id or "", the engine's own error text) from a line like
+    'Build failed: side.fuse@12022026205118: fuse.py failed (exit 1, unknown) | STAGE error {"msg": "..."}'."""
+    import re
+    text = str(raw or "").strip()
+    text = re.sub(r"^Build failed:\s*", "", text)
+    m = re.match(r"([A-Za-z_][\w.]*(?:@[\w-]+)?(?:#[\w-]+)?):\s+(.*)$", text, re.S)
+    return (m.group(1), m.group(2).strip()) if m and "." in m.group(1) or m and "@" in m.group(1) else ("", text)
+
+
+def failure_words(raw, step_words=None):
+    """What went wrong, in plain words: one sentence for the cause, one for where the build stopped. step_words(node id)
+    gives the step as the page says it ("Side 1: Fusion"); without it the sentence leaves the step out."""
+    node, error = failure_parts(raw); low = str(raw or "").lower()
+    step = ""
+    if node and step_words:
+        try: step = step_words(node) or ""
+        except Exception: step = ""
+        if step == node: step = ""                         # no plain name for it: not said
+    where = step.split(":")[0].strip() if step.lower().startswith("side ") else ""
+    where = (where[0].lower() + where[1:]) if where else FAIL["this_scan"]
+    key = next((k for needles, k in FAIL_CAUSES if any(n in low for n in needles)), "unknown")
+    cause = FAIL[key].format(where=where)
+    if key == "stop": return cause
+    return cause + " " + (FAIL["stopped_at"].format(step=step) if step else FAIL["stopped"])
+
+
 # one colour per side (Line-up swatches, the "sides" colour mode); meshes, back faces and points use the theme's mesh,
 # backface and cloud tokens
 SIDE_COLOURS = ["#e8744f", "#5b9df0", "#4cc86a", "#f2b43a", "#b27cff", "#4fd1c5", "#f06292", "#a3e635", "#fb923c", "#93c5fd",
@@ -827,6 +907,7 @@ PLAIN_WARN = [
     (r"GPU was requested, but fusion ran on the CPU", "Built on the CPU instead of the graphics card. The result can differ a little."),
     (r"failed the same way (\d+) runs in a row", "This step failed the same way {1} times in a row, so it is left as it is."),
     (r"will retry next run", "This step is tried again on the next build."),
+    (r"(\d+) of (\d+) frames had nothing of the part left", "{1} of {2} frames showed nothing of the part and were left out."),
     (r"no PyMeshLab python configured", "Used the built-in surface builder."),
     (r"(?:tsdf|plus) below 0\.25 mm needs a lot of", "Very small point spacing: this needs a lot of memory."),
     (r"free-space votes reach less than", "Thin edges may close up at this setting."),
@@ -855,7 +936,8 @@ def plain_warning(text):
     return t
 
 TIMELAPSE_SHEET = dict(
-    title="Export scan timelapse", open_timelapse="Scan timelapse...",
+    title="Export scan timelapse", open_timelapse="Scan timelapse",
+    kinds=(("model", "Model file"), ("timelapse", "Scan timelapse")),
     intro="A short clip of the model growing as the scan went, made from the saved frames. Good for sharing.",
     sides="Sides", all_sides="All sides", side="Side {n}",
     layout="Show", layouts=(("model", "Model"), ("camera+model", "Camera and model")),
@@ -866,7 +948,9 @@ TIMELAPSE_SHEET = dict(
            "gif": "Plays in chats and on web pages. A bigger file with fewer colors."},
     no_mp4="MP4 needs ffmpeg, which is not installed here. GIF works without it.",
     orbit="Move camera while the model grows", mark="PointYoink mark in the corner",
+    mark_tip="A small PointYoink mark in the corner of the clip. Leaving it on helps other people find the app when you share it. Thank you.",
     save_to="Saves as {name} in the project folder.",
+    facts="{w} x {h}, {s} s, {fmt}", sketch_note="A sketch of one frame: where things go, not the clip itself. The clip shows the model growing as you scanned it.",
     working="Making the clip... {pct}%", starting="Starting...",
     cancel="Cancel", ok="Export", stop="Stop",
     done="Saved {name}, {mb} MB.", failed="Timelapse failed: {why}", stopped="Timelapse stopped. Nothing was saved.",

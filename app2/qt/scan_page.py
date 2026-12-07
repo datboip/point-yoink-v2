@@ -56,6 +56,7 @@ class RewindBar(QFrame):
 
 class ScanPage(QWidget):
     build_done = Signal()           # Build combined model, pressed here, finished and made a model: show the Build step
+    new_scan_wanted = Signal()      # the banner's New scan button
     guide_changed = Signal(bool)    # the first scan guide shown or hidden: the top bar's Guide button follows
 
     def __init__(self, bridge, gl=False, parent=None):
@@ -138,6 +139,7 @@ class ScanPage(QWidget):
         outer.addLayout(body, 1)
         self.status = StatusLine(); outer.addWidget(self.status)
         self.banner = Banner(self)                                  # floats over the model panel (place_banner)
+        self.banner.new_scan.connect(self.new_scan_wanted)
         self.rewind_bar = RewindBar(self)                           # floats at the foot of the model panel (place_rewind)
         self.distance_bar = DistanceBar(self); self.distance_bar.hide()   # floats at the foot of the model panel too
         self.bedview = BedView(self)                                # the bed big, over the model panel (place_bed)

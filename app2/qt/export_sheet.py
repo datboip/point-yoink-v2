@@ -10,7 +10,11 @@ from app2.qt.widgets import button, StableLabel, Scrim
 from app2.qt.tool_panel import big_button
 from app2.qt import build_words as W
 
-WIDTH, HEIGHT = 520, 490                 # room for the watertight warning on its own lines and its button under it
+# One size for this window and the timelapse one (timelapse_sheet takes these): switching between them with the switch
+# under the title made the window jump (2026-12-03: "the window size changes need to make it same").
+WIDTH, HEIGHT = 560, 624                 # room for the watertight warning on its own lines and its button under it
+PICTURE = 320                            # the picture of the model as it is written, on the right when the window has the room
+WIDE = WIDTH + 18 + PICTURE
 
 
 class ExportDialog(QFrame):
@@ -23,9 +27,27 @@ class ExportDialog(QFrame):
         super().__init__(parent); self.setObjectName("KeysSheet"); E = W.EXPORT_SHEET
         self.scrim = Scrim(parent); self.scrim.hide(); self.scrim.clicked.connect(self.cancel.emit)
         parent.installEventFilter(self)
-        v = QVBoxLayout(self); v.setContentsMargins(26, 20, 26, 16); v.setSpacing(8)
+        top = QVBoxLayout(self); top.setContentsMargins(26, 20, 26, 16); top.setSpacing(8)
         title = QLabel(E["title"]); title.setFont(ui_font(20, QFont.Weight.DemiBold)); title.setFixedHeight(34)
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter); v.addWidget(title)
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter); top.addWidget(title)
+        # Model file | Scan timelapse, side by side under the title: two things Export makes, one switch between them. The
+        # timelapse was a small link in a corner before (2026-12-03: "just an afterthought button, need a better place for it").
+        sw = QHBoxLayout(); sw.setSpacing(0); sw.addStretch(1); self.kind_b = {}
+        for key, label in E["kinds"]:
+            b = button(label, "seg"); b.setCheckable(True); b.setFixedHeight(32); b.setMinimumWidth(150); b.setChecked(key == "model")
+            b.clicked.connect(lambda checked=False, k=key: self._kind(k)); sw.addWidget(b); self.kind_b[key] = b
+        sw.addStretch(1); top.addLayout(sw); top.addSpacing(4)
+        self.timelapse_b = self.kind_b["timelapse"]
+        cols = QHBoxLayout(); cols.setSpacing(18); top.addLayout(cols, 1)
+        v = QVBoxLayout(); v.setSpacing(8); cols.addLayout(v, 1)
+        # The model as the file is written: turned the way Orient or the cube says, standing on the bed (2026-12-03: "still
+        # need to improve this ui with like a preview").
+        self.side = QFrame(); self.side.setFixedWidth(PICTURE); sv = QVBoxLayout(self.side); sv.setContentsMargins(0, 0, 0, 0); sv.setSpacing(6)
+        self.picture = QLabel(E["picture_wait"]); self.picture.setFixedSize(PICTURE, PICTURE); self.picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.picture.setProperty("role", "hint"); self.picture.setWordWrap(True); self.picture.setObjectName("ExportPicture")
+        self.picture.setStyleSheet("QLabel#ExportPicture {background: #0d0f14; border: 1px solid #38434f; border-radius: 8px;}")
+        self.picture_note = StableLabel(E["picture_note"], 2); self.picture_note.setProperty("role", "hint")
+        sv.addWidget(self.picture); sv.addWidget(self.picture_note); sv.addStretch(1); cols.addWidget(self.side)
         v.addWidget(QLabel(E["format"]))
         row = QHBoxLayout(); row.setSpacing(6); self.fmt_b = {}
         for key, label in E["formats"]:
@@ -48,13 +70,9 @@ class ExportDialog(QFrame):
         self.est = None; self.scan_bytes = None
         self.zip.toggled.connect(lambda _on: self._refresh_file())
         v.addStretch(1)
-        row = QHBoxLayout(); row.addStretch(1)
-        self.timelapse_b = button(W.TIMELAPSE_SHEET["open_timelapse"], "quiet")
-        self.timelapse_b.setFixedHeight(30); self.timelapse_b.clicked.connect(self.timelapse.emit)
-        row.addWidget(self.timelapse_b); v.addLayout(row)
         foot = QHBoxLayout(); self.cancel_b = big_button(E["cancel"], "quiet"); self.ok_b = big_button(E["ok"], "build")
         self.cancel_b.setFixedHeight(44); self.ok_b.setFixedHeight(44); foot.addWidget(self.cancel_b); foot.addWidget(self.ok_b)
-        v.addLayout(foot)
+        top.addLayout(foot)
         self.cancel_b.clicked.connect(self.cancel.emit); self.ok_b.clicked.connect(self.run)
         self.current = None; self.hide()
 
@@ -63,8 +81,13 @@ class ExportDialog(QFrame):
         for k, b in self.fmt_b.items(): b.setVisible(k in formats)
         self.pick(fmt if fmt in formats else formats[0])
         self.zip.setChecked(False); self.zip.setEnabled(can_zip); self.zip_hint.setText(W.EXPORT_SHEET["zip_hint" if can_zip else "zip_none"])
-        self.set_dims(None); self.set_closed(None); self.est = None; self.scan_bytes = None; self._refresh_file(); self._place()
+        self.set_dims(None); self.set_closed(None); self.set_picture(None); self.est = None; self.scan_bytes = None; self._refresh_file(); self._place()
         self.scrim.show(); self.scrim.raise_(); self.show(); self.raise_()
+
+    def _kind(self, key):
+        """The switch under the title: this window stays Model file; the other one opens the timelapse window."""
+        for k, b in self.kind_b.items(): b.setChecked(k == "model")
+        if key == "timelapse": self.timelapse.emit()
 
     def close_sheet(self):
         self.hide(); self.scrim.hide()
@@ -99,6 +122,14 @@ class ExportDialog(QFrame):
         E = W.EXPORT_SHEET
         self.size.setText(E["measuring"] if text is None else E["size"].format(dims=text) if text else "")
 
+    def set_picture(self, png, why=""):
+        """The picture of the model as it is written: PNG bytes, None while it is drawn, b"" when there is none (why says so)."""
+        from PySide6.QtGui import QPixmap
+        E = W.EXPORT_SHEET
+        if png:
+            pm = QPixmap(); pm.loadFromData(png); self.picture.setPixmap(pm); return
+        self.picture.setPixmap(QPixmap()); self.picture.setText(E["picture_wait"] if png is None else (why or E["picture_none"]))
+
     def set_closed(self, n, can_fix=True):
         """n open edges (0: closed), None while counting, -1 when it could not be counted. The button shows when the
         model is not closed and the page can switch Meshed to Watertight."""
@@ -121,7 +152,8 @@ class ExportDialog(QFrame):
         super().keyPressEvent(e)
 
     def _place(self):
-        p = self.parentWidget(); w = min(WIDTH, max(320, p.width() - 24)); h = min(HEIGHT, max(300, p.height() - 24))
+        p = self.parentWidget(); wide = p.width() - 24 >= WIDE; self.side.setVisible(wide)       # a narrow window keeps the choices and drops the picture
+        w = WIDE if wide else min(WIDTH, max(320, p.width() - 24)); h = min(HEIGHT, max(300, p.height() - 24))
         self.setFixedSize(w, h); self.move((p.width() - w) // 2, max(10, (p.height() - h) // 2))
         self.scrim.setGeometry(p.rect())
 

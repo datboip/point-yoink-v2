@@ -5,7 +5,7 @@ newest frame only (a slow composition never holds up tracking) and handed to the
 scanner's tick()."""
 import io, threading
 import numpy as np, cv2
-from app2.scan import timing
+from app2.scan import profiles, timing
 
 W, H = 800, 600
 OVERLAY_MATRIX = np.eye(3)
@@ -28,7 +28,7 @@ def set_rgb_calib(param_dir):
     return RGB_CAL is not None
 
 
-TURNS = dict(range=1)   # quarter turns clockwise that show a scanner's pictures upright: a RANGE's cameras sit sideways in its bar
+TURNS = profiles.turns()   # {"range": 1}: quarter turns clockwise that show a scanner's pictures upright: a RANGE's cameras sit sideways in its bar
 GUIDE_POINTS = ("near", "far", "outline", "center", "part_center", "depth_outline", "box", "aim", "dots_xy", "missing_xy", "left_fov", "right_fov")
 
 
@@ -521,7 +521,9 @@ class Composer:
         picture=self._rgb_packet if picture is None else picture
         area=self.guide_area()
         calm=bool((self.framing or {}).get('finding_bed'))
-        guides=dict(size=[W,H]) if area is None or calm else dict(area,size=[W,H],aim=area['center'],box=area['outline'])
+        # While the bed is still being looked for the part box stays hidden, but the aim mark shows: it is how you center
+        # the scanner on the part, bed or no bed (2026-12-07: "aim mark helps to find center so it should work without a bed").
+        guides=dict(size=[W,H]) if area is None else dict(size=[W,H],aim=area['center']) if calm else dict(area,size=[W,H],aim=area['center'],box=area['outline'])
         if self.dot_data is not None:guides.update(self.dot_data)   # depth dots need no bed: shown from the first frame
         if not calm and self.color_missing is not None:guides['missing_xy']=self.color_missing
         if guides is not None and self.zref and RGB_CAL is not None:
@@ -601,7 +603,7 @@ class Composer:
         outline=scene.get('depth_outline')
         if outline is None:outline=self.footprint.update(d,scene,time.monotonic())
         self.ir_guides=dict(size=[width,height],aim=[width//2,height//2],depth_outline=outline)
-        if scene.get('finding_bed'):self.ir_guides=dict(size=[width,height])
+        if scene.get('finding_bed'):self.ir_guides=dict(size=[width,height],aim=[width//2,height//2])
         mode=self.ir_mode
         self.ir_right=None if irr is None or mode!='Right' else cv2.cvtColor(np.ascontiguousarray(irr),cv2.COLOR_GRAY2RGB)
         self.right_guides=None;self.ir_both=None

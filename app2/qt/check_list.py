@@ -185,8 +185,9 @@ class CheckList(QFrame):
                            "QPushButton#CheckQuiet:hover { color: %(ink)s; }"
                            "QFrame#CheckBody { background: transparent; border: none; }"
                            "QScrollArea { background: transparent; border: none; } QScrollArea > QWidget > QWidget { background: transparent; }"
-                           "QScrollBar:vertical { background: transparent; width: 10px; margin: 2px 0 2px 4px; border: none; }"
+                           "QScrollBar:vertical { background: transparent; width: 12px; margin: 2px; border: none; }"
                            "QScrollBar::handle:vertical { background: #4b5663; border-radius: 3px; min-height: 24px; }"
+                           "QScrollBar::handle:vertical:hover { background: #5b6673; }"
                            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
                            "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }"
                            # the header is the divider between the stage list and this list (user, 2026-11-28)
@@ -206,7 +207,7 @@ class CheckList(QFrame):
         self.scroll = QScrollArea(); self.scroll.setWidgetResizable(True); self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff); self.scroll.setWidget(self.body)
         from app2.qt.widgets import boxed_scroll                   # the box stays put and the bar sits outside it, as on the stage list
-        self.scroll_row = boxed_scroll(self.scroll); self._gutter = self.scroll_row.bar.width()
+        self.scroll_row = boxed_scroll(self.scroll); self._gutter = self.scroll_row.gutter
         self.v.addWidget(self.scroll_row)
         self.more = QLabel(""); self.more.setProperty("role", "hint"); self.more.setContentsMargins(10, 2, 0, 0); self.v.addWidget(self.more)
         self.hide()
