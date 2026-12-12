@@ -91,6 +91,12 @@ def backup_kind(path):
     return "unknown"
 
 
+def _color(model, sides):
+    from app2.imported_projects import color_words
+    words = next((w for w in (color_words(model, side) for side in sides) if w), "") if sides else ""
+    return words or color_words(model)
+
+
 def project_rows(folder):
     root = Path(folder).expanduser()
     projects = [root] if (root / 'data').is_dir() else list(root.iterdir())
@@ -107,7 +113,8 @@ def project_rows(folder):
         models.sort(key=lambda f: f.stat().st_mtime, reverse=True)
         model = p / 'model.ply' if (p / 'model.ply').is_file() else next(iter(models), None)
         if model is None:                         # a model-only project: its first side's finished mesh is the model the card draws (not the scanner's white preview sheet)
-            model = next((f for f in sorted((p / 'data').glob('*/fuse_mesh.ply')) if f.is_file() and not f.is_symlink()), None)
+            from app2.imported_projects import SCANNER_MESHES
+            model = next((f for n in SCANNER_MESHES[:2] for f in sorted((p / 'data').glob('*/' + n)) if f.is_file() and not f.is_symlink()), None)
         sides = [f for f in (p / 'data').iterdir() if f.is_dir()]
         stamp = scan_time(p.name) or max([f.stat().st_mtime for f in sides + models] or [(p / 'data').stat().st_mtime])   # a scanner project: when it was scanned
         pictures = [p / PREVIEW_NAME, p / 'model.png']
@@ -117,7 +124,7 @@ def project_rows(folder):
         name = str(meta.get('name') or p.name); t = scan_time(p.name)
         shown = ('Scan · ' + datetime.fromtimestamp(t).strftime('%b %d, %I:%M %p').replace(' 0', ' ')) if needs_name(name) and t else name
         rows.append(dict(backup=backup_kind(p), path=str(p.resolve()), name=shown, unnamed=needs_name(name), folder=p.name, models_only=(p / '.pointyoink-models-only').is_file(),
-                         date=stamp, sides=len(sides), model=str(model) if model else None,
+                         date=stamp, sides=len(sides), model=str(model) if model else None, color=_color(model, sides),
                          pictures=[str(f) for f in pictures if f.is_file()]))
     return sorted(rows, key=lambda row: row['date'], reverse=True)
 

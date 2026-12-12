@@ -8,7 +8,10 @@ from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
 def app():
     a = QApplication.instance() or QApplication([])
     from app2.qt import theme
-    a.setStyleSheet(theme.qss() + theme.INPUT_QSS)
+    # set only when it differs: setting the same sheet again re-polished every widget earlier test files left alive
+    # (about 170 s per test in the full run, 3 s alone)
+    want = theme.qss() + theme.INPUT_QSS
+    if a.styleSheet() != want: a.setStyleSheet(want)
     return a
 
 

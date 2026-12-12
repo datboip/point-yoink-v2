@@ -512,7 +512,8 @@ class BuildStepPage(QWidget):
     def _scanner_model(self, side):
         """A side the scanner made carries its own model of that scan: shown on Raw frames until our fusion exists."""
         d = os.path.join(self.host_root or "", "data", side["id"])
-        for name in ("fuse_mesh_rgb.ply", "fuse_mesh.ply", "fuse.ply"):
+        from app2.imported_projects import SCANNER_MESHES
+        for name in SCANNER_MESHES:
             if os.path.exists(os.path.join(d, name)): return os.path.join(d, name)
         return None
 

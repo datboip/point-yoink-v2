@@ -34,6 +34,7 @@ PREVIEW = 120                  # side preview size in the strip under the table 
 CARD_W = 240                   # least width of one side's card in the opened row: picture on top, lines under (px)
 LONG_COPY_S = 30 * 60             # past this, suggest Wi-Fi
 BYTES_PER_SECOND = 15 << 20       # big files (meshes) stream at ~15-19 MB/s over MTP
+ROW_H = 40                      # px, every project row (see ProjectItem)
 SECONDS_PER_FILE = 1.0          # USB File Transfer pays about a second per file (the raw frames are thousands of files)
 
 
@@ -229,6 +230,9 @@ class ProjectItem(QTreeWidgetItem):
         # "so they all line up ... more like right aligned")
         super().__init__(*a)
         for c in (3, 4, 5, 6): self.setTextAlignment(c, Qt.AlignRight | Qt.AlignVCenter)
+        # one height for every row: the status "↻ From last time" comes from a taller fallback font and stretched its row
+        # by 5 px, so the whole list jumped shorter when the scanner's answer cleared it (user 2026-12-12)
+        for c in range(11): self.setSizeHint(c, QSize(0, ROW_H))
 
     KEYS = {0: 'name', 1: 'what', 2: 'sides', 3: 'models', 4: 'mfiles', 5: 'full', 6: 'files', 7: 'mesh', 8: 'exists', 9: 'scanned', 10: 'state'}
 
@@ -277,7 +281,8 @@ class DeviceProjects(QFrame):
         self._from_default = self.library == str(Path(default_dir()).expanduser().resolve())   # only then follow Preferences later
         self.mountpoint = str(Path.home()/'.cache/pointyoink/device-projects-mtp')
         self.root = None; self.receipt = None; self.proc = None; self.mode = None
-        self.buffer = ''; self.failed = False; self.paused = False; self.incomplete = False; self.skipped = []
+        self.buffer = ''; self.failed = False; self.paused = False; self.incomplete = False; self.skipped = []; self._empty_sides = 0; self._all_empty = []
+        self._side_picks = {}            # {scanner project: {side folder}}: single sides ticked on the opened row's cards
         self._prepare_notes = []; self._prepared_sides = 0
         box = QVBoxLayout(self); box.setContentsMargins(24, 12, 24, 12); box.setSpacing(8)   # less air around: the list gets the height (user 2026-12-10: "wish this area was bigger")
         title = QLabel('Import from scanner'); title.setStyleSheet('font-size:22px;font-weight:600;'); box.addWidget(title); self.page_title = title; title.hide()   # the bar above already says Import and which tab
@@ -383,7 +388,13 @@ class DeviceProjects(QFrame):
         self.files.setColumnWidth(10, self.files.fontMetrics().horizontalAdvance('Seen before') + 44)
         for c in (3, 4, 5, 6): self.files.headerItem().setTextAlignment(c, Qt.AlignRight | Qt.AlignVCenter)
         for col, w in ((1, 118), (2, 55), (3, 115), (4, 105), (5, 115), (6, 105), (7, 60), (8, 90), (9, 150)): self.files.setColumnWidth(col, w)   # room for '1.8 GB', 'under a minute'
-        self.files.setSortingEnabled(True); self.files.sortByColumn(0, Qt.AscendingOrder)   # click a header to sort by it
+        # the sort last clicked, kept between runs; first time: Scanned, newest first. By name was the old default, but the
+        # names are month-day-year, so a 2024 scan sorted above this week's (user 2026-12-12: "do it save your last filter?")
+        from app2 import general_prefs
+        try: col, up = general_prefs.get("import_sort"); col = int(col) if 0 <= int(col) < self.files.columnCount() else 9
+        except (TypeError, ValueError): col, up = 9, False
+        self.files.setSortingEnabled(True); self.files.sortByColumn(col, Qt.AscendingOrder if up else Qt.DescendingOrder)   # click a header to sort by it
+        self.files.header().sortIndicatorChanged.connect(lambda c, order: general_prefs.save(import_sort=[int(c), order == Qt.AscendingOrder]))
         self.files.header().setToolTip('Click a column to sort by it; click again to reverse')
         fm = self.files.header().fontMetrics()                 # every column fits its title plus the sort arrow
         for col in range(self.files.columnCount()):
@@ -525,7 +536,7 @@ class DeviceProjects(QFrame):
         tree = self.caps if self.tabs.currentIndex() else self.files
         self.all_b.setEnabled(not busy and (tree.count() if tree is self.caps else tree.topLevelItemCount()) > 0)
         self.none_b.setEnabled(not busy and (tree.count() if tree is self.caps else tree.topLevelItemCount()) > 0)
-        selected = bool(self.caps_picked()) if self.tabs.currentIndex() else any(self.picked(self.files.topLevelItem(i)) for i in range(self.files.topLevelItemCount()))
+        selected = bool(self.caps_picked()) if self.tabs.currentIndex() else (any(self.picked(self.files.topLevelItem(i)) for i in range(self.files.topLevelItemCount())) or bool(getattr(self, '_side_picks', None)))
         self.copy_b.setEnabled(not busy and bool(self.root) and selected and not self.incomplete)
         self.stop_b.setEnabled(busy and self.mode != 'unmount')
         self.stop_b.setText('Stop reading' if busy and self.mode in ('mount', 'list') else 'Cancel transfer')   # reading the list is not a transfer (user 2026-12-10: "there is no stop tho")
@@ -544,7 +555,8 @@ class DeviceProjects(QFrame):
         placed = []; attention = []
         for proj in sorted(p for p in source.iterdir() if p.is_dir() and not p.is_symlink() and (p / 'data').is_dir()):
             from app2.transfer.incoming import install_received, received_target
-            target = received_target(proj, Path(self.library) / proj.name)
+            from app2.transfer.projects import library_folder
+            target = received_target(proj, library_folder(self.library, proj.name))
             try: install_received(proj, target)
             except (OSError, ValueError):
                 attention.append(proj.name + ': could not update this copy. Send the project again.'); continue
@@ -586,7 +598,9 @@ class DeviceProjects(QFrame):
         """Right-click a project: Rename, and for one on this PC, Open and Show in folder."""
         item = self.files.itemAt(pos)
         if item is None or item.parent() is not None: return
-        row = item.data(0, Qt.UserRole + 1) or {}; path = row.get('path') or os.path.join(self.library, item.data(0, Qt.UserRole))
+        row = item.data(0, Qt.UserRole + 1) or {}
+        from app2.transfer.projects import library_folder
+        path = row.get('path') or str(library_folder(self.library, item.data(0, Qt.UserRole)))
         m = QMenu(self); here = os.path.isdir(os.path.join(path, 'data'))
         m.addAction('Rename...', lambda: self._rename(item, 0))
         a = m.addAction('Open', lambda: self.imported.emit(path) or self.open_requested.emit(path)); a.setEnabled(here)
@@ -795,6 +809,9 @@ class DeviceProjects(QFrame):
         for index in range(self.files.topLevelItemCount()):
             it = self.files.topLevelItem(index); it.setCheckState(3, Qt.Checked if selected else Qt.Unchecked)
             if not selected: it.setCheckState(5, Qt.Unchecked)
+        if not selected and self._side_picks:            # None clears single sides too, and their tick boxes on the open row
+            self._side_picks = {}; name = self._preview_for; self._preview_for = None
+            if name: self._load_previews(next((self.files.topLevelItem(i) for i in range(self.files.topLevelItemCount()) if self.files.topLevelItem(i).data(0, Qt.UserRole) == name), None))
         self.update_selection()
 
     def update_selection(self, *_args):
@@ -815,7 +832,12 @@ class DeviceProjects(QFrame):
         self.slow_note.setText('Over USB this takes about %s. Wi-Fi Share to PC may be faster for full projects.' % eta(files + mfiles, models + full) if long_ else '')
         self.selection.setText(f'{count} selected' + sizes if count else
                                (f'{self.files.topLevelItemCount()} project' + ('s' if self.files.topLevelItemCount() != 1 else '') + (' received' if self.files.isColumnHidden(3) else ' on the scanner')) if self.files.topLevelItemCount() else 'Connect to see scanner projects')
-        self.copy_b.setText(f'Import {count} project' + ('s' if count != 1 else '') if count else 'Import selected projects')
+        singles = {n: v for n, v in self._side_picks.items() if v}
+        if singles:
+            k = sum(len(v) for v in singles.values())
+            self.selection.setText((self.selection.text() + ' · ' if count else '') + f'{k} single side' + ('s' if k != 1 else '') + ' picked')
+        self.copy_b.setText((f'Import {count} project' + ('s' if count != 1 else '') if count else
+                             f'Import {self._side_pick_count()} side' + ('s' if self._side_pick_count() != 1 else '')) if count or singles else 'Import selected projects')
         current = self.files.currentItem()
         row = current.data(0, Qt.UserRole + 1) if current else None
         if row:
@@ -863,6 +885,14 @@ class DeviceProjects(QFrame):
         if text: self.names[name] = text
         else: self.names.pop(name, None)
         save_names(self.names); self._relabel(item)
+
+    def _pick_side(self, name, side, on):
+        got = self._side_picks.setdefault(name, set())
+        (got.add if on else got.discard)(side)
+        if not got: self._side_picks.pop(name, None)
+        self.update_selection()
+
+    def _side_pick_count(self): return sum(len(v) for v in self._side_picks.values())
 
     @staticmethod
     def picked(item):
@@ -926,6 +956,7 @@ class DeviceProjects(QFrame):
         if item.parent() is None and self._preview_for == item.data(0, Qt.UserRole): self._preview_for = None
 
     def _load_previews(self, item=None):
+        from app2.transfer.projects import side_is_empty
         item = item or self.files.currentItem(); name = item.data(0, Qt.UserRole) if item else None
         if name == self._preview_for: return
         self._preview_for = name; self._show_previews(name, None)
@@ -943,7 +974,7 @@ class DeviceProjects(QFrame):
             keep = Path(os.environ.get('XDG_CACHE_HOME') or Path.home()/'.cache')/'pointyoink'/'import-previews'/name
         fresh = row.get('state') == 'changed'
         def read():
-            got = []
+            got = []; skipped = 0
             try:
                 for side in sorted(p for p in (project_path/'data').iterdir() if '.' not in p.name):   # no is_dir() per entry: each one is a round trip to the scanner
                     if self._preview_for != name: return                         # the row was closed or another opened: stop reading this one
@@ -951,8 +982,15 @@ class DeviceProjects(QFrame):
                     if keep and not fresh and txt.is_file():
                         try: got.append((side.name, png.read_bytes() if png.is_file() else b'', txt.read_text())); continue
                         except OSError: pass
+                    if keep and not fresh and (keep/(side.name+'.empty')).is_file(): skipped += 1; continue
                     try: data=(side/'preview.png').read_bytes()
                     except OSError: data=b''
+                    if not data and side_is_empty(side):       # a scan start that saved nothing: not shown, counted
+                        skipped += 1
+                        if keep:
+                            try: keep.mkdir(parents=True, exist_ok=True); (keep/(side.name+'.empty')).touch()
+                            except OSError: pass
+                        continue
                     details=scan_details(side); got.append((side.name,data,details))
                     if keep:
                         try:
@@ -960,12 +998,15 @@ class DeviceProjects(QFrame):
                             if data: png.write_bytes(data)
                         except OSError: pass
             except OSError: pass
+            if skipped: got.append(('', b'', None, skipped))
             self._previewed.emit(name, got)
         threading.Thread(target=read, name='import-previews', daemon=True).start()
 
     def _show_previews(self, name, shots):
         """The picked project's side pictures in a row that opens right under it (one open at a time)."""
         if name != self._preview_for: return                     # the pick moved on while this was read
+        empty = sum(x[3] for x in shots if len(x) > 3) if shots else 0       # empty scan starts, counted by the reader
+        if shots: shots = [x for x in shots if len(x) < 4]
         for i in range(self.files.topLevelItemCount()):          # close any open preview row
             it = self.files.topLevelItem(i)
             while it.childCount(): it.removeChild(it.child(0))
@@ -978,13 +1019,15 @@ class DeviceProjects(QFrame):
         # (user 2026-12-10: "weird highlight")
         box.setObjectName('ImportSides');box.setAttribute(Qt.WA_StyledBackground,True);box.setStyleSheet('#ImportSides {background:#14191f;}')
         if shots is None or not shots:
-            lab = QLabel('Reading this project\'s pictures from the scanner...' if shots is None else 'No preview pictures on the scanner for this project.')
+            lab = QLabel('Reading this project\'s pictures from the scanner...' if shots is None else
+                         'Every side here is an empty scan start (no frames). Nothing to import.' if empty else
+                         'No preview pictures on the scanner for this project.')
             lab.setObjectName('ImportHint'); h.addWidget(lab)
         else:
             # the picture on top, as big as its column, and the lines under it (user 2026-12-10: "would be nice if the text
             # was under the previews instead of next to it so the image could be bigger")
             room=self.files.viewport().width()-40;wide=max(1,room//CARD_W);gap=16;pic=min(320,room//wide-gap)
-            lines=self.fontMetrics().lineSpacing()*5+6                             # four lines, and one to spare if a long one wraps
+            lines=self.fontMetrics().lineSpacing()*5+6+30                          # four lines, one to spare if a long one wraps, and the tick box
             grid=QGridLayout();grid.setContentsMargins(0,0,0,0);grid.setHorizontalSpacing(gap);grid.setVerticalSpacing(12)
             for k,shot in enumerate(shots):
                 side,data=shot[:2];details=shot[2] if len(shot)>2 else side
@@ -993,11 +1036,17 @@ class DeviceProjects(QFrame):
                 else:
                     image=QLabel('No picture');image.setFixedSize(pic,pic);image.setAlignment(Qt.AlignCenter)
                     image.setStyleSheet('background:#0b0d10; border-radius:6px; color:%s;' % T['ink3']);layout.addWidget(image)
+                pick=QCheckBox('Import this side');pick.setChecked(side in self._side_picks.get(name,()))
+                pick.setToolTip('Import only the ticked sides of this project, with their scan frames. If the project is already on this PC, they are added to it.')
+                pick.toggled.connect(lambda on,n=name,sd=side:self._pick_side(n,sd,on));layout.addWidget(pick)
                 label=QLabel(details);label.setTextFormat(Qt.RichText);label.setWordWrap(True);label.setAlignment(Qt.AlignTop|Qt.AlignLeft);layout.addWidget(label,1);grid.addWidget(row,k//wide,k%wide)
             grid.setColumnStretch(wide,1);h.addLayout(grid)
+            if empty:
+                note=QLabel('%d empty side%s (scan starts with no frames) not shown. They are left out of the import.' % (empty,'s' if empty!=1 else ''))
+                note.setObjectName('ImportHint');h.addWidget(note)
         h.addStretch(1)
         child = QTreeWidgetItem(item); child.setFirstColumnSpanned(True); child.setFlags(Qt.ItemIsEnabled)
-        tall = (pic+6+lines+12)*(-(-len(shots)//wide))+16 if shots else 34                     # the row's real height (a widget's size hint is 0 before it is shown)
+        tall = (pic+6+lines+12)*(-(-len(shots)//wide))+16+(self.fontMetrics().lineSpacing()+8 if empty else 0) if shots else 34                     # the row's real height (a widget's size hint is 0 before it is shown)
         child.setSizeHint(0, QSize(0, tall)); box.setFixedHeight(tall); self.files.setItemWidget(child, 0, box)
         self._opening = True; item.setExpanded(True); self._opening = False; self._relabel(item)
         self.files.scrollToItem(item)  # keep the project's count and sizes visible above its previews
@@ -1010,8 +1059,12 @@ class DeviceProjects(QFrame):
             self._cap_paths = paths; self._cap_dest = capture_dir(self._kind()); self.run('capcopy', ['--root', self.root, '--dest', self._cap_dest, '--flat', '--paths-json', json.dumps(paths)]); return
         names = [self.files.topLevelItem(i).data(0, Qt.UserRole)
                  for i in range(self.files.topLevelItemCount()) if self.picked(self.files.topLevelItem(i))]
+        # a ticked project imports whole; a project with only single sides ticked imports just those, with their frames
+        singles = {n: sorted(v) for n, v in self._side_picks.items() if v and n not in names}
+        names += sorted(singles)
         if not names: self.status.setText('Select at least one project.'); return
-        existing = [n for n in names if os.path.lexists(os.path.join(self.library, n))]
+        from app2.transfer.projects import library_folder
+        existing = [n for n in names if n not in singles and os.path.lexists(library_folder(self.library, n))]
         policy = 'skip'
         if existing:
             policy = self.ask_existing(existing)
@@ -1020,7 +1073,9 @@ class DeviceProjects(QFrame):
         for i in range(self.files.topLevelItemCount()):
             it = self.files.topLevelItem(i)
             if self.picked(it): what[it.data(0, Qt.UserRole)] = self.picked(it)
-        self.run('import', ['--root', self.root, '--dest', self.library, '--names-json', json.dumps(names), '--existing', policy, '--what-json', json.dumps(what)])
+        for n in singles: what[n] = 'full'
+        self.run('import', ['--root', self.root, '--dest', self.library, '--names-json', json.dumps(names), '--existing', policy,
+                            '--what-json', json.dumps(what), '--sides-json', json.dumps(singles)])
 
     def ask_existing(self, existing):
         """Some picked projects are already on this PC: skip them (default), import another copy, or stop."""
@@ -1101,7 +1156,7 @@ class DeviceProjects(QFrame):
     def run(self, mode, args):
         self._t0 = time.monotonic()
         if mode == 'import': self._import_names = json.loads(args[args.index('--names-json') + 1])
-        self.stop_sizes(); self.mode = mode; self.buffer = ''; self.failed = False; self.skipped = []; self._prepare_notes = []; self._prepared_sides = 0
+        self.stop_sizes(); self.mode = mode; self.buffer = ''; self.failed = False; self.skipped = []; self._prepare_notes = []; self._prepared_sides = 0; self._empty_sides = 0; self._all_empty = []
         process = QProcess(self); self.proc = process
         process.setWorkingDirectory(REPO); process.setProgram(sys.executable)
         process.setArguments(['-m', 'app2.transfer.captures', 'copy'] + args if mode == 'capcopy' else ['-m', 'app2.transfer.projects', mode] + args)
@@ -1280,6 +1335,9 @@ class DeviceProjects(QFrame):
             self.imported.emit(event['path']); self.status.setText('Imported ' + event['name'] + ' into this PC library.')
             for i in range(self.files.topLevelItemCount()):
                 if self.files.topLevelItem(i).data(0, Qt.UserRole) == event['name']: self.files.topLevelItem(i).setText(8, 'Yes')
+        elif kind == 'empty': self._empty_sides += event['count']
+        elif kind == 'allempty':
+            self._all_empty.append(event['name']); self.status.setText('Skipped ' + event['name'] + ': every side in it is empty.')
         elif kind == 'exists':
             self.skipped.append(event['name']); self.status.setText('Skipped ' + event['name'] + ': it is already on this PC.')
         elif kind == 'badcode': self.status.setText('Incorrect code entered on scanner. Restart receiver if locked.' if event.get('locked') else 'Incorrect scanner code; try the code above.')
@@ -1320,12 +1378,16 @@ class DeviceProjects(QFrame):
             n = len(getattr(self, '_cap_paths', [])); self._fill_caps()
             self.status.setText('Copied %d to %s in %s. The scanner kept its originals.' % (n, self._cap_dest, clock(time.monotonic() - self._t0)))
         elif mode == 'import':
+            self._side_picks = {}
             skipped = ('Skipped %d already on this PC. ' % len(self.skipped)) if self.skipped else ''
             self.just_imported = True; self.close_b.setText('Show in Your projects')
             self.status.setText(skipped + 'Import complete in %s. Open a project from Workspace. Scanner originals were kept.' % clock(time.monotonic() - self._t0))
             if self._prepared_sides: self.status.setText(self.status.text() + ' Prepared %d raw side%s for Build.' %
                                                          (self._prepared_sides, 's' if self._prepared_sides != 1 else ''))
             if self._prepare_notes: self.status.setText(self.status.text() + ' ' + ' '.join(self._prepare_notes))
+            if self._empty_sides: self.status.setText(self.status.text() + ' Left out %d empty side%s (scan starts with no frames).' %
+                                                      (self._empty_sides, 's' if self._empty_sides != 1 else ''))
+            if self._all_empty: self.status.setText(self.status.text() + ' Not imported, every side empty: ' + ', '.join(self._all_empty) + '.')
         elif mode == 'unmount':
             if getattr(self, '_stay', False): self._stay = False; self._released()         # Disconnect USB: the page stays
             else: self.receipt = None; self.root = None; self._dismissed()

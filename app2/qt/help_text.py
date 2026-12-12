@@ -77,3 +77,7 @@ class HelpButton(QPushButton):
         point=self.mapTo(window,self.rect().bottomLeft())
         card.move(max(8,min(point.x(),window.width()-card.width()-8)),max(8,min(point.y()+4,window.height()-card.height()-8)))
         card.show();card.raise_()
+        # measured again once shown: on a real screen the shown font runs taller than the measure above (Capture's card
+        # was cut by 36 px on the user's screen, 2026-12-12)
+        real=card.text.heightForWidth(card.text.width())
+        if real>h: card.text.setFixedHeight(real);card.setFixedHeight(real+82);card.move(card.x(),max(8,min(card.y(),window.height()-card.height()-8)))

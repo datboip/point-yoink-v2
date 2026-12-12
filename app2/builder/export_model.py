@@ -162,6 +162,53 @@ def write_model(ply, out, fmt=DEFAULT):
     r.update(dims=dims_text(d), format=fmt); return r
 
 
+def texture_of(ply):
+    """The picture a textured PLY points at (its "comment TextureFile <name>" line), or None. The MIRACO writes
+    fuse_mesh_tex.ply with fuse_mesh_tex.jpg beside it when texture is on (issue #3)."""
+    try:
+        with open(ply, "rb") as f: head = f.read(4096)
+    except OSError: return None
+    head = head.split(b"end_header", 1)[0].decode("latin-1")
+    for line in head.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0] == "comment" and parts[1] == "TextureFile":
+            pic = os.path.join(os.path.dirname(os.path.abspath(ply)), os.path.basename(parts[2].strip()))
+            return pic if os.path.isfile(pic) else None
+    stem = os.path.splitext(ply)[0]
+    return next((stem + e for e in (".jpg", ".jpeg", ".png") if os.path.isfile(stem + e)), None)
+
+
+def write_textured_obj(ply, out):
+    """A textured PLY as OBJ + MTL + its picture, side by side: <out>, <name>.mtl and <name>.<jpg|png>. The picture is
+    copied as it is, never re-encoded. -> {"out", "faces", "bytes", "dims", "format", "files"}."""
+    import shutil
+    import trimesh
+    pic = texture_of(ply)
+    if pic is None: raise ValueError("the model's color picture is missing")
+    m = trimesh.load(ply, process=False, force="mesh")
+    uv = getattr(m.visual, "uv", None)
+    if uv is None or len(uv) != len(m.vertices) or not len(m.faces): raise ValueError("the model has no texture coordinates")
+    base = os.path.splitext(os.path.abspath(out))[0]; name = os.path.basename(base)
+    pic_out = base + os.path.splitext(pic)[1].lower(); mtl_out = base + ".mtl"
+    V = np.asarray(m.vertices, float); F = np.asarray(m.faces, np.int64) + 1; UV = np.asarray(uv, float)
+    parts = {out: _part(out), mtl_out: _part(mtl_out), pic_out: _part(pic_out)}
+    try:
+        with open(parts[out], "w") as f:
+            f.write("# PointYoink\nmtllib %s\nusemtl scan\n" % os.path.basename(mtl_out))
+            np.savetxt(f, V, fmt="v %.6f %.6f %.6f")
+            np.savetxt(f, UV[:, :2], fmt="vt %.6f %.6f")
+            np.savetxt(f, np.repeat(F, 2, axis=1), fmt="f %d/%d %d/%d %d/%d")
+        with open(parts[mtl_out], "w") as f:
+            f.write("newmtl scan\nKa 1 1 1\nKd 1 1 1\nKs 0 0 0\nillum 1\nmap_Kd %s\n" % os.path.basename(pic_out))
+        shutil.copyfile(pic, parts[pic_out])
+        for final, tmp in parts.items(): os.replace(tmp, final)
+    finally:
+        for tmp in parts.values():
+            if os.path.exists(tmp): os.remove(tmp)
+    return {"out": out, "faces": int(len(F)), "bytes": sum(os.path.getsize(p) for p in parts), "dims": dims_text(dims(V)),
+            "format": "obj", "files": list(parts)}
+
+
 def side_folders(root):
     """The project's side folders (data/<side>), as the scanner saved them; an imported project with none of those
     still has its data/ folder."""

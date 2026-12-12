@@ -114,7 +114,7 @@ class ImportedModelsPage(QWidget):
         export_heading = QLabel("Export"); export_heading.setFont(ui_font(17, QFont.Weight.DemiBold)); rv.addWidget(export_heading); self.export_heading = export_heading
         self.detail = QLabel(""); self.detail.setWordWrap(True); self.detail.setProperty("role", "hint"); rv.addWidget(self.detail)
         self.export_stl_b = QPushButton("Export STL"); self.export_stl_b.clicked.connect(self.export_stl); rv.addWidget(self.export_stl_b)
-        self.export_as_b = QPushButton("Export..."); self.export_as_b.clicked.connect(self.open_export); rv.addWidget(self.export_as_b)
+        self.export_as_b = QPushButton("More formats..."); self.export_as_b.clicked.connect(self.open_export); rv.addWidget(self.export_as_b)
         context = QLabel(""); context.setWordWrap(True); context.setProperty("role", "hint"); rv.addWidget(context); self.context = context
         rv.addStretch(1)
         guide = QLabel("Drag to rotate, scroll to zoom, or use the corner cube to choose a view." if gl else
@@ -169,8 +169,10 @@ class ImportedModelsPage(QWidget):
                 from app2 import disk_usage
                 f["file"] = disk_usage.nice(os.path.getsize(side["path"]))
             except OSError: f["file"] = ""
+            from app2.imported_projects import color_words
+            f["color"] = color_words(side["path"], os.path.dirname(side["path"])) or "None, shown in grey"
         size = f.get("size")                           # always its line, so the panel does not jump when the model has loaded
-        lines = [("Size", "measuring..." if size is None else size or "not measured"), ("Mesh" if side["faces"] else "Point cloud", f.get("count")), ("File", f.get("file"))]
+        lines = [("Size", "measuring..." if size is None else size or "not measured"), ("Mesh" if side["faces"] else "Point cloud", f.get("count")), ("File", f.get("file")), ("Color", f.get("color"))]
         self.facts.setText("\n".join("%s: %s" % (k, v) for k, v in lines if v))
 
     def clear_project(self):
@@ -201,7 +203,7 @@ class ImportedModelsPage(QWidget):
                 self.loader = ViewLoader(self.bridge)
             self.request_id += 1
             self.loader.request(dict(id=self.request_id, slot="main", items=[dict(key="main", path=side["path"])],
-                                     edit=None, mode="shaded", stage="meshed", path=side["path"], readonly=True, check_mem=True))
+                                     edit=None, mode="scan_color", stage="meshed", path=side["path"], readonly=True, check_mem=True))   # the scan's color when it has any, plain grey when not
         else:
             from PIL import Image
             try:
@@ -266,7 +268,7 @@ class ImportedModelsPage(QWidget):
         side = self.current_side()
         formats = [key for key, _label in export_model.formats()] if side["faces"] else ["ply"]
         dialog.present(formats, export_model.last_format() if export_model.last_format() in formats else formats[0], can_zip=False)
-        dialog.set_dims("")
+        dialog.set_dims(""); dialog.set_texture(bool(side.get("texture")))
 
     def _choose_export(self, fmt):
         side = self.current_side()
@@ -292,6 +294,8 @@ class ImportedModelsPage(QWidget):
                     shutil.copyfile(src, temp); os.replace(temp, dst)
                 finally:
                     if os.path.exists(temp): os.remove(temp)
+            elif fmt == "obj" and side.get("texture"):
+                export_model.write_textured_obj(side["texture"], dst)
             else:
                 export_model.export(src, dst, fmt)
             return dst
@@ -304,7 +308,9 @@ class ImportedModelsPage(QWidget):
         side = self.current_side(); self.export_stl_b.setEnabled(bool(side and side["faces"])); self.export_as_b.setEnabled(bool(side))
         try: dst = future.result()
         except Exception as exc: self.message.emit("Export failed: " + str(exc).splitlines()[0][:160], "warn")
-        else: self.message.emit("Saved " + os.path.basename(dst), "info")
+        else:
+            extra = " with its color picture (.mtl and .jpg beside it)" if dst.lower().endswith(".obj") and side and side.get("texture") else ""
+            self.message.emit("Saved " + os.path.basename(dst) + extra, "info")
 
     def shutdown(self):
         self.bridge.close()

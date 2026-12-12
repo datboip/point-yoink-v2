@@ -687,7 +687,7 @@ EXPORT = dict(
     nothing="Build the model first: there is nothing to export yet.",
 )
 
-# ------------------------------------------------------------------------------------------------ Export sheet (File > Export..., the ribbon's Export)
+# ------------------------------------------------------------------------------------------------ Export sheet (File > Export more formats..., the ribbon's Export)
 EXPORT_SHEET = dict(
     title="Export model", format="File type", cancel="Cancel", ok="Export",
     kinds=(("model", "Model file"), ("timelapse", "Scan timelapse")),

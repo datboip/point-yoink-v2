@@ -96,8 +96,14 @@ class ExportDialog(QFrame):
         self.current = key
         for k, b in self.fmt_b.items(): b.setChecked(k == key)
         hint=W.EXPORT_SHEET["hints"].get(key, "")
-        if self.has_color:hint+=(" STL does not save scan color." if key=="stl" else " Scan color is included.")
+        if getattr(self,"has_texture",False) and key=="obj":hint="For 3D apps like Blender. Saved with the scanner's color photo wrapped on: a .mtl and a .jpg go next to the .obj, keep the three together."
+        elif self.has_color:hint+=(" STL does not save scan color." if key=="stl" else " Scan color is included.")
         self.hint.setText(hint); self._refresh_file()
+
+    def set_texture(self, on):
+        """The model has the scanner's color photo: OBJ is written with it."""
+        self.has_texture = bool(on)
+        if self.current: self.pick(self.current)
 
     def set_has_color(self, on):
         self.has_color = bool(on)

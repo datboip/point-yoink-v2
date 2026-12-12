@@ -60,7 +60,9 @@ def test_a_model_only_project_does_not_claim_the_scanner(tmp_path):
         end = time.monotonic() + 5
         assert page.facts.text().startswith("Size: ")                                    # its line is there from the start: the panel does not jump
         while time.monotonic() < end and "measuring" in page.facts.text(): app.processEvents(); time.sleep(.01)
-        assert page.facts.text().splitlines() == ["Size: 120 x 45 x 0.0 mm", "Mesh: 1 face", "File: " + page.facts.text().split("File: ")[1]]
+        lines = page.facts.text().splitlines()
+        assert lines[:2] == ["Size: 120 x 45 x 0.0 mm", "Mesh: 1 face"] and lines[2].startswith("File: ")
+        assert lines[3:] == ["Color: None, shown in grey"]                              # a grey test mesh says it has no color
         saved = []; page.ask_save = lambda default, *_a: saved.append(default) or ""
         page.export_stl(); assert os.path.basename(saved[0]) == "Car dashboard on turntable Range dusty_model.stl"
     finally: page.shutdown(); page.close()

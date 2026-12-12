@@ -128,6 +128,7 @@ QFrame#ScanControls QToolButton:disabled { color: %(ink3)s; }
 #WorkspaceProjects { border-radius: 10px; }
 #WorkspaceProjectCard { background: %(raised)s; border: 1px solid %(line)s; border-radius: 8px; }
 #WorkspaceProjectCard:hover { background: %(raised_hi)s; border-color: %(accent)s; }
+#WorkspaceSortSides:checked { background: #223c5d; border: 1px solid #406c9d; color: %(accent_hi)s; font-weight: 700; }
 #WorkspaceProjectOpen { background: #223c5d; border: 1px solid #406c9d; border-radius: 7px; color: %(accent_hi)s; font-weight: 700; min-width: 68px; }
 #WorkspaceProjectOpen:hover { background: #2b4d78; }
 #WorkspaceProjectDelete { background: transparent; border: 1px solid #3a3f47; border-radius: 7px; color: #9aa5b4; min-width: 68px; }

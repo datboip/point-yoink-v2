@@ -2,6 +2,20 @@
 
 All notable changes to PointYoink.
 
+## 2.0.10
+
+- Organize sides: pick sides from any of your projects and copy or move them into a new project or another one. Each project keeps a short history of sides that came in or left.
+- Import: tick single sides of a scanner project to import just those.
+- Import leaves out empty sides (scan starts with no frames) and says how many.
+- The Import list starts sorted by date scanned, newest first, and remembers the sort you pick.
+- The Import list no longer jumps while the scanner is read.
+- Imported folders lose the "project" the MIRACO puts in front of a typed name ("projectjudo trophy" is now "judo trophy"). Thanks to bernieke.
+- Scanner models with color open in color, and Projects cards and the model panel say when a scan has color. Thanks to bernieke.
+- Export as OBJ includes the scanner's photo texture when the scan has one.
+- Scans whose frames this version can't read say so, instead of opening an empty Build.
+- Export... is now More formats...
+- Text on the YOLO cards and help cards no longer gets cut off on some screens.
+
 ## 2.0.9
 
 - USB import works when the desktop has already opened the scanner.

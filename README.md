@@ -154,7 +154,7 @@ Live guidance needs a connected scanner.
 
 ### Export
 
-**File → Export STL** (Ctrl+E) saves the model for your slicer. **Export** in the ribbon, or **File → Export...**, opens a sheet with the format (STL, OBJ, PLY or 3MF), a picture of the model the way the file is written (this way up, standing on the bed), its size in millimeters measured that same way, and an option to include the scan data as a ZIP for a backup. The switch under the title goes to **Scan timelapse**, which saves a short clip of the model growing as you scanned it, as MP4 or GIF. **Finish for print** in Build reduces triangles, softens scan noise and closes small holes before you export, and **View → Set this view as Front** or **Top** saves which way the model faces with the project.
+**File → Export STL** (Ctrl+E) saves the model for your slicer. **Export** in the ribbon, or **File → Export more formats...**, opens a sheet with the format (STL, OBJ, PLY or 3MF), a picture of the model the way the file is written (this way up, standing on the bed), its size in millimeters measured that same way, and an option to include the scan data as a ZIP for a backup. The switch under the title goes to **Scan timelapse**, which saves a short clip of the model growing as you scanned it, as MP4 or GIF. **Finish for print** in Build reduces triangles, softens scan noise and closes small holes before you export, and **View → Set this view as Front** or **Top** saves which way the model faces with the project.
 
 ![The Export window: the file type, the model as the file is written, its size and whether it is closed](docs/img/v2/export.png)
 

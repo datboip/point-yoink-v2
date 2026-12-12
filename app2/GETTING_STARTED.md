@@ -75,7 +75,7 @@ Red is always what Apply will change. Inspect it first.
 
 ## 7. Save for printing
 
-**Finish for print** in Build sets the triangle count, smoothness and hole filling. **File → Export STL** saves it, **Export...** offers OBJ, PLY and 3MF. The Export window shows the model the way the file is written, standing on the bed, and its size measured that way. It also says whether the model is closed. Check scale, thin parts and intended holes in your slicer.
+**Finish for print** in Build sets the triangle count, smoothness and hole filling. **File → Export STL** saves it, **File → Export more formats...** offers OBJ, PLY and 3MF. The Export window shows the model the way the file is written, standing on the bed, and its size measured that way. It also says whether the model is closed. Check scale, thin parts and intended holes in your slicer.
 
 The switch under the Export window's title goes to **Scan timelapse**, which makes a GIF or MP4 of the model growing as you scanned it. **File → Export scan timelapse...** opens it too.
 

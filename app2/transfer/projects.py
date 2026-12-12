@@ -25,6 +25,49 @@ def _safe_name(name):
     return name
 
 
+def local_name(name):
+    """The folder name on this PC for a scanner project. The MIRACO puts a lowercase "project" in front of a name typed on
+    it ("judo trophy" is stored as "projectjudo trophy"), so that prefix goes (issue #2, 2026-12-09). Its own names
+    ("Project12082026...", capital P) are kept as they are."""
+    short = name[7:].strip() if name.startswith('project') and len(name) > 7 else name
+    # "project.." must not become "..": anything that is not a plain folder name keeps the scanner's own name
+    try: _safe_name(short)
+    except ValueError: return name
+    return name if short.startswith('.') else short
+
+
+def library_folder(library, name):
+    """Where a scanner project lives in the library: the name without the prefix, or the old prefixed name for a copy
+    imported before that change."""
+    for n in (local_name(name), name):
+        if os.path.lexists(Path(library) / n): return Path(library) / n
+    return Path(library) / local_name(name)
+
+
+def side_frames(side):
+    """Frames the scanner saved for this side: its own count (property.rvproj vf_count), else the frame files in cache/.
+    None when neither says."""
+    side = Path(side)
+    try: n = json.loads((side / 'property.rvproj').read_text()).get('vf_count')
+    except (OSError, ValueError, AttributeError): n = None
+    if n is not None:
+        try: return int(n)
+        except (TypeError, ValueError): pass
+    try: return sum(1 for f in (side / 'cache').iterdir() if f.suffix in ('.dph', '.dataset')) or 0
+    except OSError: return None
+
+
+def side_is_empty(side):
+    """A scan start that saved nothing (no frames, no preview, no model). The scanner keeps these: 63 of 66 sides
+    in one of the user's projects (2026-12-10). They are left out of the pictures and the import."""
+    side = Path(side)
+    if (side / 'preview.png').is_file(): return False
+    try:
+        if any(f.suffix.lower() == '.ply' for f in side.iterdir()): return False
+    except OSError: return False
+    return not side_frames(side)
+
+
 MODELS_ONLY_MARK = '.pointyoink-models-only'      # a project imported without its raw frames: view and export, no rebuild
 
 
@@ -73,7 +116,7 @@ def list_projects(root, dest=None):
         if project.is_symlink() or not project.is_dir() or not (project / 'data').is_dir(): continue
         sides = [p for p in (project / 'data').iterdir() if p.is_dir() and not p.is_symlink()]; counts = _model_counts(project)
         yield dict(name=project.name, sides=len(sides), files=None, size=None, mesh=sum(counts) > 0, meshes=counts[0],
-                   modified=project.stat().st_mtime, exists=bool(library and os.path.lexists(library / project.name)))
+                   modified=project.stat().st_mtime, exists=bool(library and os.path.lexists(library_folder(library, project.name))))
 
 
 def _cache_path():
@@ -140,10 +183,12 @@ def project_sizes(root, notify=emit, every=400):
         if files: cache[project.name] = dict(stamp=stamp, models=models, full=full, files=files, mfiles=mfiles, bad=bad, first_seen=first_seen); _save_cache(cache)
 
 
-def import_projects(root, dest, names, notify=emit, chunk_size=1024*1024, existing='skip', what=None):
+def import_projects(root, dest, names, notify=emit, chunk_size=1024*1024, existing='skip', what=None, sides=None):
     """existing: what to do when the library already has a project of that name. 'skip' leaves it and says so
     ('exists' event); 'copy' imports another copy as "Name (1)". what: {name: 'models' | 'full'} (default full); models
-    copies the finished meshes, previews and index without the raw frames and marks the project models-only."""
+    copies the finished meshes, previews and index without the raw frames and marks the project models-only.
+    sides: {name: [side folder names]} imports only those sides of that project. When the library already has the
+    project, they are added to it (sides it already has are left alone) instead of being skipped."""
     if existing not in ('skip', 'copy'): raise ValueError('existing must be skip or copy')
     root = Path(root).expanduser().resolve(strict=True)
     source = root / 'Projects' if (root / 'Projects').is_dir() else root
@@ -156,10 +201,27 @@ def import_projects(root, dest, names, notify=emit, chunk_size=1024*1024, existi
         project = source / name
         if project.is_symlink() or not project.is_dir() or not (project / 'data').is_dir():
             raise ValueError('Project is unavailable: ' + name)
-        if existing == 'skip' and os.path.lexists(dest / name):
-            notify('exists', name=name, path=str(dest / name)); continue
+        only = set((sides or {}).get(name) or ())
+        for side_name in only: _safe_name(side_name)
+        add_to = library_folder(dest, name) if only and (library_folder(dest, name) / 'data').is_dir() else None
+        if add_to is not None:
+            only -= {d.name for d in (add_to / 'data').iterdir()}
+            if not only: notify('exists', name=name, path=str(add_to)); continue
+        elif existing == 'skip' and os.path.lexists(library_folder(dest, name)):
+            notify('exists', name=name, path=str(library_folder(dest, name))); continue
         models_only = (what or {}).get(name) == 'models'
         files = _files(project, models_only)
+        all_sides = [d for d in (project / 'data').iterdir() if d.is_dir() and not d.is_symlink()]
+        if only:
+            all_sides = [d for d in all_sides if d.name in only]
+            if not all_sides: raise ValueError('Those sides are no longer on the scanner: ' + name)
+            files = [f for f in files if not (len(f[0].parts) > 1 and f[0].parts[0] == 'data') or (len(f[0].parts) > 2 and f[0].parts[1] in only)]
+        empty = {d.name for d in all_sides if side_is_empty(d)}
+        if all_sides and len(empty) == len(all_sides):
+            notify('allempty', name=name); continue
+        if empty:
+            files = [f for f in files if not (len(f[0].parts) > 1 and f[0].parts[0] == 'data' and f[0].parts[1] in empty)]
+            notify('empty', name=name, count=len(empty))
         bad = [rel for rel, size in files if size > BAD_FILE_BYTES]        # garbage sizes in the scanner's index: skip, say so
         if bad: notify('badfiles', name=name, files=[str(r) for r in bad][:20], count=len(bad)); files = [f for f in files if f[1] <= BAD_FILE_BYTES]
         total = sum(size for _, size in files); copied = 0
@@ -184,10 +246,16 @@ def import_projects(root, dest, names, notify=emit, chunk_size=1024*1024, existi
             if not (staging / 'data').is_dir(): raise ValueError('Project has no scan data.')
             if models_only: (staging / MODELS_ONLY_MARK).write_text('Imported without raw frames: finished models only.\n')
             prepared = adopt_project(staging) if not models_only else None
-            candidate = dest / name; index = 1
-            while os.path.lexists(candidate):
-                candidate = dest / f'{name} ({index})'; index += 1
-            staging.rename(candidate)
+            if add_to is not None:               # picked sides into the project already on the PC: one side folder at a time
+                for side_dir in sorted((staging / 'data').iterdir()):
+                    if side_dir.is_dir() and not (add_to / 'data' / side_dir.name).exists():
+                        side_dir.rename(add_to / 'data' / side_dir.name)
+                candidate = add_to
+            else:
+                local = local_name(name); candidate = dest / local; index = 1
+                while os.path.lexists(candidate):
+                    candidate = dest / f'{local} ({index})'; index += 1
+                staging.rename(candidate)
             notify('saved', name=name, path=str(candidate), bytes=copied, prepared=prepared)
         finally:
             if staging.exists(): shutil.rmtree(staging)
@@ -234,6 +302,7 @@ def main():
     parser.add_argument('--names-json', default='[]')
     parser.add_argument('--existing', choices=['skip', 'copy'], default='skip')
     parser.add_argument('--what-json', default='{}')
+    parser.add_argument('--sides-json', default='{}')
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     try:
@@ -245,7 +314,7 @@ def main():
         elif args.command == 'import':
             names = json.loads(args.names_json)
             if not isinstance(names, list) or not all(isinstance(n, str) for n in names): raise ValueError('Select projects to import.')
-            import_projects(args.root, args.dest, names, existing=args.existing, what=json.loads(args.what_json))
+            import_projects(args.root, args.dest, names, existing=args.existing, what=json.loads(args.what_json), sides=json.loads(args.sides_json))
         elif args.command == 'wifi': receive_wifi(args.dest)
         emit('complete'); return 0
     except KeyboardInterrupt:

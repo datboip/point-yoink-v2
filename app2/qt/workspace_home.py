@@ -266,7 +266,15 @@ class WorkspaceHome(QWidget):
         # strip stays empty beside it (2026-12-03: "so much space here tho"). Everything else keeps the 18 px margin.
         def add(w, stretch=0):
             h = QHBoxLayout(); h.setContentsMargins(0, 0, 17, 0); h.addWidget(w); pv.addLayout(h, stretch)
-        label = QLabel('Your projects'); label.setFont(ui_font(18, QFont.Weight.Bold)); add(label)
+        label = QLabel('Your projects'); label.setFont(ui_font(18, QFont.Weight.Bold))
+        # beside the title: the row of buttons under the list has no room for a fourth at the panel's narrowest (460 px)
+        self.sort_b = QPushButton('Organize sides  ›'); self.sort_b.setCheckable(True); self.sort_b.setObjectName('WorkspaceSortSides'); self.sort_b.setToolTip('Copy or move scanned sides between projects, or make a new project from them')
+        self.sort_b.clicked.connect(self.organize_sides); self.sort_b.setFixedHeight(30)
+        # wide enough for its bold open state too, so it neither cuts its text nor changes size when clicked (user 2026-12-12)
+        bold = QFont(self.sort_b.font()); bold.setBold(True)
+        from PySide6.QtGui import QFontMetrics
+        self.sort_b.setFixedWidth(max(QFontMetrics(bold).horizontalAdvance(t) for t in ('‹  Organize sides', 'Organize sides  ›')) + 40)
+        head = QHBoxLayout(); head.setContentsMargins(0, 0, 17, 0); head.addWidget(label, 1); head.addWidget(self.sort_b, 0, Qt.AlignmentFlag.AlignVCenter); pv.addLayout(head)
         hint = QLabel('Choose a project to open its scans.'); hint.setProperty('role', 'hint'); hint.setWordWrap(True); add(hint)
         scroll = QScrollArea(); scroll.setFrameShape(QFrame.Shape.NoFrame); scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -294,9 +302,10 @@ class WorkspaceHome(QWidget):
         super().resizeEvent(event)
         self.start.setMaximumWidth(600)
         if self.projects_popover.isVisible(): self._place_projects_popover()
+        if getattr(self, 'org_panel', None) is not None and self.org_panel.isVisible(): self._place_org_panel()
 
     def set_current_step(self, step):
-        if step is not None and hasattr(self, 'projects_popover'): self.projects_popover.hide()
+        if step is not None and hasattr(self, 'projects_popover'): self.projects_popover.hide(); self._hide_org_panel()
         selected = {None: "Projects", 'import': 'Import', 0: "Scan", 1: "Build", 2: "Edit"}.get(step)
         for name in self.page_tools:
             tool = self.ribbon_tools[name]
@@ -323,7 +332,7 @@ class WorkspaceHome(QWidget):
         self.projects_popover.setGeometry(0, top, width, max(0, bottom - top))
 
     def toggle_projects_popover(self):
-        if self.projects_popover.isVisible(): self.projects_popover.hide(); return
+        if self.projects_popover.isVisible(): self.projects_popover.hide(); self._hide_org_panel(); return
         self.refresh_projects(); self._place_projects_popover()
         self.projects_popover.show(); self.projects_popover.raise_()
 
@@ -336,13 +345,13 @@ class WorkspaceHome(QWidget):
         if not self.projects_popover.isVisible(): self.toggle_projects_popover()
 
     def _popover_action(self, signal):
-        self.projects_popover.hide(); signal.emit()
+        self.projects_popover.hide(); self._hide_org_panel(); signal.emit()
 
     def _choose_project(self, path):
-        self.projects_popover.hide(); self.project_requested.emit(path)
+        self.projects_popover.hide(); self._hide_org_panel(); self.project_requested.emit(path)
 
     def _prepare_project(self, path):
-        self.projects_popover.hide(); self.prepare_requested.emit(path)
+        self.projects_popover.hide(); self._hide_org_panel(); self.prepare_requested.emit(path)
 
     def set_project_open(self, is_open, export=None):
         """Build, Edit, Export and the Build subtools need an open project. export: the shell's own Export state
@@ -355,7 +364,7 @@ class WorkspaceHome(QWidget):
 
     def browse_project_folder(self):
         """A real folder dialog; a scan project is a folder with a data folder in it."""
-        self.projects_popover.hide()
+        self.projects_popover.hide(); self._hide_org_panel()
         start = self.projects_dir if self.projects_dir and os.path.isdir(self.projects_dir) else os.path.expanduser("~")
         path = QFileDialog.getExistingDirectory(self, "Open project from folder", start)
         if not path: return
@@ -433,7 +442,7 @@ class WorkspaceHome(QWidget):
             # the two small lines shorten with "..." instead of holding the card wider than the list: a wide card pushed Open under the scroll bar
             folder_l = ElidedLabel(first); folder_l.setProperty('role','hint'); folder_l.setFont(ui_font(11)); cv.addWidget(folder_l)
             made = project_scanner(row['path'])
-            detail = ElidedLabel(); detail.setProperty('base', (made + ' · ' if made else '') + f'{row["sides"]} ' + ('side' if row['sides'] == 1 else 'sides') + (' · Models only' if row.get('models_only') else '') + (' · ' + BACKUP_WORDS[row.get('backup', 'unknown')][0] if BACKUP_WORDS[row.get('backup', 'unknown')][0] else ''))
+            detail = ElidedLabel(); detail.setProperty('base', (made + ' · ' if made else '') + f'{row["sides"]} ' + ('side' if row['sides'] == 1 else 'sides') + (' · Models only' if row.get('models_only') else '') + (' · Color' if row.get('color') else '') + (' · ' + BACKUP_WORDS[row.get('backup', 'unknown')][0] if BACKUP_WORDS[row.get('backup', 'unknown')][0] else ''))
             self._size_labels[row['path']] = detail; self._show_size(row['path'])
             detail.setProperty('role','hint'); detail.setFont(ui_font(11)); cv.addWidget(detail)
             actions = QVBoxLayout(); actions.setSpacing(5)
@@ -515,6 +524,39 @@ class WorkspaceHome(QWidget):
         yes.clicked.connect(lambda: self._delete_project(path, confirm))
         box.ask, box.confirm, box.question = ask, confirm, q
         return box
+
+    def organize_sides(self):
+        """Organize sides fills the page beside the project list (a panel on this page, not a window of its own)."""
+        if not self.projects_dir: return
+        p = getattr(self, 'org_panel', None)
+        if p is not None and p.isVisible():
+            if not p.busy_copying(): p.reject()
+            self._org_shown(); return
+        if p is not None and not p.busy_copying(): p.deleteLater(); p = None
+        if p is None:
+            from app2.qt.organize_sides import OrganizeSides
+            p = self.org_panel = OrganizeSides(self.projects_dir, busy=[getattr(self, '_active_project', None)], parent=self)
+            p.changed.connect(self.refresh_projects)
+        p.closed.connect(self._org_shown, Qt.ConnectionType.UniqueConnection)
+        self._place_org_panel(); p.show(); p.raise_(); p.setFocus(); self._org_shown()
+
+    def _org_shown(self):
+        """The button says which way it goes: › opens the panel to the right, ‹ folds it back (user 2026-12-12)."""
+        p = getattr(self, 'org_panel', None); on = bool(p is not None and p.isVisible())
+        self.sort_b.setChecked(on); self.sort_b.setText('‹  Organize sides' if on else 'Organize sides  ›')
+        self.sort_b.setToolTip('Close Organize sides' if on else 'Copy or move scanned sides between projects, or make a new project from them')
+
+    def _place_org_panel(self):
+        p = getattr(self, 'org_panel', None)
+        if p is None: return
+        g = self.projects_popover.geometry(); left = g.right() + 1 if self.projects_popover.isVisible() else 0
+        top = self.page_header.geometry().bottom() + 1; bottom = self.filmstrip.geometry().top()
+        p.setGeometry(left, top, max(0, self.width() - left), max(0, bottom - top))
+
+    def _hide_org_panel(self):
+        p = getattr(self, 'org_panel', None)
+        if p is not None and p.isVisible() and not p.busy_copying(): p.reject()
+        if hasattr(self, 'sort_b'): self._org_shown()
 
     def _is_active(self, path):
         a = getattr(self, '_active_project', None)

@@ -94,7 +94,7 @@ def own_icon():
 def recipe_card(text, pix):
     """A card button: its picture and a word-wrapped text beside it (a button's own text cannot wrap, so long lines were cut off)."""
     from PySide6.QtGui import QPixmap
-    card = QPushButton(); card.setCheckable(True); card.setFixedHeight(96); card.setMinimumWidth(0)
+    card = QPushButton(); card.setCheckable(True); card.setFixedHeight(106); card.setMinimumWidth(0)   # room for 3 lines at the real screen's font (96 cut the third, 2026-12-12)
     row = QHBoxLayout(card); row.setContentsMargins(12, 6, 12, 6); row.setSpacing(10)
     card.pic = QLabel(); card.pic.setFixedSize(100, 69); card.pic.setAlignment(Qt.AlignmentFlag.AlignCenter); card.pic.setPixmap(pix)
     card.text = QLabel(text); card.text.setWordWrap(True); card.text.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)

@@ -83,6 +83,9 @@ def problems(root):
     rects = []
     for w in texts:
         o = w.mapTo(root, w.rect().topLeft()); r = QRect(o, w.size()).adjusted(1, 1, -1, -1)
+        a = w.parentWidget()                   # only the part its parents show: text scrolled out of a list is clipped, not on top
+        while a is not None and a is not root:
+            r = r.intersected(QRect(a.mapTo(root, a.rect().topLeft()), a.size())); a = a.parentWidget()
         rects.append((w, r))
     for i, (a, ra) in enumerate(rects):
         for b, rb in rects[i + 1:]:
