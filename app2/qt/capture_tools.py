@@ -60,15 +60,21 @@ class CaptureTools(QWidget):
         self.view_result.clicked.connect(lambda:(self.wizard.step(3),self.wizard.show()))
         for label in (self.hint,self.detail):label.setMinimumWidth(1)   # wrapped text never widens the panel
         m=bv.contentsMargins();self.test_box.setFixedHeight(m.top()+m.bottom()+2*line+bv.spacing()+max(line,self.view_result.sizeHint().height()));self.test_box.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed);v.addWidget(self.test_box)
-        self.nudge=QWidget();form=QFormLayout(self.nudge);form.setContentsMargins(0,0,0,0);self.fields={}
+        # Two fields per row, each with room for its number, and buttons that show their whole text: in a one-column form
+        # in a narrow window the boxes were squeezed to nothing and the buttons cut off (user 2026-12-09: "cameras setup is next")
+        from PySide6.QtWidgets import QGridLayout
+        self.nudge=QWidget();form=QGridLayout(self.nudge);form.setContentsMargins(0,0,0,0);form.setHorizontalSpacing(line*2//3);form.setVerticalSpacing(line//2);self.fields={}
+        form.setColumnStretch(1,1);form.setColumnStretch(3,1);form.setColumnMinimumWidth(2,0)
         from app2.scan.fmt import W,H
         diagonal=math.hypot(W,H)
         for key,title,lo,hi,step,default in [('x','Horizontal (px)',-W/2,W/2,1,0),('y','Vertical (px)',-H/2,H/2,1,0),('angle','Rotate (deg)',-90,90,math.degrees(math.atan(1/diagonal)),0),('scale','Scale',.5,2,1/diagonal,1)]:
-            field=QDoubleSpinBox();field.setRange(lo,hi);field.setDecimals(3);field.setSingleStep(step);field.setValue(default);field.valueChanged.connect(self._changed);self.fields[key]=field;form.addRow(title,field)
-        row=QHBoxLayout();self.auto=QPushButton('Auto align');self.reset=QPushButton('Reset overlay');row.addWidget(self.auto);row.addWidget(self.reset);form.addRow(row)
+            field=QDoubleSpinBox();field.setRange(lo,hi);field.setDecimals(3);field.setSingleStep(step);field.setValue(default);field.valueChanged.connect(self._changed);self.fields[key]=field;field.setMinimumWidth(field.fontMetrics().horizontalAdvance('-0000.000')+34)
+            k=len(self.fields)-1;form.addWidget(QLabel(title),k//2,2*(k%2));form.addWidget(field,k//2,2*(k%2)+1)
+        row=QHBoxLayout();row.setSpacing(line*2//3);self.auto=QPushButton('Auto align');self.reset=QPushButton('Reset overlay');row.addWidget(self.auto);row.addWidget(self.reset);form.addLayout(row,2,0,1,4)
         self.auto.clicked.connect(self.overlay_auto);self.reset.clicked.connect(self.overlay_reset)
-        self.steps=QLabel('Steps: 1 px shift; rotation and scale move the image edge by about 1 px.');self.steps.setWordWrap(True);form.addRow(self.steps)
-        self.fit=QLabel('Color overlay only');self.fit.setWordWrap(True);form.addRow(self.fit)
+        self.steps=QLabel('Steps: 1 px shift; rotation and scale move the image edge by about 1 px.');self.steps.setWordWrap(True);self.steps.hide()   # as a tooltip on each box now: the line under the buttons read as a riddle
+        for f in self.fields.values():f.setToolTip('One click of the arrows moves the color by about 1 pixel.')
+        self.fit=QLabel('Color overlay only');self.fit.setWordWrap(True);self.fit.setProperty('role','hint');form.addWidget(self.fit,4,0,1,4);self.fit.hide()
         self.setup_window=QDialog(self);self.setup_window.setWindowTitle('Camera setup');sv=QVBoxLayout(self.setup_window);sv.addWidget(self.nudge)
         self.test_box.hide()
     def open_wizard(self):
@@ -78,7 +84,7 @@ class CaptureTools(QWidget):
         overlay=getattr(state,'overlay',None) or {};manual=overlay.get('manual',{})
         for key,field in self.fields.items():
             field.blockSignals(True);field.setValue(manual.get(key,1 if key=='scale' else 0));field.blockSignals(False)
-        fit=overlay.get('fit');self.fit.setText('Dot error %.2f to %.2f px (%d dots)' % (fit['before_px'],fit['after_px'],fit['matches']) if fit else 'Color overlay only')
+        fit=overlay.get('fit');self.fit.setText('Dot error %.2f to %.2f px (%d dots)' % (fit['before_px'],fit['after_px'],fit['matches']) if fit else 'Color overlay only');self.fit.setVisible(bool(fit))
         self.nudge.setEnabled(not state.recording);self.wizard.set_state(state)
         sweep=getattr(state,'range_test',None) or {};active=sweep.get('active',False);result=sweep.get('result');self.chart.set_result(result)
         self.range_button.setText('Range test');self.range_button.setEnabled(active or not (state.recording or state.busy or state.building or state.learning));self.reset_range.setEnabled(not active)

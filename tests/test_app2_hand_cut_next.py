@@ -19,7 +19,7 @@ def test_hand_cut_ids_and_note():
     sides = [{"id": "a", "active": True}, {"id": "b", "active": True}, {"id": "c", "active": False}]
     p = Probe(mk(["a"]), sides, 1)
     assert p._hand_cut_ids() == {"a"}
-    assert p._pager_note(1) == "base cut by hand" and p._pager_note(2) == "" and p._pager_note(3) == "left out"
+    assert p._pager_note(1) == "bed cut by hand" and p._pager_note(2) == "" and p._pager_note(3) == "left out"
 
 def test_missing_recipe_is_empty():
     assert Probe(None, [], 1)._hand_cut_ids() == set()

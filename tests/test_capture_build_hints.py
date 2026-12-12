@@ -27,7 +27,7 @@ def _values(eng, **more):
 def test_range_side_gets_its_build_settings(tmp_path):
     from app2.scan.scan_mode import device_profile
     eng = _project(tmp_path, side=device_profile('range'))
-    assert _values(eng) == (1.0, 1, 1.5)
+    assert _values(eng) == (0.6, 1, 1.5)
     g = eng.graph(with_params=POINTS)
     assert g.by_id['side.fuse@side'].params['voxel'] == 1.0 and g.by_id['fused'].leaf.get('max_depth') == {'side': 1000}
 
@@ -71,7 +71,7 @@ def test_range_plus_blend_gets_a_band_that_fits_its_spacing(tmp_path):
     """The Plus band was tuned for 0.4 mm; at the RANGE's 1 mm it gave a striped surface (2026-11-23)."""
     from app2.scan.scan_mode import device_profile
     p = _project(tmp_path, side=device_profile('range')).graph(with_params=PLUS).by_id['fused'].params
-    assert (p['point_distance'], p['trunc_mm'], p['smooth_mm']) == (1.0, 3.0, 0.8)
+    assert (p['point_distance'], p['trunc_mm'], p['smooth_mm']) == (0.6, 3.0, 0.8)
     p = _project(tmp_path / 'm', near=dict(mode='near')).graph(with_params=PLUS).by_id['fused'].params
     assert (p['point_distance'], p['trunc_mm'], p['smooth_mm']) == (0.4, 1.2, 0.24)
 
@@ -105,3 +105,33 @@ def test_the_points_blend_takes_the_part_of_the_hint_it_knows(tmp_path):
     g = _project(tmp_path, side=device_profile('range')).graph(with_params={'fused.method': 'points'})
     op = next(s for s in g.steps if s.kind == 'op' and s.op['tool'] == 'match_cleaned_sides')
     assert op.op['on'] is True and op.params == {'distance_mm': 3.0}
+
+
+def test_a_default_picked_on_purpose_beats_the_scans_own_value(tmp_path):
+    """RANGE has its own spacing (1 mm then, 0.6 since 2026-12-09: 1 mm showed steps, finer than 0.6 only added noise); typing 0.40 (the plain default) into the box changed nothing, 2026-12-08."""
+    from app2.scan.scan_mode import device_profile
+    eng = _project(tmp_path, side=device_profile('range'))
+    assert eng.graph().by_id['fused'].params['point_distance'] == 0.6
+    eng.set({'fused.point_distance': 0.4})
+    assert eng.graph().by_id['fused'].params['point_distance'] == 0.4
+    eng.reset(['fused.point_distance'])
+    assert eng.graph().by_id['fused'].params['point_distance'] == 0.6
+
+
+def test_a_miraco_project_still_saves_nothing_for_a_default(tmp_path):
+    eng = _project(tmp_path, near=dict(mode='near'))
+    eng.set({'fused.point_distance': 0.6}); eng.set({'fused.point_distance': 0.4})
+    assert 'point_distance' not in (eng.recipe().get('params', {}).get('fused') or {})
+
+
+def test_the_box_shows_the_value_the_build_uses():
+    from types import SimpleNamespace
+    from app2.qt.build_step import BuildStepPage
+    node = lambda params, method='tsdf': {'params': params, 'method': method}
+    page = SimpleNamespace(snap=SimpleNamespace(recipe={}, node=lambda n: node({'point_distance': 1.0}) if n == 'fused' else None))
+    shown = lambda path, v: BuildStepPage._scan_value(page, path, v)
+    assert shown('fused.point_distance', 0.4) == 1.0                     # untouched: the scan's own value
+    assert shown('fused.point_distance', 0.6) == 0.6                     # the user's value
+    assert shown('side.fuse.voxel', 0.4) == 0.4 and shown('fused.method', 'tsdf') == 'tsdf'
+    page.snap.node = lambda n: None
+    assert shown('fused.point_distance', 0.4) == 0.4

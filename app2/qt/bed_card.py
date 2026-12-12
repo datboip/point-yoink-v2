@@ -169,7 +169,7 @@ class BedView(QWidget):
         left = r.x()
         if self.info is not None:
             o = getattr(self.info, "outline", None)
-            t = ("Bed %d x %d mm" % (round(o[3]), round(o[4]))) if o and o[0] == "rect" else "Platter %d mm across" % round(2 * self.info.radius)
+            t = ("Bed %d x %d mm" % (round(o[3]), round(o[4]))) if o and o[0] == "rect" else "Bed %d mm across" % round(2 * self.info.radius)
             left = chip(p, r.x() + 12, r.bottom() - 12 - fm.height() - 8, [(t, None)], 12).right()
         hint = "Stop learning brings the live camera back." if self.deg is not None else "Click the Bed card again for the live camera."
         x = r.right() - 16 - fm.horizontalAdvance(hint)

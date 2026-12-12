@@ -99,6 +99,9 @@ def calib_size(raw):
     return (w, h) if 16 <= w <= 8192 and 16 <= h <= 8192 else (800, 600)
 
 
+EDGE_CUT_DEG = 70.0      # --edge-cut: pixels whose surface is seen more edge-on than this are left out
+
+
 def read_calib(path, size=None):
     """fx, fy, cx, cy of the depth camera. With `size` (W, H of the depth frames in use) the values are scaled from the
     size the file was made for to that width; without it they are the file's own values."""
@@ -267,6 +270,7 @@ def _plus_integrate(a, jobs, load, dev, res):
         if runs and runs[-1][0][5] == j[5]: runs[-1].append(j)
         else: runs.append([j])
     workers = max(1, int(a.plus_workers)); sem = threading.Semaphore(4 * workers); stop = threading.Event()
+    between = str(getattr(a, "edge_cut", "")).lower() in ("true", "on", "1")   # part of "Remove grid stripes"
 
     def integrate_frame(r):
         dph, d, Tcm, cal = r
@@ -304,7 +308,22 @@ def _plus_integrate(a, jobs, load, dev, res):
         u = (Xc[:, 0] * fx / zc + (cx + 0.5)).floor(); v = (Xc[:, 1] * fy / zc + (cy + 0.5)).floor()
         inb = u.ge(0).logical_and(u.le(Ww - 1)).logical_and(v.ge(0)).logical_and(v.le(Hh - 1)).logical_and(z.gt(1.0))
         lin = v.clip(0, Hh - 1).to(o3c.int64) * Ww + u.clip(0, Ww - 1).to(o3c.int64)
-        dd = (dt.reshape((-1,)).to(o3c.float32) * a.depth_scale)[lin]; sdf = dd - z
+        flat = dt.reshape((-1,)).to(o3c.float32) * a.depth_scale
+        dd = flat[lin]
+        if between:
+            # depth read between the four pixels around the voxel instead of at the nearest one: the nearest pixel is up
+            # to half a pixel off, which on a tilted face is a step in depth, and the steps line up into stripes. Only
+            # where all four have depth and agree (no edge between them); elsewhere the nearest pixel as before.
+            uf = Xc[:, 0] * fx / zc + cx; vf = Xc[:, 1] * fy / zc + cy
+            u0 = uf.floor(); v0 = vf.floor(); au = uf - u0; av = vf - v0
+            ins = u0.ge(0).logical_and(u0.le(Ww - 2)).logical_and(v0.ge(0)).logical_and(v0.le(Hh - 2))
+            l0 = v0.clip(0, Hh - 2).to(o3c.int64) * Ww + u0.clip(0, Ww - 2).to(o3c.int64)
+            d00 = flat[l0]; d10 = flat[l0 + 1]; d01 = flat[l0 + Ww]; d11 = flat[l0 + Ww + 1]
+            lo = o3c.minimum(o3c.minimum(d00, d10), o3c.minimum(d01, d11)); hi = o3c.maximum(o3c.maximum(d00, d10), o3c.maximum(d01, d11))
+            ok = ins.logical_and(lo.gt(0)).logical_and((hi - lo).le(T)).to(o3c.float32)
+            bil = (d00 * (1 - au) + d10 * au) * (1 - av) + (d01 * (1 - au) + d11 * au) * av
+            dd = bil * ok + dd * (1 - ok)
+        sdf = dd - z
         valid = inb.logical_and(dd.gt(0)).logical_and(sdf.ge(-T))
         band = valid.logical_and(sdf.le(T)); free = valid.logical_and(sdf.gt(T))
         sel = band.logical_or(free).nonzero()[0]
@@ -490,6 +509,7 @@ def main():
     ap.add_argument("--plus-field-smooth", type=float, default=0.8, help="plus: weighted Gaussian blur of the tsdf, sigma in voxels (0 = off)")
     ap.add_argument("--plus-smooth-min-sides", type=int, default=3, help="plus: blur only voxels with band updates from at least this many sets")
     ap.add_argument("--plus-workers", type=int, default=6, help="plus: frame loading threads")
+    ap.add_argument("--edge-cut", default="False", help="True: leave out depth pixels seen more edge-on than EDGE_CUT_DEG. A face that turns through edge-on during the scan otherwise comes out with regular stripes (one per grid layer it crosses)")
     ap.add_argument("--plus-acc", default=None, help="plus: also save the accumulators here (.npz) for re-extraction")
     ap.add_argument("--plus-from-acc", default=None, help="plus: skip integration, extract from saved accumulators")
     a = ap.parse_args()
@@ -572,7 +592,13 @@ def main():
             color_type=o3d.pipelines.integration.TSDFVolumeColorType.RGB8 if fuse_color else o3d.pipelines.integration.TSDFVolumeColorType.NoColor)
 
     n = 0; cur_cal = None; grid = None; cur_size = None
-    cos_min = float(np.cos(np.radians(a.grazing)))
+    # Edge-on views: a face the turn carries through edge-on is read there at a pixel per millimeter or worse, and those
+    # readings left regular stripes on it, one per grid layer the face crosses (user 2026-12-08: "it removed some stripes but
+    # it feels like it added it elsewhere" about turning the grid instead). Measured on one side of the flipper scan: stripes
+    # strong with every pixel kept, faint with a cut at 80 degrees, gone at 70; a perfect made-up slab showed the same.
+    edge_cut = str(a.edge_cut).lower() in ("true", "on", "1"); clean_on = a.filter > 0 or edge_cut
+    jump_mm = a.filter if a.filter > 0 else float("inf")
+    cos_min = float(np.cos(np.radians(min(a.grazing, EDGE_CUT_DEG) if edge_cut and a.filter > 0 else EDGE_CUT_DEG if edge_cut else a.grazing)))
     def clean_frame(d, cal, pixel_grid=None):
         """Drop the pixels the scanner would not trust: depth jumps (edges, flying pixels) and surfaces seen edge-on."""
         nonlocal grid
@@ -582,7 +608,7 @@ def main():
         jump = np.zeros_like(valid)
         for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0)):
             zs = np.roll(z, (dy, dx), axis=(0, 1)); vs = np.roll(valid, (dy, dx), axis=(0, 1))
-            jump |= vs & (np.abs(zs - z) > a.filter)
+            jump |= vs & (np.abs(zs - z) > jump_mm)
         edge = jump | ~valid
         edge = edge | np.roll(edge, 1, 0) | np.roll(edge, -1, 0) | np.roll(edge, 1, 1) | np.roll(edge, -1, 1)   # one-pixel skirt
         # surface normal from the depth gradient, compared with the view ray
@@ -623,26 +649,26 @@ def main():
         if not deletes: return d
         from scanner.stages.tools.edits import mask_side_depth
         return mask_side_depth(d, pose_mm, cal, deletes["ops"], deletes["stages"], a.depth_scale)
+    def load_plus(job):
+        """The classic loop's frame preparation below, for one job: same reads, clean-up, pose choice and platter
+        cut. -> (dph, depth, camera(OpenCV) -> output 4x4 in mm, cal) or None."""
+        dph, gp, T, cal, P, size, own, deletes = job
+        if not os.path.exists(dph[:-4] + ".inf"): return None
+        Wj, Hj = size
+        raw = np.frombuffer(open(dph, "rb").read(), dtype=np.uint16)
+        if raw.size != Wj * Hj: emit("warn", msg="frame %s has %d pixels, expected %dx%d; skipped" % (os.path.basename(dph), raw.size, Wj, Hj)); return None
+        d = raw.reshape(Hj, Wj).copy()
+        d[d * a.depth_scale > a.max_depth] = 0
+        if clean_on: d = clean_frame(d, cal)
+        pose = gp.get(frame_key(dph))
+        if pose is None and own and gp: return None
+        if pose is None: pose = read_pose(dph[:-4] + ".inf")
+        else: pose = pose.copy()
+        if P is not None: d = cull_below_plane(d, pose, cal, P)
+        d = cull_side_deletes(d, pose, cal, deletes)
+        if T is not None: pose = T @ pose
+        return dph, d, pose @ F, cal
     if a.mode == "plus":
-        def load_plus(job):
-            """The classic loop's frame preparation below, for one job: same reads, clean-up, pose choice and platter
-            cut. -> (dph, depth, camera(OpenCV) -> output 4x4 in mm, cal) or None."""
-            dph, gp, T, cal, P, size, own, deletes = job
-            if not os.path.exists(dph[:-4] + ".inf"): return None
-            Wj, Hj = size
-            raw = np.frombuffer(open(dph, "rb").read(), dtype=np.uint16)
-            if raw.size != Wj * Hj: emit("warn", msg="frame %s has %d pixels, expected %dx%d; skipped" % (os.path.basename(dph), raw.size, Wj, Hj)); return None
-            d = raw.reshape(Hj, Wj).copy()
-            d[d * a.depth_scale > a.max_depth] = 0
-            if a.filter > 0: d = clean_frame(d, cal)
-            pose = gp.get(frame_key(dph))
-            if pose is None and own and gp: return None
-            if pose is None: pose = read_pose(dph[:-4] + ".inf")
-            else: pose = pose.copy()
-            if P is not None: d = cull_below_plane(d, pose, cal, P)
-            d = cull_side_deletes(d, pose, cal, deletes)
-            if T is not None: pose = T @ pose
-            return dph, d, pose @ F, cal
         result=fuse_plus(a, jobs, load_plus, dev)
         if result==0 and use_color:
             from scanner.color_frames import paint
@@ -667,12 +693,12 @@ def main():
             d = raw.reshape(Hj, Wj).copy()
             d[d * a.depth_scale > a.max_depth] = 0
             pixel_grid = None
-            if a.filter > 0 or P is not None:
+            if clean_on or P is not None:
                 pixel_grid = getattr(prep_local, "grid", None)
                 if pixel_grid is None or pixel_grid[0].shape != d.shape:
                     pixel_grid = np.meshgrid(np.arange(Wj, dtype=np.float32), np.arange(Hj, dtype=np.float32))
                     prep_local.grid = pixel_grid
-            if a.filter > 0: d = clean_frame(d, cal, pixel_grid)
+            if clean_on: d = clean_frame(d, cal, pixel_grid)
             pose = gp.get(frame_key(dph))
             if pose is None and own and gp: return None
             if pose is None: pose = read_pose(inf)
@@ -710,7 +736,7 @@ def main():
                 if raw.size != W * H: emit("warn", msg="frame %s has %d pixels, expected %dx%d; skipped" % (os.path.basename(dph), raw.size, W, H)); continue
                 d = raw.reshape(H, W).copy()
                 d[d * a.depth_scale > a.max_depth] = 0
-                if a.filter > 0: d = clean_frame(d, cal)
+                if clean_on: d = clean_frame(d, cal)
                 pose = gp.get(frame_key(dph))            # camera->world (scanner frame), translation in mm
                 if pose is None and own and gp: continue  # track.py lost this frame: the scanner's pose for it is the slip we are avoiding
                 if pose is None: pose = read_pose(inf)

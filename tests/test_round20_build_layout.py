@@ -33,7 +33,7 @@ def test_progress_names_step_and_is_compact(app):
     nodes={"side.platter@s":{"state":"start","n":1,"id":"side.platter@s"}}
     vp.card.show_state("Working","Starting","",.12,24,0,nodes=nodes)
     vp._place();app.processEvents()
-    assert vp.card.title.text()=="Side 1: Cut base"
+    assert vp.card.title.text()=="Side 1: Cut bed"
     assert vp.card.l1.text()==""                       # the step is the title; not written again under the globe
     assert vp.card.anim.height()<=64 and vp.card.log.height()<=80
     assert vp.card.height()<vp.main.height()*.65

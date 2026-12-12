@@ -71,7 +71,7 @@ class NullBed:
     def take_message(self): return None                                  # Learn bed's result for the hint line, once
     def camera_geo(self, side, recording): return None
     def dots(self, side, recording): return None
-    def base_text(self, side, recording): return "base: Auto (no bed learned)"
+    def base_text(self, side, recording): return "bed: Auto (no bed learned)"
     def card_base(self, side): return "auto"                              # "bed" or "auto"
     def summary(self): return None                                       # the bed as a BedInfo, or None
     def profiles(self): return ()                                        # the bed profiles' names
@@ -100,5 +100,5 @@ def load_bed_hook():
         from app2.scan.bed_adapter import ScannerBed
         return ScannerBed()
     except Exception as e:
-        print("bed adapter did not load (%s: %s); Auto remove base only" % (type(e).__name__, e), flush=True)
+        print("bed adapter did not load (%s: %s); Auto remove bed only" % (type(e).__name__, e), flush=True)
         return NullBed()

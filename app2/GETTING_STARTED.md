@@ -6,11 +6,11 @@ The app works with the MIRACO and the RANGE. Steps that are different for the RA
 
 ## 1. Set up the camera, once
 
-The MIRACO is calibrated at the factory. The app only needs a copy of its camera files, once per camera.
+The MIRACO is calibrated at the factory. The app only needs a copy of its calibration files, once per camera.
 
-1. On the scanner itself, not PC mode, scan anything in **Near** mode and save it.
+1. On the scanner itself, not PC mode, scan anything in **Near** mode and save it. A few seconds is enough.
 2. Do the same in **Far** mode.
-3. Plug in USB, pick **File Transfer** on the scanner, then **File → Import scanner projects** and import both.
+3. Plug in USB, pick **File Transfer** on the scanner, open **Import** and click **Get calibration files**.
 
 **Settings → Camera setup** on the Scan page shows which camera is set up.
 

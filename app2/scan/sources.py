@@ -45,8 +45,32 @@ def other_scanner(dev=None):
     return camera_model(dev or DEPTH_DEV) not in (None, "miraco")
 
 
-def _miraco_only(what):
-    if other_scanner(): raise RuntimeError("%s is another scanner, not a MIRACO: %s not sent" % (DEPTH_DEV, what))
+def foreign_camera(dev=None):
+    """True when the camera at `dev` is not a scanner of ours at all (a webcam, another maker's scanner): it is left alone."""
+    from app2.scan import usb_mode
+    return usb_mode.foreign_camera(dev or DEPTH_DEV)
+
+
+FOREIGN_TEXT = "Another camera is plugged in where the scanner is expected, so it is left alone. Connect the scanner by USB and choose PC mode on it."
+KNOWN_TEXT = "A %s is plugged in. PointYoink can't scan with it yet, so it is left alone. To scan, connect the MIRACO by USB and choose PC mode on it."
+
+
+def foreign_text(dev=None):
+    """The banner for a camera that is not ours: names it when it is a scanner we know of."""
+    from app2.scan import usb_mode
+    name = usb_mode.foreign_name(dev or DEPTH_DEV)
+    return KNOWN_TEXT % name if name else FOREIGN_TEXT
+
+
+def miraco_depth():
+    """The MIRACO's depth camera node: looked up by USB id, /dev/video0 when it cannot be (tests, no MIRACO)."""
+    from app2.scan import usb_mode
+    return usb_mode.miraco_nodes().get("depth", DEPTH_DEV)
+
+
+def _miraco_only(what, dev=None):
+    dev = dev or miraco_depth()
+    if other_scanner(dev) or foreign_camera(dev): raise RuntimeError("%s is another camera, not a MIRACO: %s not sent" % (dev, what))
 
 
 def set_ir_gain(g):
@@ -54,15 +78,15 @@ def set_ir_gain(g):
     and refuses manual exposure, so gain is the brightness knob. Measured on a dark part: gain 4 gave about 2x the depth
     of the default 1; 15 clips the IR and loses depth again."""
     if no_device(): _refuse("IR gain")
-    _miraco_only("IR gain")
+    dev = miraco_depth(); _miraco_only("IR gain", dev)
     # a timeout: a call stuck on a half-gone USB device would hold up every later gain and LED change
-    subprocess.run(["v4l2-ctl", "-d", DEPTH_DEV, "--set-ctrl=gain=%d" % int(g)], capture_output=True, timeout=5)
+    subprocess.run(["v4l2-ctl", "-d", dev, "--set-ctrl=gain=%d" % int(g)], capture_output=True, timeout=5)
 
 
 def fill_led(on):
     if no_device(): _refuse("fill LED")
-    _miraco_only("the fill light setting")
-    set_fill_led(on)
+    dev = miraco_depth(); _miraco_only("the fill light setting", dev)
+    set_fill_led(on, dev)
 
 
 class Frame:
@@ -218,11 +242,22 @@ class LiveSource(FrameSource):
         self.depth_dev = depth_dev
         self.proc = self.rgb = None; self.gen = 0; self.running = False; self.sink = None; self.seq = 0; self.pumps = []
 
-    def present(self): return os.path.exists(self.depth_dev) and not (self.default_argv and other_scanner(self.depth_dev))
+    def _locate(self):
+        """The MIRACO's cameras by USB id: another camera plugged in first moves it off /dev/video0 and /dev/video2."""
+        if not self.default_argv: return
+        from app2.scan import usb_mode
+        n = usb_mode.miraco_nodes()
+        if "depth" in n: self.depth_dev = n["depth"]; self.depth_argv = MIRACO.depth_argv(n["depth"])
+        if "color" in n: self.colour_argv = MIRACO.color_argv(n["color"])
+
+    def present(self):
+        self._locate()
+        return os.path.exists(self.depth_dev) and not (self.default_argv and (other_scanner(self.depth_dev) or foreign_camera(self.depth_dev)))
 
     def gone_text(self):
         if self.default_argv and os.path.exists(self.depth_dev) and other_scanner(self.depth_dev):
             return "A RANGE is plugged in, and this project was made with a MIRACO. Start a new project to scan with the RANGE."
+        if self.default_argv and os.path.exists(self.depth_dev) and foreign_camera(self.depth_dev): return foreign_text(self.depth_dev)
         return "Scanner disconnected. Connect the USB cable and choose PC mode on the scanner. We will reconnect automatically."
 
     def _pump(self, p, gen):               # never drop a raw frame; the session decides what to keep
@@ -293,7 +328,9 @@ class LiveSource(FrameSource):
 
     def _find_cameras(self):
         """Before the real stream commands run: is the camera there ours to use."""
+        self._locate()
         if other_scanner(self.depth_dev): raise RuntimeError("%s is another scanner, not a MIRACO" % self.depth_dev)
+        if foreign_camera(self.depth_dev): raise RuntimeError("%s is another camera, not a MIRACO: left alone" % self.depth_dev)
 
     def _started(self, gen):               # the streams of connection `gen` were just opened
         if self.start_fn is not None: self.device.q.put((self._send_start, gen, None))
@@ -305,7 +342,7 @@ class LiveSource(FrameSource):
         while self.seq == seq:
             if self.gen != gen or not self.running or self.stopping or time.monotonic() > end: return
             time.sleep(.05)
-        if self.gen != gen or self.stopping or no_device() or other_scanner(self.depth_dev): return
+        if self.gen != gen or self.stopping or no_device() or other_scanner(self.depth_dev) or foreign_camera(self.depth_dev): return
         from app2.scan.tracking import LIVE_MAX_DEPTH_MM
         self.start_fn(LIVE_MAX_DEPTH_MM); self.starts_sent += 1
 

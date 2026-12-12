@@ -116,10 +116,14 @@ def project_sizes(root, notify=emit, every=400):
     cache = _load_cache(); todo = []
     for project in sorted(projects, key=lambda p: (sides[p], p.name.lower())):     # fewest sides first: most rows fill fast
         stamp = _stamp(project); hit = cache.get(project.name)
-        if hit and hit.get('stamp') == stamp:                    # unchanged since last read: shown at once, no walk over USB
+        # a remembered size of 0 files is never trusted: it was written when the scanner had stopped answering (the walk
+        # skips what it cannot read), and from then on real projects showed "0 B" (user 2026-12-10: "0b but there are a few?")
+        if hit and hit.get('stamp') == stamp and hit.get('files'):   # unchanged since last read: shown at once, no walk over USB
             notify('size', name=project.name, models=hit['models'], full=hit['full'], files=hit['files'], mfiles=hit.get('mfiles'), bad=hit.get('bad', 0),
                    done=True, cached=True, state='seen', first_seen=hit.get('first_seen'))
-        else: todo.append((project, stamp, 'changed' if hit else 'new', (hit or {}).get('first_seen') or time.time()))
+        else:      # a remembered zero with the same stamp is a bad read, not a change: it said "Changed on scanner" on every such row
+            state = 'new' if not hit else 'seen' if hit.get('stamp') == stamp else 'changed'
+            todo.append((project, stamp, state, (hit or {}).get('first_seen') or time.time()))
     for project, stamp, state, first_seen in todo:
         models = full = files = bad = mfiles = 0
         for folder, dirs, names in os.walk(project, followlinks=False):
@@ -133,7 +137,7 @@ def project_sizes(root, notify=emit, every=400):
                 if not raw: models += n; mfiles += 1
                 if files % every == 0: notify('size', name=project.name, models=models, full=full, files=files, mfiles=mfiles, bad=bad, done=False, state=state, first_seen=first_seen)
         notify('size', name=project.name, models=models, full=full, files=files, mfiles=mfiles, bad=bad, done=True, state=state, first_seen=first_seen)
-        cache[project.name] = dict(stamp=stamp, models=models, full=full, files=files, mfiles=mfiles, bad=bad, first_seen=first_seen); _save_cache(cache)
+        if files: cache[project.name] = dict(stamp=stamp, models=models, full=full, files=files, mfiles=mfiles, bad=bad, first_seen=first_seen); _save_cache(cache)
 
 
 def import_projects(root, dest, names, notify=emit, chunk_size=1024*1024, existing='skip', what=None):

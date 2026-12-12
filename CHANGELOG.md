@@ -2,6 +2,26 @@
 
 All notable changes to PointYoink.
 
+## 2.0.9
+
+- USB import works when the desktop has already opened the scanner.
+- Import page redone: the scanner sits in a strip at the top, the project list gets the full width, sides show as picture cards, and the list from last time shows at once while the scanner is read again.
+- Import has Get calibration files: one click copies both cameras' calibration from projects on the scanner.
+- Import has Disconnect USB and Stop reading, and connects by itself when File Transfer is already on.
+- The Camera setup window is simpler, with plain steps.
+- The app says bed everywhere: Cut bed, Remove bed, Keep the bed.
+- Build: Remove grid stripes clears the faint stripes on flat faces (Standard and Plus, off by default).
+- RANGE scans build at 0.6 mm by default.
+- The view stays where it was after a rebuild.
+- The build window says what the Standard blend is working on.
+- The aim mark stays put when the part is lost for a moment.
+- Cut shape has tilt rings.
+- The Motion tab fits without a scroll bar.
+- Closing the app from the Import page works every time.
+- Other cameras (webcams, other scanners) are left alone, and the MIRACO is found even when another camera was plugged in first.
+- Test a scanner starts on a device that has cameras.
+- The open project's card says Go to.
+
 ## 2.0.8
 
 - Clicks on the model land where you click (Cut shape and Visible only selection were off on some graphics cards).

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Plain descriptions of all active build nodes, without a GUI dependency."""
-NAMES={'side.fuse':'Fusion','side.platter':'Cut base','side.keep':'Isolation','lineup.pairs':'Line-up pairs',
+NAMES={'side.fuse':'Fusion','side.platter':'Cut bed','side.keep':'Isolation','lineup.pairs':'Line-up pairs',
        'lineup.place':'Place sides','lineup.refine':'Refine line-up','fused':'Fusion','meshed':'Mesh','report':'Coverage'}
 
 def headline(nodes,words=None):

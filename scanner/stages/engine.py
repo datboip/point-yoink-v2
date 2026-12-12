@@ -278,9 +278,9 @@ class Engine:
             k, v = self._canon(path, v); ch[k] = v
 
         def fn(r):
-            notes = []
+            notes = []; hints = self._build_hints(r)
             for path, v in ch.items():
-                old, new = PR.set_path(r, path, v)
+                old, new = PR.set_path(r, path, v, keep=path in hints)
                 p, _d = PR.param_of(path)
                 notes.append("%s %s -> %s" % (p.label or path, PR.fmt(old), PR.fmt(new)))
             return note or self._label(ch) + ": " + "; ".join(notes), "; ".join(notes)
@@ -698,7 +698,7 @@ class Engine:
             return H({"engine": ENGINE_VERSION, "parent": ins["parent"], "tool": st.method.name, "version": st.method.version,
                       "op": payload, "lineup": ins.get("lineup"), "code": code})
         return H({"engine": ENGINE_VERSION, "node": st.id, "method": st.method.name, "version": st.method.version,
-                  "params": st.params, "inputs": ins, "leaf": st.leaf, "code": code})
+                  "params": PR.key_params(getattr(st.method, "node", None), st.method.name, st.params), "inputs": ins, "leaf": st.leaf, "code": code})
 
     def _out_meta(self, st, meta, outs):
         if meta.get("alias_of"):

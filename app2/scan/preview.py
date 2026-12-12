@@ -523,7 +523,11 @@ class Composer:
         calm=bool((self.framing or {}).get('finding_bed'))
         # While the bed is still being looked for the part box stays hidden, but the aim mark shows: it is how you center
         # the scanner on the part, bed or no bed (2026-12-07: "aim mark helps to find center so it should work without a bed").
-        guides=dict(size=[W,H]) if area is None else dict(size=[W,H],aim=area['center']) if calm else dict(area,size=[W,H],aim=area['center'],box=area['outline'])
+        # The aim mark stays where it last was when the part is lost for a moment (a flat sheet on the bed made it blink in
+        # and out, user 2026-12-08: "center mark keeps disappearing and fighting with me").
+        if area is not None:self._aim_kept=list(area['center'])
+        kept=getattr(self,'_aim_kept',None)
+        guides=(dict(size=[W,H]) if kept is None else dict(size=[W,H],aim=kept)) if area is None else dict(size=[W,H],aim=area['center']) if calm else dict(area,size=[W,H],aim=area['center'],box=area['outline'])
         if self.dot_data is not None:guides.update(self.dot_data)   # depth dots need no bed: shown from the first frame
         if not calm and self.color_missing is not None:guides['missing_xy']=self.color_missing
         if guides is not None and self.zref and RGB_CAL is not None:

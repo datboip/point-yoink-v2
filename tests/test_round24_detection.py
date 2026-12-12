@@ -12,10 +12,10 @@ def bundle(path,fx=800):
 
 
 def test_near_registry_is_separate_and_rejects_far(tmp_path):
-    near=calibration.store(bundle(tmp_path/'n'),tmp_path/'config','near')
+    near=calibration.store(bundle(tmp_path/'n',1143),tmp_path/'config','near')
     far=calibration.store(bundle(tmp_path/'f',500),tmp_path/'config','far')
     assert near['folder']!=far['folder']
-    assert calibration.load(near['folder'],'near')['intrinsics'][0]==800
+    assert calibration.load(near['folder'],'near')['intrinsics'][0]==1143   # a real near lens: 800 is under the near-far line, and store now refuses the other camera's files
     with pytest.raises(calibration.CalibrationUnavailable):calibration.load(far['folder'],'near')
 
 

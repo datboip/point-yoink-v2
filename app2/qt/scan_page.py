@@ -57,6 +57,7 @@ class RewindBar(QFrame):
 class ScanPage(QWidget):
     build_done = Signal()           # Build combined model, pressed here, finished and made a model: show the Build step
     new_scan_wanted = Signal()      # the banner's New scan button
+    import_wanted = Signal()        # Camera setup's Get camera files from the scanner: open Import
     guide_changed = Signal(bool)    # the first scan guide shown or hidden: the top bar's Guide button follows
 
     def __init__(self, bridge, gl=False, parent=None):
@@ -214,6 +215,7 @@ class ScanPage(QWidget):
         self._far_process=None
         c.calibration_setup.toggled.connect(lambda _on: self._controls_changed())
         c.choose_far.clicked.connect(self.choose_far_calibration)
+        c.get_files.clicked.connect(lambda:(c.calibration_setup.setChecked(False),self.import_wanted.emit()))
         c.capture_tools.overlay_changed.connect(lambda values:self._cmd('set_overlay',values))
         c.capture_tools.overlay_auto.connect(lambda:self._cmd('auto_overlay'))
         c.capture_tools.overlay_reset.connect(lambda:self._cmd('reset_overlay'))
@@ -356,9 +358,9 @@ class ScanPage(QWidget):
                 near_path=_load_settings().get('near_param') or ''
             except Exception:near_path=''
             near_ok=bool(near_path) and os.path.exists(os.path.join(near_path,'Pl.bin'))
-        c.setup_status.setText("Up close camera: %s<br>Distance scan camera: %s" % (
-            "<b>set up</b>" if near_ok else "<span style='color:#ff8a80'>not set up yet</span>",
-            "<b>set up</b>" if far_ok else "<span style='color:#ff8a80'>not set up yet</span>: scan in Far mode on the scanner and import it"))
+        ok="<b style='color:#7fd18b'>Set up</b>";no="<b style='color:#ff8a80'>Not set up yet</b>"
+        c.setup_status.setText("<table cellspacing='0' cellpadding='2'><tr><td>Up close camera (Near)&nbsp;&nbsp;&nbsp;&nbsp;</td><td>%s</td></tr>"
+            "<tr><td>Distance scan camera (Far)&nbsp;&nbsp;&nbsp;&nbsp;</td><td>%s</td></tr></table>" % (ok if near_ok else no,ok if far_ok else no))
         missing=getattr(s,'calibration_missing',None)
         needs_setup=bool(getattr(s,'calibration_error',None)) if missing is None else bool(missing)
         dragging=c.range.dragging or c.gain.dragging

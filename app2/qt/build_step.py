@@ -400,7 +400,7 @@ class BuildStepPage(QWidget):
 
     def _clear_view(self):
         """Nothing in the view, and no picture on its way to it (a test's stand-in page may have no view at all)."""
-        self.view_id = getattr(self, "view_id", 0) + 1; self.pending_view = None; self.shown = {}
+        self.view_id = getattr(self, "view_id", 0) + 1; self.pending_view = None; self.shown = {}; self._cam_stage = None      # another project: its model is framed afresh
         vp = getattr(self, "vp", None)
         if vp is None: return
         try:
@@ -1068,7 +1068,7 @@ class BuildStepPage(QWidget):
     def _build_cut_ui(self):
         self._cspots = {"fused": [], "meshed": []}; self.cut_ui = {}
         for stage in ("fused", "meshed"):
-            body = self.panel[stage].bodies.get("Cut base")
+            body = self.panel[stage].bodies.get("Cut bed")
             if body is None: continue
             box = QWidget(); v = QVBoxLayout(box); v.setContentsMargins(0, 4, 0, 0); v.setSpacing(6)
             info = QLabel(W.SPOTS["cut_info"]); info.setWordWrap(True); info.setProperty("role", "hint"); v.addWidget(info)
@@ -1088,7 +1088,7 @@ class BuildStepPage(QWidget):
 
     def _cut_on(self):
         return bool(self.gl and self.stage in ("fused", "meshed") and self.stage in getattr(self, "cut_ui", {})
-                    and self.panel[self.stage].current == "Cut base" and self.vp.view.items)
+                    and self.panel[self.stage].current == "Cut bed" and self.vp.view.items)
 
     def _cut_local(self, world):
         """A click in the view as a point of the model itself (the view may show it turned by the saved orientation)."""
@@ -1098,7 +1098,7 @@ class BuildStepPage(QWidget):
         return [float(x) for x in (Mi[:3, :3] @ np.asarray(world, float) + Mi[:3, 3])]
 
     def _cut_margin(self, stage):
-        c = self._ctl(self.panel[stage].bodies["Cut base"], param="margin")
+        c = self._ctl(self.panel[stage].bodies["Cut bed"], param="margin")
         return float(c.value()) if c is not None else 1.5
 
     def _cut_plane(self, stage):
@@ -2073,7 +2073,7 @@ class BuildStepPage(QWidget):
         pl = [n for n in self._nodes("side") if n["id"].startswith("side.platter@")]
         if not pl: return "", "", None, None
         no_base=[n for n in pl if (n.get("stats") or {}).get("base_cut_skipped")]
-        if len(no_base)==len(pl):return "No base in view: nothing to cut","",None,None
+        if len(no_base)==len(pl):return "No bed in view: nothing to cut","",None,None
         pl=[n for n in pl if n not in no_base]
         enabled=[n for n in pl if n.get("method")!="none"]
         built = [n for n in enabled if n.get("status") in ("fresh", "adopted", "done", "cached", "warn", "check")
@@ -2086,12 +2086,12 @@ class BuildStepPage(QWidget):
         if bad:                                           # which sides, and what to do there: a first-timer can't act on "Check cuts"
             ns = [str(x) for x in bad if x]; one = len(bad) == 1
             who = ("side " + ns[0]) if one and ns else ("%d side%s" % (len(bad), "" if one else "s"))
-            return sub, "Check " + who, "warn", ("%s: Auto left the base on. If you still see base there, open %s and use Manual."
+            return sub, "Check " + who, "warn", ("%s: Auto left the bed on. If you still see the bed there, open %s and use Manual."
                                                  % (("Side%s %s" % ("" if one else "s", ", ".join(ns))) if ns else "A side", "it" if one else "each"))
-        if len(built) < len(enabled): return sub, "Needs build", "warn", "Press Apply or Rebuild: some base cuts are out of date."
-        if cut == 0: return sub, "Not removed", "warn", "Pick how to cut the base, then press Apply. No base cut is in use yet."
-        if cut < len(pl): return sub, "Some sides", "warn", "Pick the sides to cut, then press Apply. Some sides still have their base."
-        return sub, "", None, "Every side has its base cut. Check the result before going on."
+        if len(built) < len(enabled): return sub, "Needs build", "warn", "Press Apply or Rebuild: some bed cuts are out of date."
+        if cut == 0: return sub, "Not removed", "warn", "Pick how to cut the bed, then press Apply. No bed cut is in use yet."
+        if cut < len(pl): return sub, "Some sides", "warn", "Pick the sides to cut, then press Apply. Some sides still have their bed."
+        return sub, "", None, "Every side has its bed cut. Check the result before going on."
 
     def _refresh_rows(self):
         if "orient" in self.stages.rows and self.snap is not None and self.snap.sides:
@@ -2221,8 +2221,21 @@ class BuildStepPage(QWidget):
     def _recipe_value(self, path):
         from stages import params as PR
         r = (self.snap.recipe if self.snap else None) or {}
-        try: return PR.get_path(r, path)
+        try: v = PR.get_path(r, path)
         except Exception: return None
+        return self._scan_value(path, v)
+
+    def _scan_value(self, path, v):
+        """A Fused or Meshed setting left at its default shows the value the build really uses: the scans' own profile
+        can replace it (RANGE builds at 1 mm, and the box said 0.40, 2026-12-08)."""
+        from stages import params as PR
+        try:
+            p, d = PR.param_of(path)
+            if d["side"] is not None or d["node"] not in ("fused", "meshed") or d["name"] == "method" or v != p.default: return v
+            n = self.snap.node(d["node"]) or {}
+            if d["method"] and n.get("method") != d["method"]: return v
+            return (n.get("params") or {}).get(d["name"], v)
+        except Exception: return v
 
     def _list_token(self, sid=None):
         sid = sid or self.stage
@@ -2828,7 +2841,7 @@ class BuildStepPage(QWidget):
         """The Cut base status line: what the last build found on this side (Manual: whether the spots mark it yet), and how much
         the pending cut takes."""
         w = W.CUT; st = (node or {}).get("stats") or (node or {}).get("last_stats") or {}; src = st.get("source") or ""
-        if st.get("base_cut_skipped") and method not in ("none","manual"):return "No base in view: nothing to cut",None
+        if st.get("base_cut_skipped") and method not in ("none","manual"):return "No bed in view: nothing to cut",None
         if method == "none": return w["kept"], None
         if method == "manual": text, level = (w["hand_ready"] if spots >= 3 else w["found"]["manual"] if src == "manual" else w["hand_wait"]), None
         elif not st: return w["unbuilt"], None
@@ -3141,8 +3154,11 @@ class BuildStepPage(QWidget):
 
 
     def _should_frame(self, req):
-        """Re-frame when the stage changes; changing a placed side keeps the camera."""
-        return self.shown.get("stage") != req.get("stage")
+        """Re-frame when the stage changes; changing a placed side keeps the camera. So does a rebuild of the step being
+        looked at: the view is emptied while a build runs, and the finished model used to be framed from scratch, so the spot
+        the user had zoomed in on to compare was lost (2026-12-08: "it makes it go back home so i cant tell the diff").
+        Kept per project and step, not in self.shown: the end of a run drops and reconnects the project, which empties that."""
+        return getattr(self, "_cam_stage", None) != (getattr(self, "host_root", None), req.get("stage"))
 
 
 
@@ -3202,6 +3218,7 @@ class BuildStepPage(QWidget):
         if self.stage == "report": self.panel["report"].set_guide(guide)
         self._maybe_prompt_orientation()
         it0 = out["items"][0] if out["items"] else {}
+        self._cam_stage = (getattr(self, "host_root", None), req.get("stage"))      # the camera is set for this step of this project (see _should_frame)
         self.shown = {"path": req.get("path"), "stage": req.get("stage"), "readonly": out.get("readonly"), "published": bool(req.get("published")),
                       "n": out.get("n") or sum(int(it.get("n") or 0) for it in out["items"]),
                       "kind": it0.get("kind"), "nv": len(it0["V"]) if it0.get("kind") == "mesh" and len(out["items"]) == 1 else None}
@@ -3260,13 +3277,13 @@ class BuildStepPage(QWidget):
         if sid == "side":
             if not side: return [("Side", None)]
             head = "Side %d of %d" % (side["n"], len(s.sides))
-            if self._platter_preview(): return [(head + " \u00b7 before the platter cut", None)]
-            return [(head + (" \u00b7 platter cut" if self._platter_method() != "none" else ""), None)]
+            if self._platter_preview(): return [(head + " \u00b7 before the bed cut", None)]
+            return [(head + (" \u00b7 bed cut" if self._platter_method() != "none" else ""), None)]
         if sid == "lineup": return [(W.VIEW["chip"].format(stage="Line-up", summary=W.VIEW["lineup_chip"].format(n=n_in)), None)]
         if sid == "fused":
             n = s.node("fused") or {}
             stats=n.get("stats") or {}
-            warning=next((w for w in n.get("warn",[]) if w.startswith("Built the classic way")),None)
+            warning=next((w for w in (n.get("warn") or []) if w.startswith("Built the classic way")),None)
             if warning:return [(warning.split(" (",1)[0],"warn")]
             spacing=stats.get("spacing_mm",(n.get("params") or {}).get("point_distance",0.4))
             return [(W.VIEW["chip"].format(stage="Fused", summary=sides), None),
@@ -4508,7 +4525,7 @@ class BuildStepPage(QWidget):
         b.set_note(W.EXPORT["saving"].format(name=name))
 
         def done(r):
-            text = W.EXPORT["done"].format(name=name, mb="%.1f" % (r["bytes"] / 1e6), faces=r["faces"])
+            text = W.EXPORT["done"].format(name=name, mb="%.1f" % (r["bytes"] / 1e6), faces=int(r["faces"]))
             if stale: text += " It is the last built model.ply: Meshed is out of date."
             b.set_note(text); self.tell(text, level="warn" if stale else "info", secs=12, action=lambda p=dst: self.open_folder_of(p), button_text="Open folder")
 
@@ -4651,8 +4668,8 @@ class BuildStepPage(QWidget):
 
         def done(r):
             mb = "%.1f" % (r["bytes"] / 1e6); dims = r.get("dims") or ""
-            if with_scan: text = E["zip_done"].format(name=name, mb=mb, faces=r["faces"], dims=dims, sides=r.get("sides", 0), s="" if r.get("sides") == 1 else "s")
-            else: text = E["done"].format(name=name, mb=mb, faces=r["faces"], dims=dims)
+            if with_scan: text = E["zip_done"].format(name=name, mb=mb, faces=int(r["faces"]), dims=dims.replace(" ", "\u00a0"), sides=r.get("sides", 0), s="" if r.get("sides") == 1 else "s")
+            else: text = E["done"].format(name=name, mb=mb, faces=int(r["faces"]), dims=dims.replace(" ", "\u00a0"))
             if stale: text += " It is the last built model.ply: Meshed is out of date."
             b.set_note(text); self.tell(text, level="warn" if stale else "info", secs=12, action=lambda p=dst: self.open_folder_of(p), button_text="Open folder")
 

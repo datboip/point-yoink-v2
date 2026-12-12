@@ -23,8 +23,8 @@ def _send(command, node="/dev/video0"):
     finally: os.close(fd)
 
 
-def set_fill_led(on):
-    _send(led_command(on))
+def set_fill_led(on, node="/dev/video0"):
+    _send(led_command(on), node)
 
 
 # What RevoScan sends when it starts a MIRACO in PC mode (2026-11-25, read off its USB traffic). Without it the depth stream

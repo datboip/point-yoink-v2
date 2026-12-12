@@ -137,7 +137,7 @@ class SidePlay:
             n = np.asarray(j["n"], float)
             if n.shape == (3,) and np.isfinite(n).all() and np.linalg.norm(n) > 1e-6:
                 self.plane = (n / np.linalg.norm(n), float(j["d"]) / np.linalg.norm(n), bool(j.get("keep_above", True)))
-                self.margin = float(j.get("margin", LOW_MM)); self.plane_source = "Cut base" if cached else "saved side plane"
+                self.margin = float(j.get("margin", LOW_MM)); self.plane_source = "Cut bed" if cached else "saved side plane"
         except (OSError, ValueError, KeyError, TypeError): pass
 
     def depth(self, k):
@@ -558,7 +558,7 @@ def render_timelapse(project, out=None, sides=None, layout="model", height=None,
     turns = (1.0 if orbit else 0.0) if turns is None else float(turns)
     if not np.isfinite(turns) or turns < 0: raise ValueError('Camera turns must be a finite nonnegative number.')
     for side in plays:
-        if side.plane is None: raise ValueError('Build Cut base for this side before exporting the timelapse.')
+        if side.plane is None: raise ValueError('Build Cut bed for this side before exporting the timelapse.')
     n_hold = int(round(HOLD_SECS * fps)) if len(plays) > 1 else 0
     grow = spread([len(s.entries) for s in plays], max(2 * len(plays), total - n_hold * len(plays)))
     fused_total = sum(len(s.entries) for s in plays)

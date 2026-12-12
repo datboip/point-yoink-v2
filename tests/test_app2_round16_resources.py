@@ -68,6 +68,8 @@ def test_resource_panel_shows_accounting_and_last_average(app):
     panel=ResourcePanel('CPU',sampler=sm)
     assert '20.0%' in panel.accounting.text() and '40.0%' in panel.accounting.text()
     assert 'Last build average' in panel.average.text() and len(panel.graph.series)==2
+    assert panel.average.text().startswith('Last build average (') and ', over' not in panel.average.text()   # the time is not a tail that wraps alone
+    assert panel.average.fontMetrics().horizontalAdvance(panel.average.text())<=440                              # one line in the 520 px window
     panel.mode.setCurrentIndex(0);assert not panel.values['threads'].isEnabled()
     panel.mode.setCurrentIndex(1);panel.values['threads'].setValue(3);panel.save.click()
     assert R.budget().cpu_threads==3 and 'next build step' in panel.note.text()

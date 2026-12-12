@@ -9,7 +9,7 @@
 
 **A full app for 3D scanners on Linux: scan, build the model on your own PC, clean it up and export it for printing.**
 
-PointYoink takes you from the scanner to a printable file. Scan live with the scanner plugged in, or pull projects you scanned on the scanner over USB or Wi-Fi. Then build, line up sides, cut the base off, edit, and export to STL, OBJ, PLY or 3MF. Your scans stay on your computer. The scanner's files are only copied, never changed. Today it works with the Revopoint MIRACO and the Revopoint RANGE; more scanners can follow.
+PointYoink takes you from the scanner to a printable file. Scan live with the scanner plugged in, or pull projects you scanned on the scanner over USB or Wi-Fi. Then build, line up sides, cut the bed off, edit, and export to STL, OBJ, PLY or 3MF. Your scans stay on your computer. The scanner's files are only copied, never changed. Today it works with the Revopoint MIRACO and the Revopoint RANGE; more scanners can follow.
 
 The website is [pointyoink.com](https://pointyoink.com).
 
@@ -88,7 +88,7 @@ Plug the MIRACO in over USB and pick **PC mode** on its screen. The live view sh
 
 **RANGE:** plug it in over USB and it shows up by itself. Pick the **Surface** that matches the part (Normal, Dark, Shiny or Sprayed) and keep the scanner about 430 to 530 mm from it; the distance line under the view says when you are too close or too far. Scan one part with one scanner at a time: two scanners pointed at the same part disturb each other's infrared pattern.
 
-Once per MIRACO, the app needs a copy of its camera files: scan anything with Small part and with Large part on the scanner itself, then import both projects (**Settings → Camera setup** on the Scan page shows which cameras are set up). If you scan on a turntable with dots, **Learn bed** teaches the app your bed first.
+Once per MIRACO, the app needs a copy of its calibration files: scan anything in Near mode and in Far mode on the scanner itself, then plug in USB in File Transfer mode, open **Import** and click **Get calibration files** (**Settings → Camera setup** on the Scan page shows which cameras are set up). If you scan on a turntable with dots, **Learn bed** teaches the app your bed first.
 
 Click the **SCANNER** tile at the top right for the scanner window. Its **Use and limits** tab shows the scanner's frame rate and limits. Its **Motion** tab shows how the scanner is turned, from its motion stream over Wi-Fi, which connects by itself when it can find the scanner and asks for the address when it can't. The two-step calibration there makes the horizon follow how you hold it.
 
@@ -134,7 +134,7 @@ The **Advanced** tab sets the recipe's parts yourself: the build method, the det
 
 Not sure? **Ultra Yoink** builds several recipes one after another (it shows the time and disk space first), then lets you flip between the results.
 
-Build's side rail also has **Cut base**, **Smooth**, **Simplify** and **Line-up** as steps of their own. The build is a row of stages (Side, Line-up, Fused, Meshed, Coverage), each with tools that preview their change before you press Apply.
+Build's side rail also has **Cut bed**, **Smooth**, **Simplify** and **Line-up** as steps of their own. The build is a row of stages (Side, Line-up, Fused, Meshed, Coverage), each with tools that preview their change before you press Apply.
 
 ### Edit
 

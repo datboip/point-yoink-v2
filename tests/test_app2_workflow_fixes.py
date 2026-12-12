@@ -160,7 +160,7 @@ def test_calibration_comes_from_the_project_when_the_default_is_missing(tmp_path
     assert find_param(None, None, str(tmp_path), fallback=missing) == os.path.join(side, "param")     # a new project: the newest side's
     empty = tmp_path / "empty-root"; empty.mkdir()
     assert find_param(None, None, str(empty), fallback=missing) is None
-    assert "no camera files yet" in NO_CALIBRATION and "Up close" in NO_CALIBRATION   # the text was rewritten with the device steps (2026-10-24)
+    assert "no calibration files yet" in NO_CALIBRATION and "Up close" in NO_CALIBRATION and "Get calibration files" in NO_CALIBRATION   # the text was rewritten with the device steps (2026-10-24)
 
 
 def test_build_stays_usable_without_a_scanner_and_says_why_when_the_session_stopped(window, tmp_path):
@@ -307,7 +307,7 @@ def test_export_sheet_format_goes_to_the_host_and_is_remembered_and_meshed_shows
     win._menu_action("export_as"); d = win.build.export_dlg; assert d.isVisible()
     d.fmt_b["obj"].click(); d.ok_b.click()
     assert pump(lambda: "Saved part.obj" in win.toast.text.text(), 5), win.toast.text.text()
-    assert "10.0 x 20.0 x 30.0 mm" in win.toast.text.text() and not d.isVisible()
+    assert "10.0 x 20.0 x 30.0 mm" in win.toast.text.text().replace("\u00a0", " ") and not d.isVisible()      # numbers and units are kept together with no-break spaces
     assert saved[0][0].endswith("ProjectLiveF_print.obj") and "OBJ" in saved[0][1]
     assert win.engines[p].exported[-1][2:] == ("obj", None)
     win.workspace.ribbon_tools["Export"].click(); assert d.isVisible() and d.choice() == ("obj", False)

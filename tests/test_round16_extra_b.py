@@ -102,10 +102,10 @@ def test_peak_vram_log_counts_own_process_not_desktop(monkeypatch):
 
 def test_no_base_status_is_calm_and_never_asks_for_a_rebuild():
     from app2.qt.build_step import BuildStepPage
-    node=dict(id='side.platter@s',method='auto',status='done',stats=dict(source='no base in view',base_cut_skipped=True))
+    node=dict(id='side.platter@s',method='auto',status='done',stats=dict(source='no bed in view',base_cut_skipped=True))
     self=NS(snap=NS(out=lambda *a:None),_nodes=lambda group:[node])
-    assert BuildStepPage._base_state(self)==('No base in view: nothing to cut','',None,None)
-    assert BuildStepPage._cut_status(self,node,'auto')==('No base in view: nothing to cut',None)
+    assert BuildStepPage._base_state(self)==('No bed in view: nothing to cut','',None,None)
+    assert BuildStepPage._cut_status(self,node,'auto')==('No bed in view: nothing to cut',None)
 
 
 def test_no_bed_observer_unknown_does_not_guess_when_view_files_are_missing(tmp_path):

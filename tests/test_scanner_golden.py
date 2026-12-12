@@ -232,6 +232,8 @@ def test_miraco_light_and_gain_commands(usb_control, monkeypatch):
     monkeypatch.delenv("POINTYOINK_NO_DEVICE", raising=False)
     ran = []; monkeypatch.setattr(sources.subprocess, "run", lambda *a, **k: ran.append((a, k)))
     monkeypatch.setattr(sources, "other_scanner", lambda dev=None: False)
+    monkeypatch.setattr(sources, "foreign_camera", lambda dev=None: False)    # whatever is really plugged in stays out of it
+    monkeypatch.setattr(sources, "miraco_depth", lambda: "/dev/video0")
     sources.set_ir_gain(4); sources.set_ir_gain(15.7)
     assert ran == [((["v4l2-ctl", "-d", "/dev/video0", "--set-ctrl=gain=4"],), dict(capture_output=True, timeout=5)),
                    ((["v4l2-ctl", "-d", "/dev/video0", "--set-ctrl=gain=15"],), dict(capture_output=True, timeout=5))]

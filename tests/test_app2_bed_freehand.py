@@ -19,7 +19,7 @@ def test_pick_freehand_clears_the_bed_and_is_remembered(tmp_path, monkeypatch):
     assert 'Freehand' in msg and a.bed is None and a.plane is None and a.freehand and a.profile == FREEHAND
     assert not (tmp_path / 'bed.json').exists() and (tmp_path / 'bed_prev.json').exists()
     assert bedlib.read_project_profile(str(tmp_path))['kind'] == 'none' and bedlib.picked_profile() == FREEHAND
-    assert a.base_text(NS(bed=None), True) == 'base: none (freehand)'
+    assert a.base_text(NS(bed=None), True) == 'bed: none (freehand)'
     b = ScannerBed.__new__(ScannerBed); b.bed = b.plane = b.pending = None; b.profile = None
     b._choose(str(tmp_path)); assert b.freehand and b.profile == FREEHAND
 
@@ -34,4 +34,4 @@ def test_bed_card_and_session_pick():
     s.recording = s.busy = s.building = False; s.bed = NS(learning=False, pick_profile=lambda n, sides: 'ok'); s.project = NS(sides=[])
     s._log = log.append; s.remove_base = True; s._set_remove_base = lambda on: off.append(on); s._reset_mode_detection = lambda: None
     s.picked = None; s._emit_sides = lambda: None; s._emit_state = lambda: None
-    s._pick_bed(FREEHAND); assert off == [False] and any('Remove base' in l for l in log)
+    s._pick_bed(FREEHAND); assert off == [False] and any('Remove bed' in l for l in log)

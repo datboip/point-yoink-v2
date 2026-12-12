@@ -88,11 +88,12 @@ def row_label(text, role="section"):
     l = QLabel(text); l.setProperty("role", role); return l
 
 
-CAMERA_SETUP_STEPS=("<b>The scanner is calibrated at the factory.</b> The app only needs a copy of its camera files, once per camera.<br>"
-    "1. On the MIRACO itself (not PC mode), scan anything in <b>Near</b> mode and save it. Color on or off, either is fine.<br>"
-    "2. Do the same scan in <b>Far</b> mode.<br>"
-    "3. Plug the USB in, pick <b>File Transfer</b> on the scanner, then here File, <b>Import scanner projects</b>, and import both.<br>"
-    "Each import brings its camera's files. Or press Choose below and pick the <b>param</b> folder inside such a project.")
+CAMERA_SETUP_INTRO="The scanner is calibrated at the factory. The app only needs a copy of its calibration files, once for each camera."
+CAMERA_SETUP_STEPS=("On the MIRACO itself (not PC mode), scan anything in <b>Near</b> mode, about 50 frames, and save it. The scan itself is not used.",
+    "Do the same in <b>Far</b> mode, as a new project.",
+    "Plug in the USB cable and pick <b>File Transfer</b> on the scanner.",
+    "Here in the app, open <b>Import</b>, press <b>Connect USB</b>, then <b>Get calibration files</b>.")
+CAMERA_SETUP_MANUAL="Already have a scanner project on this PC? Choose the <b>param</b> folder inside it."
 
 class ElidedLabel(QLabel):
     """One line of text that ends in "..." when it does not fit (a plain QLabel cuts it off at one end)."""
@@ -618,10 +619,10 @@ class ControlRow(QWidget):
 
 BELOW_BED_TIP = ("Cut below bed: leaves out the floor and the turntable stand under the bed. They don't turn with the "
                  "part and can confuse tracking. The bed top stays. Leave this on.")
-REMOVE_BASE_TIP = ("Remove base: hides the bed in the 3D view, the way the finished model will look. "
+REMOVE_BASE_TIP = ("Remove bed: hides the bed in the 3D view, the way the finished model will look. "
                    "The build always removes the bed either way.")
 KEEP_BASE_TIP = ("The 3D view shows the bed. The build still removes it from the finished model "
-                 "(turn Remove base on to hide it here too).")
+                 "(turn Remove bed on to hide it here too).")
 
 
 class Controls(QFrame):
@@ -664,18 +665,39 @@ class Controls(QFrame):
         self.live_build=LiveBuildControls();v.addWidget(self.live_build)
         self.calibration_info=ElidedLabel("Calibration source not saved")   # one steady line; the full text on hover
         self.calibration_info.setProperty("role","hint");v.addWidget(self.calibration_info)
-        self.calibration_setup=button('Camera setup', 'plain', 'Once per camera: the app keeps a copy of the scanner\'s own camera files. Opens the steps.')
+        self.calibration_setup=button('Camera setup', 'plain', 'Once per camera: the app keeps a copy of the scanner\'s own calibration files. Opens the steps.')
         self.calibration_setup.setCheckable(True);v.addWidget(self.calibration_setup)
         from PySide6.QtWidgets import QDialog
         self.calibration_tools=QDialog(self);self.calibration_tools.setWindowTitle('Camera setup');cv=QVBoxLayout(self.calibration_tools)
-        self.setup_steps=QLabel(CAMERA_SETUP_STEPS);self.setup_steps.setWordWrap(True);self.setup_steps.setStyleSheet('color:#e7edf5;');self.setup_steps.setTextFormat(Qt.TextFormat.RichText);cv.addWidget(self.setup_steps)
-        self.setup_status=QLabel('');self.setup_status.setWordWrap(True);self.setup_status.setStyleSheet('color:#e7edf5;');self.setup_status.setTextFormat(Qt.TextFormat.RichText);cv.addWidget(self.setup_status)
+        # Wide enough to read, and in the order people need it: which cameras are set up, how to set one up, the button;
+        # the color overlay fine-tuning last, under its own heading (it sat on top, squeezed, user 2026-12-09)
+        # One thing per block with air between: which cameras are set up, the numbered steps (each its own row, so a
+        # wrapped line hangs under its text, not under the number), the by-hand choice, then the color overlay
+        # (user 2026-12-09: "bad wordwrap and now its even more confusing condensed")
+        self.calibration_tools.setMinimumWidth(600);cv.setContentsMargins(22,18,22,18);cv.setSpacing(8)
+        def rich(text,role=None):
+            l=QLabel(text);l.setWordWrap(True);l.setTextFormat(Qt.TextFormat.RichText)
+            if role:l.setProperty('role',role)
+            else:l.setStyleSheet('color:#e7edf5;')
+            return l
+        cv.addWidget(rich('<b>Your cameras</b>'))
+        self.setup_status=rich('');cv.addWidget(self.setup_status);cv.addSpacing(12)
+        cv.addWidget(rich('<b>Set up a camera</b>'));cv.addWidget(rich(CAMERA_SETUP_INTRO,'hint'))
+        steps=QGridLayout();steps.setContentsMargins(0,4,0,0);steps.setHorizontalSpacing(10);steps.setVerticalSpacing(8);steps.setColumnStretch(1,1);self.setup_steps=[]
+        for k,text in enumerate(CAMERA_SETUP_STEPS):
+            n=rich('%d.' % (k+1));n.setWordWrap(False);steps.addWidget(n,k,0,Qt.AlignmentFlag.AlignTop|Qt.AlignmentFlag.AlignRight);t=rich(text);steps.addWidget(t,k,1);self.setup_steps.append(t)
+        cv.addLayout(steps);cv.addSpacing(12)
+        # the short way: Import reads the camera files straight off the scanner (user 2026-12-10: "do we direct people to do this")
+        self.get_files=button('Get calibration files from the scanner','primary','Opens Import. Connect the scanner there and press Get calibration files.');cv.addWidget(self.get_files);cv.addSpacing(8)
+        cv.addWidget(rich(CAMERA_SETUP_MANUAL,'hint'))
         self.choose_far=button("Choose Distance scan calibration...");cv.addWidget(self.choose_far)
         self.rebuild_far=button("Rebuild Distance scan copy");cv.addWidget(self.rebuild_far)
         self.far_copy_note=QLabel("");self.far_copy_note.setWordWrap(True);cv.addWidget(self.far_copy_note)
         self.calibration_tools.hide()
         def setup_visible(on):
             self.calibration_tools.setVisible(on)
+            if on:      # as tall as its wrapped text needs at this width: the size Qt guessed cut the last lines and squeezed the buttons
+                d=self.calibration_tools;w=max(600,d.width());d.resize(w,max(d.height(),d.layout().totalHeightForWidth(w)))
         self.calibration_setup.toggled.connect(setup_visible)
         self.framing_row=QWidget();actions=QHBoxLayout(self.framing_row);actions.setContentsMargins(0,0,0,0);actions.setSpacing(v.spacing()//2)
         self.frame_range=QToolButton();self.frame_range.setText('Use part Range');self.frame_range.setToolTip('Set Range to fit the part seen so far, so the bed and background are left out.')
@@ -709,7 +731,7 @@ class Controls(QFrame):
         for t in ("LED",):self.led.setText(t);sizes.append(self.led.sizeHint().width())
         self.led.setText("LED");self.led.setFixedSize(max(sizes),self.led.sizeHint().height())   # fixed both ways: on, off and sent styles never move the rows
         self.below_bed = button("Cut below bed", "choice", BELOW_BED_TIP); self.below_bed.setCheckable(True); self.below_bed.setChecked(True)
-        self.remove_base = button("Remove base", "choice", REMOVE_BASE_TIP); self.remove_base.setCheckable(True); self.remove_base.setChecked(True)
+        self.remove_base = button("Remove bed", "choice", REMOVE_BASE_TIP); self.remove_base.setCheckable(True); self.remove_base.setChecked(True)
         # what Auto gain is doing: a line of its own under the buttons, full width, wrapping, hidden when empty (beside
         # the buttons it was squeezed to "Auto g...", seen live)
         self.auto_msg = QLabel(); self.auto_msg.setProperty("role", "hint"); self.auto_msg.setWordWrap(True); self.auto_msg.hide()
@@ -733,7 +755,7 @@ class Controls(QFrame):
         self.bed_lift=QSpinBox();self.bed_lift.setRange(-50,50);self.bed_lift.setSuffix(' mm');self.bed_lift.setSpecialValueText('');self.bed_lift.setPrefix('')
         self.bed_lift.setAccessibleName('Bed height');self.bed_lift.setToolTip('Moves the Cut below bed plane up (+) or down (-) while you scan. Raise it if the table shows in the model; lower it if the purple cut sits on the part.')
         self.bed_lift.valueChanged.connect(self.bed_lift_changed);lift_row.addWidget(self.bed_lift)
-        self.lift_help=HelpButton('Bed height','The cut plane comes from the table dots or Auto remove base. When it lands above the part (purple over the part, nothing building), lower it a few mm; when the table shows in the model, raise it. Works while scanning. Goes back to 0 when the app starts.',self);lift_row.addWidget(self.lift_help)
+        self.lift_help=HelpButton('Bed height','The cut plane comes from the bed dots or Auto remove bed. When it lands above the part (purple over the part, nothing building), lower it a few mm; when the table shows in the model, raise it. Works while scanning. Goes back to 0 when the app starts.',self);lift_row.addWidget(self.lift_help)
         v.addLayout(lift_row)
         # Cut below bed and Remove base sit beside Fill LED when the column has room, else on a row of their own (fit_width)
         self.bottom = bottom; self.bed_row = QHBoxLayout(); self.bed_row.setSpacing(8); v.addLayout(self.bed_row)
@@ -750,7 +772,16 @@ class Controls(QFrame):
         self.below_bed.toggled.connect(self.below_bed_toggled); self.remove_base.toggled.connect(self.remove_base_toggled)
         from app2.qt.capture_tools import CaptureTools
         self.capture_tools=CaptureTools();v.addWidget(self.capture_tools)
-        cv.insertWidget(0,self.capture_tools.nudge)
+        from PySide6.QtWidgets import QFrame
+        cv.addSpacing(10);rule=QFrame();rule.setFixedHeight(1);rule.setStyleSheet('background:#3b424b;');cv.addWidget(rule);cv.addSpacing(10)
+        # the overlay boxes are for the rare case and stay folded away (user 2026-12-09: "need simple ... simple options and steps")
+        self.overlay_more=button('Color looks shifted? Fine-tune the color overlay','plain');self.overlay_more.setCheckable(True);cv.addWidget(self.overlay_more)
+        self.overlay_box=QWidget();ob=QVBoxLayout(self.overlay_box);ob.setContentsMargins(0,4,0,0);ob.setSpacing(8)
+        ob.addWidget(rich('Press Auto align first. The boxes move the color by hand. The shape of the scan does not change.','hint'));ob.addWidget(self.capture_tools.nudge)
+        cv.addWidget(self.overlay_box);self.overlay_box.hide()
+        def overlay_open(on):
+            self.overlay_box.setVisible(on);d=self.calibration_tools;d.layout().activate();d.resize(d.width(),d.layout().totalHeightForWidth(d.width()))
+        self.overlay_more.toggled.connect(overlay_open)
         v.removeWidget(self.calibration_setup);section=self.setup_section=QLabel('Camera setup and tests');section.setProperty('role','hint');v.insertWidget(v.indexOf(self.capture_tools),section);v.insertWidget(v.indexOf(self.capture_tools),self.calibration_setup)
         self._show_range(100, 450); self.gain_row.value.setText("4")
 
@@ -947,7 +978,10 @@ class SideCard(QFrame):
         self.lost.setText("%d lost" % c["lost"] if c["lost"] else ""); self.lost.setVisible(bool(c["lost"]))
         base = c.get("base")
         if base:
-            self.base.setText("base from bed" if base == "bed" else "base: Auto")
+            # the tag names the bed it used, and is never narrower than its words (they touched the border, user 2026-12-07)
+            name = str(c.get("bed_name") or "").strip(); name = name if len(name) <= 18 else name[:17].rstrip() + "\u2026"
+            self.base.setText(("bed: " + name if name else "bed: from its dots") if base == "bed" else "bed: Auto")
+            self.base.setMinimumWidth(QFontMetrics(ui_font(11)).horizontalAdvance(self.base.text()) + 22)
             role = "badge-bed" if base == "bed" else "badge-auto"
             if self.base.property("role") != role: self.base.setProperty("role", role); repolish(self.base)
         self.base.setVisible(bool(base))

@@ -212,6 +212,16 @@ TIPS = ["Put the scanner on a table, pointing at something with detail, like a s
         "Your scanner's own app is not needed. This test does not change anything on the scanner."]
 
 
+def first_with_cameras(devs, video_nodes=None):
+    """Which listed device to start on: the first one with camera views. A board with no cameras (an ESP32 on the same
+    PC) was picked as "your scanner" over a Seal with two, and the Camera views step was skipped (2026-12-10). It stays
+    in the list to pick by hand."""
+    video_nodes = video_nodes or sc.video_nodes
+    for row, d in enumerate(devs):
+        if any(video_nodes(i) for i in d.get("ids", [d["id"]])): return row
+    return 0
+
+
 def next_steps():
     """What the test does after this page as one slim strip, the tips folded away, and what happens to the report."""
     box = QWidget(); v = QVBoxLayout(box); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(8)
@@ -2139,7 +2149,7 @@ class ScannerTest(QDialog):
         self.pages.setCurrentWidget(self.detail if devs else self.empty); self.save_b.setEnabled(bool(devs))
         if not devs: self._stop_all(); self.pick = None; self.facts.setText("No scanner found yet."); self._verdict()
         elif keep in ids: self.list.setCurrentRow(ids.index(keep))
-        else: self.list.setCurrentRow(0)
+        else: self.list.setCurrentRow(first_with_cameras(devs))
 
     def _picked(self, row):
         self._stop_all()

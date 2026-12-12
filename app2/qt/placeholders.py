@@ -8,7 +8,7 @@ from app2.qt.theme import ui_font
 
 SENTENCES = {
     "Review": "Look over the built model and how well each side lined up. Not built yet.",
-    "Clean": "Cut away stray bits and the base by hand. Not built yet.",
+    "Clean": "Cut away stray bits and the bed by hand. Not built yet.",
     "Measure": "Measure distances and diameters on the model. Not built yet.",
     "Export": "Save your model with File > Export STL. More export formats are not built yet.",
 }

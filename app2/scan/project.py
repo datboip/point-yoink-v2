@@ -148,7 +148,7 @@ class Project:
         if bed is None or not bed.save(sd, tp, auto, n_):
             if (bed is None or not bed.available) and fmt.plane_source(tp) == "bed":
                 if not sd.bed_plane_said:
-                    sd.bed_plane_said = True; log("side %d: its base cut came from the bed (Learn bed) and is kept as it was" % n_)
+                    sd.bed_plane_said = True; log("side %d: its bed cut came from the learned bed and is kept as it was" % n_)
             else:
                 fmt.write_auto_plane(sd.table, tp, source=bed is not None and bed.size is not None)
         if bed is not None:

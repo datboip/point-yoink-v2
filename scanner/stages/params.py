@@ -29,6 +29,7 @@ class Param:
     choices: tuple = ()
     legacy_flag: str = None       # the script flag; passed only when the value differs from the script's own default
     script_default: object = None  # the script's own default when it differs from ours (None = same as default)
+    quiet: bool = False           # left out of a step's key while at its default, so adding it does not mark projects 'to rebuild'
 
     def coerce(self, v):
         if isinstance(v, str) and self.type != "str":
@@ -149,7 +150,9 @@ COMMON = {
 }
 
 METHOD_PARAMS = {
-    ("fused", "tsdf"): list(TSDF_PARAMS),
+    ("fused", "tsdf"): list(TSDF_PARAMS) + [
+        P("edge_cut", "bool", False, label="Leave out edge-on views", help="leave out depth seen more edge-on than 70 degrees: takes out the regular stripes on flat faces", legacy_flag="--edge-cut", quiet=True),
+    ],
     ("fused", "points"): [
         P("step", "int", 2, 1, 8, 1, "px", help="use every Nth pixel of every frame"),
         P("edge_px", "float", 6.0, 0, 30, 1, "px", help="points closer than this to a depth edge weigh less"),
@@ -173,6 +176,7 @@ METHOD_PARAMS = {
         P("drop_enclosed", "bool", True, help="drop surface sealed inside the part (no scanner can see it) and ragged rims (drop_enclosed.py)"),
         P("enclosed_rays", "int", 32, 8, 128, 8, "", help="rays per side of each point for the enclosed test", advanced=True),
         P("tidy_rounds", "int", 4, 0, 10, 1, "", help="rounds of dropping rim triangles that hang on by one edge", advanced=True),
+        P("edge_cut", "bool", False, label="Leave out edge-on views", help="leave out depth seen more edge-on than 70 degrees: takes out the regular stripes on flat faces", legacy_flag="--edge-cut", quiet=True),
         P("fallback", "bool", True, help="if the plus fuse fails (e.g. GPU out of memory), build with the classic fuse and retry next run", advanced=True),
     ],
     ("meshed", "poisson"): [
@@ -456,8 +460,10 @@ def get_path(recipe, path):
     return p.default
 
 
-def set_path(recipe, path, value):
-    """Set (sparse: a value equal to the default is removed). value 'revo' = the Revo value. Returns (old, new)."""
+def set_path(recipe, path, value, keep=False):
+    """Set (sparse: a value equal to the default is removed). value 'revo' = the Revo value. Returns (old, new).
+    keep=True saves the value even when it equals the default: the scans' own profile would otherwise put its own
+    value back over a default the user picked on purpose (RANGE asks for 1 mm; 0.40 typed in the box did nothing)."""
     p, d = param_of(path)
     old = get_path(recipe, path)
     if isinstance(value, str) and value.strip().lower() == "revo" and p.type != "str":
@@ -467,7 +473,7 @@ def set_path(recipe, path, value):
     e, k = _slot(recipe, d, True)
     e.pop(k, None)
     base = get_path(recipe, "%s.%s" % (d["node"], d["name"])) if d["side"] is not None else p.default
-    if v == base: pass
+    if v == base and not keep: pass
     else: e[k] = v
     prune(recipe)
     return old, v
@@ -636,3 +642,9 @@ def apply_preset(recipe, name, fragment=None):
     promote_fused_cuts(r)
     prune(r)
     return r
+
+
+def key_params(node, method, params):
+    """A step's params as they go into its key: a quiet param at its default is left out."""
+    q = {p.name: p.default for p in METHOD_PARAMS.get((node, method), ()) if p.quiet}
+    return {k: v for k, v in params.items() if not (k in q and v == q[k])} if q else params

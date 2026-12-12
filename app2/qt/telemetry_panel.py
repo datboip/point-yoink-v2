@@ -158,41 +158,43 @@ class TelemetryPanel(QWidget):
         self.setObjectName('TelemetryPanel')
         layout = QVBoxLayout(self); layout.setContentsMargins(14,14,14,14); layout.setSpacing(8)
         title = QLabel('<b>Scanner motion over Wi-Fi</b> (optional)'); title.setTextFormat(Qt.TextFormat.RichText); layout.addWidget(title)
-        intro = QLabel('Shows how the MIRACO is tilted while you scan. Scanning and building work without it.\n'
-                       'There are two steps: connect, then calibrate.'); intro.setWordWrap(True); intro.setStyleSheet('color:#9aa5b1;'); layout.addWidget(intro)
-        step1 = QLabel('<b>Step 1: Connect</b>'); step1.setTextFormat(Qt.TextFormat.RichText); layout.addWidget(step1)
-        # the how-to sits with the step it is about (it was a second block of help at the very bottom: user, 2026-12-04)
-        how = QLabel('It connects by itself when the scanner is on the same Wi-Fi as this PC. If it cannot find the scanner, type the address shown in the scanner\'s Wi-Fi settings.')
-        how.setWordWrap(True); how.setStyleSheet('color:#9aa5b1;'); layout.addWidget(how)
-        row = QHBoxLayout()
-        self.address = QLineEdit(configured_ip()); self.address.setPlaceholderText('Scanner IP address'); self.address.setMinimumWidth(180)
-        self.connect_button = QPushButton('Connect'); self.connect_button.setFixedWidth(120)
-        row.addWidget(self.address, 1); row.addWidget(self.connect_button); layout.addLayout(row)
-        state_row = QHBoxLayout(); self.status = QLabel('Disconnected'); state_row.addWidget(self.status, 1)
-        self.age = QLabel('No readings yet'); self.age.setStyleSheet('color:#9aa5b1;'); state_row.addWidget(self.age, 0, Qt.AlignmentFlag.AlignRight); layout.addLayout(state_row)
+        # Compact since 2026-12-09 ("redo this ui so it dont have scroll ... an ip address wont be longer than
+        # xxx.xxx.xxx.xxx so it dont need entire screen"): one line of intro, Step 1 in one row, the two poses side by
+        # side, tighter rows. The how-to for Step 1 is the tooltip; the notice below says it when it matters.
+        intro = QLabel('Shows how the MIRACO is tilted while you scan. Scanning and building work without it.'); intro.setWordWrap(True); intro.setStyleSheet('color:#9aa5b1;'); layout.addWidget(intro)
+        how = 'It connects by itself when the scanner is on the same Wi-Fi as this PC. If it cannot find the scanner, type the address shown in the scanner\'s Wi-Fi settings.'
+        row = QHBoxLayout(); row.setSpacing(8)
+        step1 = QLabel('<b>Step 1: Connect</b>'); step1.setTextFormat(Qt.TextFormat.RichText); step1.setToolTip(how); row.addWidget(step1)
+        self.address = QLineEdit(configured_ip()); self.address.setPlaceholderText('IP address'); self.address.setAccessibleName('Scanner IP address'); self.address.setToolTip(how)
+        self.address.setFixedWidth(self.address.fontMetrics().horizontalAdvance('255.255.255.255') + 28)
+        self.connect_button = QPushButton('Connect'); self.connect_button.setFixedWidth(110)
+        row.addWidget(self.address); row.addWidget(self.connect_button); row.addStretch(1)
+        self.age = QLabel('No readings yet'); self.age.setStyleSheet('color:#9aa5b1;'); row.addWidget(self.age, 0, Qt.AlignmentFlag.AlignRight); layout.addLayout(row)
+        self.status = QLabel('Disconnected'); layout.addWidget(self.status)      # its own line: some states are a full sentence, and in the row above they pushed the window wider
         self.notice = QLabel(''); self.notice.setWordWrap(True); self.notice.setStyleSheet('color:#f2b43a;')
-        self.notice.setMinimumHeight(3 * self.notice.fontMetrics().lineSpacing()); self.notice.hide(); layout.addWidget(self.notice)
-        self.view = MotionView(); layout.addWidget(self.view)
+        self.notice.setMinimumHeight(2 * self.notice.fontMetrics().lineSpacing()); self.notice.hide(); layout.addWidget(self.notice)
+        self.view = MotionView(); layout.addWidget(self.view)      # the full width: the long trace is the point (the numbers sat beside it for a day and squeezed it, user 2026-12-09)
         legend = QLabel('  '.join('<span style="color:%s">&#9632;</span> %s' % (color, name) for name, color in TRACE_COLORS) + '  (last 10 s)')
         legend.setTextFormat(Qt.TextFormat.RichText); layout.addWidget(legend)
         # Calibration: two steps, each with its own words and button
         box = QFrame(); box.setObjectName('CalibrationBox'); box.setStyleSheet('#CalibrationBox {border:1px solid #3b424b;border-radius:8px;}')
-        bv = QVBoxLayout(box); bv.setContentsMargins(14,12,14,12); bv.setSpacing(12)
+        bv = QVBoxLayout(box); bv.setContentsMargins(14,10,14,10); bv.setSpacing(8)
         self.calib_box = box
         heading = QLabel('<b>Step 2: Calibrate the angles</b><br>Press Start, then do the two poses. Each one is captured by itself as soon as the scanner is still.')
         heading.setTextFormat(Qt.TextFormat.RichText); heading.setWordWrap(True); bv.addWidget(heading)
-        self.badges = []; self.step_buttons = []; self.row_hints = []
+        self.badges = []; self.step_buttons = []; self.row_hints = []; poses = QHBoxLayout(); poses.setSpacing(18)
         for number, title, hint, caption in ((1, 'Stand it up on its base', 'Like it sits on a desk, camera facing forward. Let go of it.', 'Capture standing'),
-                                             (2, 'Lay it on its front face', 'Camera side down on the table (or hold it still, pointing at the floor).', 'Capture face down')):
-            row = QHBoxLayout(); row.setSpacing(12)
+                                             (2, 'Lay it on its front face', 'Camera side down on the table, or held pointing at the floor.', 'Capture face down')):
+            row = QHBoxLayout(); row.setSpacing(10)
             drawing = PoseDrawing(number == 2)
             badge = StepBadge(str(number)); row.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
             words = QVBoxLayout(); words.setSpacing(2)
-            words.addWidget(QLabel('<b>%s</b>' % title)); small = QLabel(hint); small.setWordWrap(True); small.setStyleSheet('color:#9aa5b1;'); words.addWidget(small); self.row_hints.append((small, hint))
+            words.addWidget(QLabel('<b>%s</b>' % title)); small = QLabel(hint); small.setWordWrap(True); small.setStyleSheet('color:#9aa5b1;'); small.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft); small.setFixedHeight(2 * small.fontMetrics().lineSpacing() + 2); words.addWidget(small); self.row_hints.append((small, hint))
             row.addLayout(words, 1); row.addWidget(drawing, 0, Qt.AlignmentFlag.AlignVCenter)
             button = QPushButton(caption); button.setMinimumWidth(170); row.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
             button.hide()            # one Start button walks through both poses now; these stay for the keyboard-free tests and as the capture actions (user, 2026-12-04: "needs better ui and steps")
-            bv.addLayout(row); self.badges.append(badge); self.step_buttons.append(button)
+            poses.addLayout(row, 1); self.badges.append(badge); self.step_buttons.append(button)
+        bv.addLayout(poses)
         self.set_level, self.capture_down = self.step_buttons
         self.zero_note = QLabel(''); self.zero_note.setWordWrap(True); self.zero_note.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         self.zero_note.setFixedHeight(2 * self.zero_note.fontMetrics().lineSpacing() + 2); bv.addWidget(self.zero_note)      # always two lines tall: a one-line note made the box shrink and everything under it jump (user, 2026-12-04)
@@ -201,14 +203,13 @@ class TelemetryPanel(QWidget):
         self.clear_level = QPushButton('Clear calibration'); foot.addWidget(self.clear_level); self.zero_heading = QPushButton('Reset heading to 0'); self.zero_heading.setToolTip('Call the way the scanner points right now "0". Heading is counted from there, not from north. Pitch and roll are not changed.'); foot.addWidget(self.zero_heading); foot.addStretch(1); bv.addLayout(foot)
         for b in (self.guide_button, self.clear_level, self.zero_heading): b.setMinimumHeight(34)
         layout.addWidget(box)
-        layout.addSpacing(4)
         grid = QGridLayout(); grid.setHorizontalSpacing(10); grid.setVerticalSpacing(6); self.fields = {}
-        for r, label in enumerate(('Heading / Pitch / Roll (degrees)', 'Compass sensor X / Y / Z (raw)', 'Gyro X / Y / Z', 'Accel X / Y / Z')):
+        for r, label in enumerate(('Heading / Pitch / Roll', 'Compass X / Y / Z', 'Gyro X / Y / Z', 'Accel X / Y / Z')):
             caption = QLabel(label); grid.addWidget(caption,r,0)
             cells = []
             for c in range(3):
                 field = QLabel('--'); field.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                field.setMinimumWidth(78); grid.addWidget(field,r,c+1); cells.append(field)
+                field.setFixedWidth(field.fontMetrics().horizontalAdvance('+0.00159794') + 14); grid.addWidget(field,r,c+1); cells.append(field)      # as wide as Full digits gets: nothing moves when the digits change
             self.fields[label] = cells
         grid.setColumnStretch(0, 1)
         tools = QHBoxLayout(); tools.setSpacing(8)
@@ -218,7 +219,12 @@ class TelemetryPanel(QWidget):
         self.show_record = QPushButton('Show the file'); self.show_record.hide(); tools.addWidget(self.show_record)
         self.copy_record = QPushButton('Save a copy as...'); self.copy_record.hide(); tools.addWidget(self.copy_record)
         self.send_record = QPushButton('Open the upload page'); self.send_record.setToolTip('Opens pointyoink.com/send.html in your browser. Nothing is sent from here: choose the saved file there.'); self.send_record.hide(); tools.addWidget(self.send_record)
-        tools.addStretch(1); layout.addLayout(tools)
+        tools.addStretch(1)
+        # at the right end, out of the way: the numbers as the scanner sends them, every reading (user, 2026-12-07: "a button
+        # that shows raw still ... what the device says vs our rounded ... just in case")
+        self.full_digits = QPushButton('Full digits'); self.full_digits.setCheckable(True); tools.addWidget(self.full_digits)
+        self.full_digits.setToolTip('Shows the numbers below as the scanner sends them, at every reading. They flicker: that is the sensor\'s own noise.')
+        layout.addLayout(tools)
         # One line that is always there, empty until a recording: it used to appear, wrap onto a second line and push the
         # numbers down, so the window grew again ("it grows again and breaks everything ... account for it all", 2026-12-07).
         self.record_note = QLabel(''); self.record_note.setStyleSheet('color:#9aa5b1;'); self.record_note.setWordWrap(False)
@@ -231,7 +237,7 @@ class TelemetryPanel(QWidget):
         # The raw numbers are always shown: opening and closing them made the window grow, jump and once hang, and left a
         # blank band when closed (user, 2026-12-07: "just show the raw numbers no reason to hide it"). The button stays as an
         # unseen object so nothing that names it breaks.
-        self.raw = QWidget(); self.raw.setLayout(grid); layout.addWidget(self.raw)
+        self.raw = QWidget(); self.raw.setLayout(grid); grid.setContentsMargins(0,0,0,0); grid.setVerticalSpacing(3); layout.addWidget(self.raw)
         self.raw_toggle.setChecked(True); self.raw_toggle.hide()
         self.raw_toggle.toggled.connect(lambda on: (self.raw.setVisible(on), self.raw_toggle.setText('Hide the raw numbers' if on else 'Show the raw numbers')))
         layout.addStretch(1)
@@ -445,13 +451,13 @@ class TelemetryPanel(QWidget):
         # Rounded to what the sensor can tell, and written a few times a second: with three figures at every reading a
         # scanner lying still showed its own noise as racing digits (user, 2026-12-07: "sitting still on the desk but going
         # a bit crazy"; measured wobble 0.2 degrees, 0.004 rad/s, 0.004 g, 0.6 on the compass).
-        tick = int(time.monotonic() * 4)
-        if tick == getattr(self, '_raw_tick', None) and sample: rows = ()
+        full = self.full_digits.isChecked(); tick = int(time.monotonic() * 4)
+        if tick == getattr(self, '_raw_tick', None) and sample and not full: rows = ()
         else: self._raw_tick = tick
         for (cells, values), places in zip(zip(self.fields.values(), rows), RAW_PLACES):
             for i, field in enumerate(cells):
                 value = None if values is None else values[i]
-                field.setText('--' if value is None else '%+.*f' % (places, round(value, places) + 0.))
+                field.setText('--' if value is None else '%+.6g' % value if full else '%+.*f' % (places, round(value, places) + 0.))
                 field.setEnabled(state == 'Receiving')
         self.age.setText('No readings yet' if age is None else f'Last reading {min(age,9999):.1f} s ago · {int(count):,} received')
 

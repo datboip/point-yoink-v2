@@ -53,7 +53,7 @@ def learned_text(b):
     t = "%d dots kept" % len(b)
     if q.get("not_round"): t += " (%d shapes that were not round dots left out)" % q["not_round"]
     if o is not None and o.shape == "rect": t += ", bed %.0f x %.0f mm" % (o.width, o.depth)
-    else: t += ", platter radius %.0f mm" % b.radius_mm
+    else: t += ", bed radius %.0f mm" % b.radius_mm
     if getattr(b, "board", None) == "ringed": t += ", %d dots in rings" % int(q.get("ringed", 0))
     return t
 
@@ -178,7 +178,7 @@ class ScannerBed:
         self._read_profiles()
         self._choose(project)
         if self.plane is not None:
-            print("bed: %s (flat, no dots: the base comes from depth)" % self.profile, flush=True)
+            print("bed: %s (flat, no dots: the bed comes from depth)" % self.profile, flush=True)
         if self.bed is not None:
             print("bed: %d dots (%s, from the %s%s)" % (len(self.bed), self.bed.id, self.src,
                                                      ", profile %s" % self.profile if self.profile else ""), flush=True)
@@ -250,7 +250,7 @@ class ScannerBed:
         bedlib.pick_profile(name); bedlib.write_project_profile(self.project, b); self._read_profiles()
         for o in sides:
             if not o.frames and o.bed is not None: o.bed.sb = self._new_sidebed()
-        if b.kind == "plane": return "Bed: %s (flat, no dots). The base comes from depth (Auto remove base)." % name
+        if b.kind == "plane": return "Bed: %s (flat, no dots). The bed comes from depth (Auto remove bed)." % name
         if unlearned: return "Bed: %s is not learned yet. Take the part off the turntable and press Learn bed." % name
         return "Bed: %s (%d dots)" % (name, len(b))
 
@@ -358,7 +358,7 @@ class ScannerBed:
             st.find_miss += 1
             if st.find_miss < 3 or st.miss_said == ps: return None
             st.miss_said = ps
-            return "side %d: the bed is out of view (%d dots). Keep some table dots in the picture so the turn stays locked." % (no, n_dots)
+            return "side %d: the bed is out of view (%d dots). Keep some bed dots in the picture so the turn stays locked." % (no, n_dots)
         if sb.found or matched: st.find_miss = 0; return None
         st.find_miss += 1
         if st.find_miss < 3 or st.miss_said == ps: return None
@@ -376,7 +376,7 @@ class ScannerBed:
         st.rim_bad += 1
         if st.rim_bad < 3: return []
         st.rim_bad = 0
-        return sb.drop_camera(ps, idx, "the dots put the table %.0f mm from where this pass had it" % float(np.linalg.norm(hit.centre - np.asarray(cam["centre"]))))
+        return sb.drop_camera(ps, idx, "the dots put the bed %.0f mm from where this pass had it" % float(np.linalg.norm(hit.centre - np.asarray(cam["centre"]))))
 
     def every10(self, side):
         """Every 10th tracked frame: V2 (bed normal vs the spin axis) and V3 (bed vs Auto remove base)."""
@@ -429,13 +429,13 @@ class ScannerBed:
         return None
 
     def base_text(self, side, recording):
-        if getattr(self, "freehand", False): return "base: none (freehand)"
+        if getattr(self, "freehand", False): return "bed: none (freehand)"
         sb = None if side.bed is None else side.bed.sb
-        if getattr(self, "plane", None) is not None and (sb is None or sb.bed is None): return "base: Auto (flat bed, no dots)"
-        if sb is None or sb.bed is None: return "base: Auto (no bed learned)"
-        if sb.found: return "base: bed (%d dots)" % sb.dots_matched
-        if sb.state.startswith("vetoed"): return "base: Auto (bed disagreed)"
-        return "base: looking for the bed" if (recording and side.idx - sb.look_from(side.ps) <= bedlib.POOL_TO) else "base: Auto"
+        if getattr(self, "plane", None) is not None and (sb is None or sb.bed is None): return "bed: Auto (flat bed, no dots)"
+        if sb is None or sb.bed is None: return "bed: Auto (no bed learned)"
+        if sb.found: return "bed: found (%d dots)" % sb.dots_matched
+        if sb.state.startswith("vetoed"): return "bed: Auto (bed disagreed)"
+        return "bed: looking for it" if (recording and side.idx - sb.look_from(side.ps) <= bedlib.POOL_TO) else "bed: Auto"
 
     def card_base(self, side): return "bed" if self.found(side) else "auto"
 
@@ -481,9 +481,9 @@ class ScannerBed:
         sb = st.sb; src = st.src
         if src == "bed" and auto is not None and sb.auto_check:
             ac = sb.auto_check
-            out.append("side %d: base from the table dots (%d dots); Auto remove base: %s, %+.1f mm, %.1f deg"
+            out.append("side %d: bed from its dots (%d dots); Auto remove bed: %s, %+.1f mm, %.1f deg"
                        % (side_no, sb.dots_matched, ac.get("verdict"), ac.get("mm", 0), ac.get("deg", 0)))
-        elif src == "auto" and sb.bed is not None and not sb.found: out.append("side %d: table not seen, Auto remove base" % side_no)
+        elif src == "auto" and sb.bed is not None and not sb.found: out.append("side %d: bed not seen, Auto remove bed" % side_no)
         if sb.bed is not None:
             sb.bed.copy_to(self.project)
             if getattr(self, "profile", None) and bedlib.read_project_profile(self.project) is None and sb.bed.name == self.profile:
@@ -507,7 +507,7 @@ class ScannerBed:
             src = self._write_platter(side, os.path.join(side.folder, "table_plane.json"))
             from app2.scan.turn_coverage import save as save_turn
             save_turn(side)
-            print("side %s: platter saved again (%s): a table-finder result came in after the save" % (os.path.basename(side.folder), src), flush=True)
+            print("side %s: bed saved again (%s): a bed-finder result came in after the save" % (os.path.basename(side.folder), src), flush=True)
         except Exception as e: print("table:", e, flush=True)
 
     # ------------------------------------------------------------------ the finder's results (scan worker)
@@ -535,7 +535,7 @@ class ScannerBed:
             if sd not in sides or sd.bed is None or r["bed"] is not sd.bed.sb.bed: continue
             st = sd.bed; sb = st.sb; sig = sb.signature(); state0 = sb.state; no = side_no(sd)
             if r.get("slow") == 3:
-                st.off_pass = r["ps"]; lines.append("side %d: the table finder is too slow on this PC; it stops for this pass" % no)
+                st.off_pass = r["ps"]; lines.append("side %d: the bed finder is too slow on this PC; it stops for this pass" % no)
             if kind == "find":
                 st.dots_seen = max(st.dots_seen, r.get("n_dots", 0)); h = r["res"]
                 if h is not None: self.shown_dots = (sd, r["ps"], r["idx"], h.dots_px, h.matched)
@@ -630,7 +630,7 @@ class ScannerBed:
         self.bed, self.src, self.prior = b, "side", b.camera
         for o in sides:
             if not o.frames and o.bed is not None: o.bed.sb = self._new_sidebed()
-        return ["bed learned from side %d's own dots (%d dots), for this project only. Learn bed (empty table, one turn) "
+        return ["bed learned from side %d's own dots (%d dots), for this project only. Learn bed (empty bed, one turn) "
                 "makes one for every project." % (side_no(r["side"]), len(b))]
 
     # ------------------------------------------------------------------ Learn bed

@@ -249,3 +249,18 @@ def test_malformed_repeat_index_does_not_overwrite_a_valid_copy(tmp_path):
     (target/'data'/'side'/'preview.png').write_bytes(b'old')
     with pytest.raises(ValueError,match='index is incomplete'):install_received(src,target)
     assert (target/'data'/'side'/'preview.png').read_bytes()==b'old' and src.exists()
+
+
+def test_side_card_tag_names_the_bed_and_fits_its_words(app):
+    """user 2026-12-07: the tag should say which bed, and its words touched the border."""
+    from PySide6.QtGui import QFontMetrics
+    from app2.qt.theme import ui_font
+    from app2.qt.widgets import SideCard
+    c = SideCard()
+    try:
+        for kw, want in ((dict(base='bed', bed_name='Small One'), 'bed: Small One'), (dict(base='bed'), 'bed: from its dots'), (dict(base='auto', bed_name='Small One'), 'bed: Auto'),
+                         (dict(base='bed', bed_name='A very long name for a bed indeed'), 'bed: A very long name…')):
+            c.set_info(dict(no=1, name='side', frames=12, lost=0, picked=True, **kw), None)
+            assert c.base.text() == want
+            assert c.base.minimumWidth() >= QFontMetrics(ui_font(11)).horizontalAdvance(want) + 18
+    finally: c.close()

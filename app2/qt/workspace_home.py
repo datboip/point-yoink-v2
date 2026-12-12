@@ -29,7 +29,7 @@ from app2.qt.icons import icon
 
 
 # Build subtools: (label shown, mode key the shell routes on, icon). The shell's router keys predate the ribbon words.
-BUILD_TOOLS = (("Cut base", "Cut base", "cut-base"), ("Smooth", "Smooth", "brush"), ("Simplify", "Simplify", "prepare"),
+BUILD_TOOLS = (("Cut bed", "Cut bed", "cut-base"), ("Smooth", "Smooth", "brush"), ("Simplify", "Simplify", "prepare"),
                ("Line-up", "Align", "compare"))
 START_COPY = "Start a new scan, or open one you already have."
 PROJECT_TOOLS = ("Build", "Edit", "Export")      # need an open project; Projects, Import and Scan never do
@@ -437,7 +437,9 @@ class WorkspaceHome(QWidget):
             self._size_labels[row['path']] = detail; self._show_size(row['path'])
             detail.setProperty('role','hint'); detail.setFont(ui_font(11)); cv.addWidget(detail)
             actions = QVBoxLayout(); actions.setSpacing(5)
-            open_b = QPushButton('Open'); open_b.setObjectName('WorkspaceProjectOpen'); open_b.setFixedSize(76, 28)   # a set width: the words get the rest
+            # the open project's main button says where it takes you: "Open" beside "Open now" read like two opens ("weird", 2026-12-10)
+            open_b = QPushButton('Go to' if active else 'Open'); open_b.setObjectName('WorkspaceProjectOpen'); open_b.setFixedSize(76, 28)   # a set width: the words get the rest
+            if active: open_b.setToolTip('This project is already open. Go back to it.')
             open_b.clicked.connect(lambda _=False, path=row['path']: self._choose_project(path))
             actions.addWidget(open_b)
             if active:
@@ -570,6 +572,9 @@ class WorkspaceHome(QWidget):
         mine = {p: n for p, n in self._sizes.items() if p not in other}; rest = {p: n for p, n in self._sizes.items() if p in other}
         def total(d): return disk_usage.nice(sum(n for n in d.values() if n is not None)) + ('' if all(n is not None for n in d.values()) else ' so far')
         self.space_note.setVisible(bool(self._sizes)); self.space_note.setWordWrap(True)
-        text = 'Your %d project%s use%s %s on disk.' % (len(mine), '' if len(mine) == 1 else 's', 's' if len(mine) == 1 else '', total(mine)) if mine else ''
-        if rest: text += (' ' if text else '') + 'The %d other folder%s use%s %s more.' % (len(rest), '' if len(rest) == 1 else 's', 's' if len(rest) == 1 else '', total(rest))
+        # short enough for one line in the list's width: "Your 14 projects use 205 GB on disk. The 1 other folder uses 896 KB
+        # more." left "more." alone on a second line (user, 2026-12-07)
+        nb = lambda words: words.replace(' ', '\u00a0')
+        text = nb('%d project%s, %s.' % (len(mine), '' if len(mine) == 1 else 's', total(mine))) if mine else ''
+        if rest: text += (' ' if text else '') + nb('%d other folder%s, %s.' % (len(rest), '' if len(rest) == 1 else 's', total(rest)))
         self.space_note.setText(text)

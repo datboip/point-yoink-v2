@@ -12,16 +12,16 @@ def P(n, source=None, method="plate", **more):
 
 
 def test_sides_the_build_could_not_cut_are_listed_with_their_place():
-    nodes = [P(1, "manual", "manual"), P(2, "live plane"), P(6, "uncut (plane crossed the part)"), P(7, "no base in view", base_cut_skipped=True),
+    nodes = [P(1, "manual", "manual"), P(2, "live plane"), P(6, "uncut (plane crossed the part)"), P(7, "no bed in view", base_cut_skipped=True),
              P(5, "failed"), {"id": "side.fuse@s2", "n": 2, "stats": {}}]
     got = to_check(nodes, [], SIDES)
-    assert [(i["text"], i["go"]) for i in got] == [("Side 5: base cut failed", ("base", 5)), ("Side 6: base still on", ("base", 6)),
-                                                    ("Side 7: no base found", ("base", 7))]
+    assert [(i["text"], i["go"]) for i in got] == [("Side 5: bed cut failed", ("base", 5)), ("Side 6: bed still on", ("base", 6)),
+                                                    ("Side 7: no bed found", ("base", 7))]
 
 
 def test_a_scan_with_no_base_at_all_has_nothing_to_check():
     """A hand-held MIRACO scan: no side sees a base, and that is fine."""
-    nodes = [P(n, "no base in view", base_cut_skipped=True) for n in (1, 2, 3)]
+    nodes = [P(n, "no bed in view", base_cut_skipped=True) for n in (1, 2, 3)]
     assert to_check(nodes, [], SIDES) == []
 
 
@@ -37,7 +37,7 @@ def test_the_line_up_doubting_a_base_and_a_side_left_out_are_listed():
                                               "Side 6: its base plane was ignored for placing."]}]
     got = to_check(nodes, lineup, SIDES, {"s4": {"n": 4, "agree": 31}})
     # the line-up ignoring a base plane is not listed: on a side lying on another face that is right (2026-11-28)
-    assert [(i["text"], i["go"]) for i in got] == [("Side 4: left out", ("base", 4)), ("Side 6: base still on", ("base", 6))]
+    assert [(i["text"], i["go"]) for i in got] == [("Side 4: left out", ("base", 4)), ("Side 6: bed still on", ("base", 6))]
 
 
 def test_rows_say_why_with_the_number_behind_it():
@@ -84,7 +84,7 @@ def test_a_left_out_side_brought_back_stays_ticked_until_the_next_build():
     _app(); c = CheckList(); acts = []; c.act.connect(lambda i, a: acts.append(a))
     sides = [dict(s, active=s["n"] != 4) for s in SIDES]
     c.set_items(to_check([], [], sides, {"s4": {"n": 4, "agree": 30}}))
-    r = c.rows[0]; assert set(r.buttons) == {"use", "fixbase", "fine"} and r.buttons["fine"].text() == "Keep it out" and "side 4 with its base cut" in r.ask.text()
+    r = c.rows[0]; assert set(r.buttons) == {"use", "fixbase", "fine"} and r.buttons["fine"].text() == "Keep it out" and "side 4 with its bed cut" in r.ask.text()
     r.buttons["use"].click(); assert acts == ["use"]
     c.set_items(to_check([], [], SIDES, {}))                          # side 4 is in again: its row stays, ticked
     assert len(c.rows) == 1 and c.rows[0].done == "use" and c.rows[0].sub.text() == "Back in"
@@ -111,7 +111,7 @@ def test_a_thing_back_after_its_fix_offers_the_hands_on_tools():
     c.set_items(to_check([], [], SIDES, {})); c.forget_seen()               # back in, built: the ticked row drops off
     c.set_items(out())                                                      # ...and the next build left it out again
     r = c.rows[0]; assert r.done is None and r.sub.text().startswith("Still left out after Use it again.")
-    assert list(r.buttons) == ["manual", "edit", "fine"] and r.buttons["manual"].text() == "Remove base by hand"
+    assert list(r.buttons) == ["manual", "edit", "fine"] and r.buttons["manual"].text() == "Remove bed by hand"
     acts = []; c.act.connect(lambda i, a: acts.append(a)); r.buttons["edit"].click(); assert acts == ["edit"] and c.rows[0].done is None
 
 

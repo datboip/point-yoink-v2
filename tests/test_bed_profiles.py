@@ -291,7 +291,7 @@ class AdapterTests(unittest.TestCase):
         msg = a.pick_profile("Bare turntable", [sd])
         self.assertIn("flat, no dots", msg); self.assertIsNone(a.bed); self.assertIsNotNone(a.plane)
         self.assertEqual(B.read_project_profile(proj)["name"], "Bare turntable"); self.assertEqual(B.picked_profile(), "Bare turntable")
-        self.assertIsNone(sd.bed.sb.bed); self.assertEqual(a.base_text(sd, True), "base: Auto (flat bed, no dots)")
+        self.assertIsNone(sd.bed.sb.bed); self.assertEqual(a.base_text(sd, True), "bed: Auto (flat bed, no dots)")
         self.assertIsNone(a.platter(sd)); self.assertEqual(a.summary().kind, "plane")
         # no provisional bed from a side's own dots while a plane bed is picked: its letters are not dots
         sd.bed.seed_tried = False; a.after_save(sd, (np.array([0, 0, 1.0]), -10.0), 1, [sd])

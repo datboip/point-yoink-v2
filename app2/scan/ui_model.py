@@ -81,7 +81,7 @@ def buttons(s):
     b["auto_range"] = ("Auto", "chip", not s.busy)
     b["auto_gain"] = ("Auto", "chip", not s.busy)
     b["below_bed"] = ("Cut below bed", "chip", not s.busy)
-    b["remove_base"] = ("Remove base", "chip", not s.busy)
+    b["remove_base"] = ("Remove bed", "chip", not s.busy)
     hint = s.build_msg or ""
     if s.busy: b["go"] = (s.busy, "primary", False)
     elif s.learning:
@@ -124,7 +124,7 @@ def buttons(s):
             b['go']=('Use '+label(mode),'pause',True);b['go_action']='switch_camera_match'
             hint='The frames match '+label(mode)+'. Click to switch. Capture stays paused; a new side is made if needed.'
         elif getattr(s,"calibration_missing",None) is False:b['go']=("Checking camera","primary",False);hint=s.calibration_error
-        else:b['go']=("Choose camera calibration","primary",True);b['go_action']='open_camera_setup';hint=s.calibration_error   # it looked like a button and did nothing (2026-11-29)
+        else:b['go']=("Get calibration files","primary",True);b['go_action']='open_camera_setup';hint=s.calibration_error   # it looked like a button and did nothing (2026-11-29)
         b['learn']=(b['learn'][0],b['learn'][1],False)
     b["hint"] = hint
     if (getattr(s,'range_test',None) or {}).get('active'):

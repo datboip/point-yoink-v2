@@ -72,6 +72,54 @@ def camera_model(node, root="/sys/class/video4linux"):
     return MODELS.get(p) if v == VENDOR else None
 
 
+def miraco_nodes(root="/sys/class/video4linux"):
+    """{'depth': '/dev/videoN', 'color': '/dev/videoM'} of a plugged-in MIRACO, found by its USB ids: its first picture node
+    is the depth camera, its second the color camera. Another camera plugged in first (a webcam, another maker's scanner)
+    takes /dev/video0 and pushes the MIRACO up the list (2026-12-10). Empty when there is no MIRACO. Reads sysfs only."""
+    out = {}
+    if os.environ.get("POINTYOINK_NO_DEVICE") == "1": return out
+    try: names = sorted((n for n in os.listdir(root) if n[5:].isdigit()), key=lambda n: int(n[5:]))
+    except OSError: return out
+    for n in names:
+        try:
+            if camera_model("/dev/" + n, root) != "miraco": continue
+            with open(os.path.join(root, n, "index")) as f:
+                if f.read().strip() != "0": continue                    # index 1 is the metadata node
+        except OSError: continue
+        kind = "depth" if "depth" not in out else "color" if "color" not in out else None
+        if kind: out[kind] = "/dev/" + n
+    return out
+
+
+# Cameras of scanners PointYoink cannot scan with yet, by USB id, so the app can say what is plugged in. bcdc is the
+# camera maker inside the 3DMakerPro Seal (2026-12-10); scanners of the same family may share these ids.
+KNOWN_OTHERS = {("bcdc", "000a"): "3DMakerPro Seal", ("bcdc", "000b"): "3DMakerPro Seal"}
+
+
+def foreign_name(node, root="/sys/class/video4linux"):
+    """The name of a known scanner that is not ours at this camera node ('3DMakerPro Seal'), or ''."""
+    if os.environ.get("POINTYOINK_NO_DEVICE") == "1": return ""
+    try:
+        usb = os.path.dirname(os.path.realpath(os.path.join(root, os.path.basename(node), "device")))
+        with open(os.path.join(usb, "idVendor")) as f: v = f.read().strip()
+        with open(os.path.join(usb, "idProduct")) as f: p = f.read().strip()
+    except OSError: return ""
+    return KNOWN_OTHERS.get((v, p), "")
+
+
+def foreign_camera(node, root="/sys/class/video4linux"):
+    """True when the camera node belongs to a USB device that is not one of our scanners (a webcam, another maker's scanner).
+    2026-12-10: a 3DMakerPro Seal sat at /dev/video0 with no MIRACO plugged in; the app took it for the MIRACO, restarted
+    its streams every few seconds and made its lights strobe. False: no such camera, ids unreadable, or it is ours."""
+    if os.environ.get("POINTYOINK_NO_DEVICE") == "1": return False
+    try:
+        usb = os.path.dirname(os.path.realpath(os.path.join(root, os.path.basename(node), "device")))
+        with open(os.path.join(usb, "idVendor")) as f: v = f.read().strip()
+        with open(os.path.join(usb, "idProduct")) as f: p = f.read().strip()
+    except OSError: return False
+    return not (v == VENDOR and p in MODELS)
+
+
 def _text(i):
     m = usb_mode()
     if m == "pc" and scanner_model() == "range": return RANGE_READY[i]

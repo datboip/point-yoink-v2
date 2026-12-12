@@ -155,3 +155,21 @@ def test_raw_numbers_are_rounded_and_the_recording_line_keeps_its_place():
     panel.record_note.setText('Recording, 118 s left: 65 readings. Show the problem, then press Stop recording.'); app.processEvents()
     assert panel.sizeHint().height() == tall and panel.record_note.height() == line
     panel.close()
+
+
+def test_full_digits_shows_the_numbers_as_sent_without_changing_the_page_size():
+    from app2.qt import telemetry_panel as TP
+    from app2.scan.telemetry import Sample
+    import time
+    app = QApplication.instance() or QApplication([])
+    class Client:
+        turn = None
+        def snapshot(self, now=None): return ('Receiving', Sample((0., 0., 0., 1.), (-0.010123, 0.004777, -0.010456), (0.00134, 0.99812, 0.0208), (-353.21, -550.4, -228.9), time.monotonic()), 5, 0.)
+        def recent(self, seconds=1.): return []
+        def close(self): pass
+        disconnect = close
+    panel = TP.TelemetryPanel(client=Client()); panel.show(); panel.refresh(); app.processEvents(); tall = panel.sizeHint().height()
+    gyro = list(panel.fields.values())[2]; assert gyro[0].text() == '-0.01'
+    panel.full_digits.setChecked(True); panel.refresh(); app.processEvents()
+    assert gyro[0].text() == '-0.010123' and panel.sizeHint().height() == tall
+    panel.close()

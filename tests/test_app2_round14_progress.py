@@ -20,7 +20,7 @@ def stream():
 
 def test_headline_groups_all_running_sides_and_page_uses_it():
     app=QApplication.instance() or QApplication([]);prog=stream();page=BuildStepPage(SessionBridge(),False);page.prog=prog
-    text='Sides 3 and 4: Fusion, Side 2: Cut base'
+    text='Sides 3 and 4: Fusion, Side 2: Cut bed'
     assert headline(prog.nodes)==text and text in prog.text
     assert page._what(['side.fuse@3','side.fuse@4','side.platter@2'])[0]==text
     page.shutdown();page.close()
@@ -28,7 +28,7 @@ def test_headline_groups_all_running_sides_and_page_uses_it():
 def test_card_has_one_updating_row_per_node_and_aggregate_percent():
     app=QApplication.instance() or QApplication([]);prog=stream();card=ProgressCard()
     card.show_state('Working','last node','',prog.frac,60,0,nodes=prog.nodes,overall=run_overview(prog)[0])
-    assert card.title.text()=='Sides 3 and 4: Fusion, Side 2: Cut base' and card.bar.value()==500
+    assert card.title.text()=='Sides 3 and 4: Fusion, Side 2: Cut bed' and card.bar.value()==500
     assert len(card._events)==3 and 'frame 5 of 10' in card.log.toPlainText() and 'frame 15 of 20' in card.log.toPlainText()
     apply_event('node',dict(id='side.fuse@3',state='done',secs=14,n=3),prog)
     card.show_state('Working','last node','',prog.frac,62,0,nodes=prog.nodes,overall=run_overview(prog)[0])
@@ -41,5 +41,5 @@ def test_retry_is_counted_and_completed_nodes_leave_active_headline():
     prog=stream();prog.plan['nodes'].append(dict(id='retry',status='warn',retry=True))
     apply_event('node',dict(id='side.fuse@4',state='done',secs=14,n=4),prog)
     apply_event('node',dict(id='side.fuse@3',state='done',secs=14,n=3),prog)
-    assert 'Side 2: Cut base'==headline(prog.nodes) and prog.current=='side.platter@2'
+    assert 'Side 2: Cut bed'==headline(prog.nodes) and prog.current=='side.platter@2'
     assert 'of 7' in run_overview(prog)[0]

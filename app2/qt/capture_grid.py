@@ -15,7 +15,7 @@ def _on(v): return getattr(v, 'value', v) == 2      # Qt.Checked, however the bi
 
 
 class CapDelegate(QStyledItemDelegate):
-    """One tile. The tick circle in the picture's corner is the only thing that ticks; a click anywhere else opens the viewer."""
+    """One tile. The tick circle under the picture is the only thing that ticks; a click anywhere else opens the viewer."""
     def __init__(self, parent=None):
         super().__init__(parent); self.ticked = False; self.tile_w = MIN_TILE
 
@@ -26,7 +26,9 @@ class CapDelegate(QStyledItemDelegate):
         w = rect.width() - 16; return QRect(rect.x() + 8, rect.y() + 8, w, w * 9 // 16)
 
     def check_rect(self, rect):
-        pic = self._pic(rect.adjusted(4, 4, -4, -4)); return QRect(pic.x() + 6, pic.y() + 6, 22, 22)
+        # under the picture, at the left of the date and size lines: in the picture's corner it covered part of the
+        # screenshot (user 2026-12-10: "move the circle to the bottom so its not over image")
+        pic = self._pic(rect.adjusted(4, 4, -4, -4)); return QRect(pic.x() + 2, pic.bottom() + 12, 22, 22)
 
     def paint(self, p, opt, idx):
         r = opt.rect.adjusted(4, 4, -4, -4); on = _on(idx.data(Qt.CheckStateRole)); hover = bool(opt.state & QStyle.State_MouseOver)

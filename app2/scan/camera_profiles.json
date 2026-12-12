@@ -162,7 +162,7 @@
       "voxel_mm": 1.0,
       "hardware_switch": false,
       "build": {
-        "fused.point_distance": 1.0,
+        "fused.point_distance": 0.6,
         "fused.points.step": 1,
         "meshed.poisson.trim": 1.5,
         "fused.plus.trunc_mm": 3.0,

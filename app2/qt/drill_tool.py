@@ -19,7 +19,33 @@ class DrillTool(FinTool):
     maximum_picks = None                      # another pick replaces the spot (see pick)
     def __init__(self,page):
         super().__init__(page,tab='Cut shape',preview_key='drill-preview')
-        self._shape_wired=False
+        self._shape_wired=False;self._ring_base=None
+        if page.gl:page.vp.view.ring_turn.connect(self.ring_turn)
+
+    # Rings around the spot tilt the cut, as in a slicer's rotate tool (user, 2026-12-06: "no rotation and such circle
+    # around it"). A ring turns the way the cut points about that world axis; the spot stays where it is.
+    def show_arrows(self):
+        if not self.page.gl or self.source is None or not self.anchors:return
+        v=self.page.vp.view;v.set_gizmo(self.world_anchor(),max(6.0,self.arrow_size(),self.ring_size()),rings=True,arrows=True);v.gizmo['owner']=self.preview_key
+
+    def ring_size(self):
+        """Rings an eighth of the model across: sized by the 5 mm cut they were a dot on a 14 cm part, too small to grab."""
+        V=self.source.get('V') if self.source else None
+        if V is None or len(V)==0:return 0.
+        if getattr(self,'_ring_for',None) is not V:
+            P=np.asarray(V,float);self._ring_for=V;self._ring_mm=.125*float(np.linalg.norm(P.max(0)-P.min(0)))
+        return self._ring_mm
+
+    def ring_turn(self,k,deg,done):
+        v=self.page.vp.view
+        if self.source is None or len(self.anchors)!=1 or v.gizmo is None or v.gizmo.get('owner')!=self.preview_key:return
+        from app2.qt.rotate_gizmo import axis_rot
+        if self._ring_base is None:self._ring_base=np.asarray(self.anchors[-1][1],float)
+        M=self._model()[:3,:3];turned=np.linalg.solve(M,axis_rot(k,deg)@(M@self._ring_base))
+        size=np.linalg.norm(turned)
+        if size>1e-9:self.anchors[-1]=[self.anchors[-1][0],[float(x) for x in turned/size]]
+        if done:self._ring_base=None
+        self.preview()
 
     def arrow_size(self):
         d=self.page.panel[self.page.stage].tab_values(self.tab)['params']

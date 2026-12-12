@@ -70,7 +70,8 @@ def test_import_scan_details_include_settings_and_frames(tmp_path):
     (side/'cache'/'0.dph').write_bytes(b'')
     (side/'property.rvproj').write_text(json.dumps({'scan_param':{'accuracy_type':1,'scan_object':4,'color_type':1,'depth_width':640,'depth_height':400}}))
     line=scan_details(side)
-    assert all(x in line for x in ['High','Dark','Color on','640','400','1 frame'])
+    assert all(x in line for x in ['High','Dark','Color on','1 frame'])
+    assert all(x in line for x in ['Camera unknown','High, Dark, Color on','Raw scan only'])
 
 
 def test_first_gain_is_chosen_from_ir_brightness():
@@ -222,8 +223,8 @@ def test_received_project_disclosure_reads_saved_path_with_no_mount(app,tmp_path
         while time.monotonic()<deadline:
             app.processEvents();time.sleep(.01)
             labels=[label.text() for label in p.files.findChildren(QLabel)]
-            if any('High | Dark | Color on' in t for t in labels):break
-        assert any('High | Dark | Color on' in t for t in labels)
+            if any('High, Dark, Color on' in t for t in labels):break
+        assert any('High, Dark, Color on' in t for t in labels)
     finally:p.close()
 
 def test_wifi_unknown_total_never_claims_zero_time_left(app,tmp_path):

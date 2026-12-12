@@ -26,6 +26,7 @@ def _wait(cond, secs=5):
 
 def test_sent_once_after_the_first_frame(monkeypatch):
     monkeypatch.setattr(sources, "other_scanner", lambda dev=None: False)
+    monkeypatch.setattr(sources, "foreign_camera", lambda dev=None: False)    # whatever is really plugged in stays out of it
     monkeypatch.delenv("POINTYOINK_NO_DEVICE", raising=False)
     sent = []; s = _source(sent); s.colour_argv = None
     s.start(lambda f: None)

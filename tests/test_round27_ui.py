@@ -34,7 +34,7 @@ def test_partial_and_empty_range_tests_explain_how_to_continue(page):
 
 
 def test_nudge_steps_and_before_after_error_are_visible_in_camera_setup(page):
-    app,p,s=page;p.sides.tabs.setCurrentIndex(1);p.controls.calibration_setup.setChecked(True)
+    app,p,s=page;p.sides.tabs.setCurrentIndex(1);p.controls.calibration_setup.setChecked(True);p.controls.overlay_more.setChecked(True)
     s.overlay=dict(manual=dict(x=1),fit=dict(before_px=2.24,after_px=1,matches=7));p.on_state(s)
     tools=p.controls.capture_tools;p.controls_scroll.ensureWidgetVisible(tools.nudge)
     for _ in range(8):app.processEvents()

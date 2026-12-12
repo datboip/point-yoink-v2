@@ -115,7 +115,7 @@ def test_far_warning_disables_capture_even_for_shots():
     state=ScanState(scan_mode='far',calibration_error='Far calibration is unavailable.',capture_mode='single',
                     recording=False,busy=False,building=False,learning=False,picked=None,n_sides=0)
     b=buttons(state)                            # no capture: the button opens Camera setup instead (it did nothing, 2026-11-29)
-    assert b.get('go_action')=='open_camera_setup' and b['go'][0]=='Choose camera calibration'
+    assert b.get('go_action')=='open_camera_setup' and b['go'][0]=='Get calibration files'
 
 
 def test_copy_rebuild_refuses_an_existing_output_before_modifying_it(tmp_path):

@@ -20,20 +20,20 @@ STAGES = [
     dict(id="raw", row="Raw frames", panel="Raw frames", sub="{sides} sides, {frames} frames"),
     dict(id="side", row="Side", panel="Side", sub="Per side, before the line-up", group="side"),
     # the Side stage's steps, one row each (they open Side's panel on that tab)
-    dict(id="base", row="Cut base", panel="Side", sub="Removed on {cut} of {sides}", indent=True, tab="Platter", stage="side", in_group="side"),
+    dict(id="base", row="Cut bed", panel="Side", sub="Removed on {cut} of {sides}", indent=True, tab="Platter", stage="side", in_group="side"),
     dict(id="isolation", row="Loose pieces", panel="Side", sub="Drops small floating bits", indent=True, tab="Isolation", stage="side", in_group="side"),
     dict(id="sidefusion", row="Side detail", panel="Side", sub="Point spacing", indent=True, tab="Fusion", stage="side", in_group="side"),
     dict(id="lineup", row="Line-up", panel="Line-up", sub="{active} sides in, base side {base}"),
     dict(id="fused", row="Fused", panel="Blend", sub="{method} {pd} mm, {ntools} tool{s}", group="fused"),
     dict(id="fz_fusion", row="Blend", panel="Blend", sub="", indent=True, tab="Fusion", stage="fused", in_group="fused"),
     dict(id="fz_isolation", row="Loose pieces", panel="Blend", sub="", indent=True, tab="Isolation", stage="fused", in_group="fused"),
-    dict(id="fz_cut", row="Cut base", panel="Blend", sub="", indent=True, tab="Cut base", stage="fused", in_group="fused"),
+    dict(id="fz_cut", row="Cut bed", panel="Blend", sub="", indent=True, tab="Cut bed", stage="fused", in_group="fused"),
     dict(id="fz_overlap", row="Overlaps", panel="Blend", sub="", indent=True, tab="Overlap Detection", stage="fused", in_group="fused"),
     dict(id="fz_smooth", row="Smooth", panel="Blend", sub="", indent=True, tab="Smooth", stage="fused", in_group="fused"),
     dict(id="meshed", row="Meshed", panel="Mesh", sub="{mesh_method}, {ntools} tool{s}", group="meshed"),
     dict(id="ms_mesh", row="Mesh", panel="Mesh", sub="", indent=True, tab="Mesh", stage="meshed", in_group="meshed"),
     dict(id="ms_isolation", row="Loose pieces", panel="Mesh", sub="", indent=True, tab="Isolation", stage="meshed", in_group="meshed"),
-    dict(id="ms_cut", row="Cut base", panel="Mesh", sub="", indent=True, tab="Cut base", stage="meshed", in_group="meshed"),
+    dict(id="ms_cut", row="Cut bed", panel="Mesh", sub="", indent=True, tab="Cut bed", stage="meshed", in_group="meshed"),
     dict(id="ms_simplify", row="Simplify", panel="Mesh", sub="", indent=True, tab="Simplify", stage="meshed", in_group="meshed"),
     dict(id="ms_smooth", row="Smooth", panel="Mesh", sub="", indent=True, tab="Smooth", stage="meshed", in_group="meshed"),
     dict(id="ms_cleanup", row="Clean up", panel="Mesh", sub="Click scraps off, fix spots (opens Edit)", indent=True, stage="meshed", in_group="meshed", edit=True),   # 2026-10-25
@@ -109,24 +109,24 @@ APPLY_ALL = ("Apply to all sides", "Off: these settings are for the side shown. 
 # red what would go, then Delete / Cancel). run_to = what Apply runs (never past its stage).
 # Cut base: what the app found on this side, two big choices, a Keep switch, and the small Where to look chips under Cut it for me.
 CUT = dict(
-    forme=("Auto", "Finds the base on its own: the board dots, the turntable seen while scanning, or a search of the side. The line above says which."),
-    hand=("Manual", "Click 3 or more spots on the flat base in the view, spread apart. The violet shows what goes. Then press Remove base."),
-    keep=("Keep the base", "Nothing is cut on this side. For a part lying flat that the cut would eat into."),
+    forme=("Auto", "Finds the bed on its own: its dots, what was seen while scanning, or a search of the side. The line above says which."),
+    hand=("Manual", "Click 3 or more spots on the flat bed in the view, spread apart. The violet shows what goes. Then press Remove bed."),
+    keep=("Keep the bed", "Nothing is cut on this side. For a part lying flat that the cut would eat into."),
     where="Where to look",
-    where_choices=[("auto", "Turntable", "The turntable seen while scanning, else a search of the side."),
-                   ("plate", "Plate", "The top of a plate or riser the part sits on, up to 15 cm above the turntable. Turntable when unsure."),
+    where_choices=[("auto", "Turntable", "The bed seen while scanning, else a search of the side."),
+                   ("plate", "Plate", "The top of a plate or riser the part sits on, up to 15 cm above the bed. Bed when unsure."),
                    ("search", "Search", "Ignores the plane saved while scanning and searches the side again.")],
-    found={"board dots": "Base found by the board dots.", "live plane": "Base found: the turntable seen while scanning.",
-           "plate": "Base found: the top of the plate.", "auto": "Base found by searching the side.", "search": "Base found by searching the side.",
-           "manual": "Base cut by hand."},
-    crossed="Base still showing? Use Manual. Auto left this side uncut: the only base it found would cut into the part.",
-    failed="Mark the base by hand (Manual), or build the side again. The base cut failed, so nothing was cut.",
-    kept="Base kept: nothing is cut on this side.",
-    unbuilt="Not built yet: the base is looked for when the side builds.",
+    found={"board dots": "Bed found by the board dots.", "live plane": "Bed found while scanning.",
+           "plate": "Bed found: the top of the plate.", "auto": "Bed found by searching the side.", "search": "Bed found by searching the side.",
+           "manual": "Bed cut by hand."},
+    crossed="Bed still showing? Use Manual. Auto left this side uncut: the only bed it found would cut into the part.",
+    failed="Mark the bed by hand (Manual), or build the side again. The bed cut failed, so nothing was cut.",
+    kept="Bed kept: nothing is cut on this side.",
+    unbuilt="Not built yet: the bed is looked for when the side builds.",
     all_sides="Turn off Apply to all sides before marking by hand: the spots belong to one side.",
     share=" Cutting {pct}% of this side.",
-    share_big=" Cutting {pct}% of this side: check that the violet is only the base.",
-    hand_wait="Base not marked yet: click 3 spots on it in the view.", hand_ready="Base marked by your spots.",
+    share_big=" Cutting {pct}% of this side: check that the violet is only the bed.",
+    hand_wait="Bed not marked yet: click 3 spots on it in the view.", hand_ready="Bed marked by your spots.",
 )
 
 HOLES = dict(                                  # Fill holes: the outlines drawn before Apply
@@ -135,17 +135,17 @@ HOLES = dict(                                  # Fill holes: the outlines drawn 
     closed="No holes: the surface is closed already.",
     no_mesh="Build a mesh first: Fill holes works on a mesh.")
 SPOTS = dict(
-    info="Click 3 or more spots on the flat base the part sits on, spread apart. The violet shows what will be removed. Then press Remove base.",
+    info="Click 3 or more spots on the flat bed the part sits on, spread apart. The violet shows what will be removed. Then press Remove bed.",
     count="{n} spot{s} picked", count_need="{n} of 3 spots picked",
     flip="Flip side", flip_tip="The violet part is what goes. If the violet is on the part, press Flip side to keep the other side.",
-    undo="Undo spot", clear="Clear", setbase="Remove base", prev="\u2039 Previous side", nextb="Next side \u203a", allh="Use this plate height for all sides",
-    allh_tip="Sets Margin to this plate's thickness above the turntable and applies it to every side (Auto finds the turntable on each).",
-    allh_done="Plate is about {mm} mm thick: Margin set to {m} mm on all sides.", allh_bad="Could not compare with this side's turntable plane. Build the side first.",
-    need="Click at least 3 spots on the base first, spread apart (not in a line).",
-    done="Removing the base on side {side} (cut through {n} spots).",
+    undo="Undo spot", clear="Clear", setbase="Remove bed", prev="\u2039 Previous side", nextb="Next side \u203a", allh="Use this plate height for all sides",
+    allh_tip="Sets Margin to this plate's thickness above the bed and applies it to every side (Auto finds the bed on each).",
+    allh_done="Plate is about {mm} mm thick: Margin set to {m} mm on all sides.", allh_bad="Could not compare with this side's bed plane. Build the side first.",
+    need="Click at least 3 spots on the bed first, spread apart (not in a line).",
+    done="Removing the bed on side {side} (cut through {n} spots).",
     flat="Those spots are almost in a line. Pick some further apart.",
-    cut_info="Click 3 or more spots on the flat base, spread apart. The red shows what goes: everything below the spots, inside the area they outline. Then press Remove base. If some is left, click again and press it again: each press is its own layer in the list.",
-    cut_done="Base removed ({n} spots). Layer {k} is in the list.", cut_big="Check the violet before you press: this cut removes {pct}% of the model.",
+    cut_info="Click 3 or more spots on the flat bed, spread apart. The red shows what goes: everything below the spots, inside the area they outline. Then press Remove bed. If some is left, click again and press it again: each press is its own layer in the list.",
+    cut_done="Bed removed ({n} spots). Layer {k} is in the list.", cut_big="Check the violet before you press: this cut removes {pct}% of the model.",
     missed="Click on the model itself.",
     clone_info="Click the spot to copy from, then the spot to paste onto. Green is what is copied, red is what it replaces.",
     mirror_info="Pick 3 spots along the middle, or press Auto-find. Purple shows the mirror plane. Red shows gaps the copy would fill. Measured surfaces stay.",
@@ -165,8 +165,8 @@ SPOTS = dict(
     fix_need="Click the area to smooth first.",
     clone_need="Set the source and the destination spots first.",
     clone_done="Cloned: the copy replaces {n} points or faces. It is made-up geometry copied from the scan.",
-    cut_part="This cut reaches deep into the model. Are the spots on the base, not on the part?",
-    hand_done="base cut by hand", building="Side {side} is not built yet: building it so you can click the base.", all_done="Every side in the model has a by-hand base cut.",
+    cut_part="This cut reaches deep into the model. Are the spots on the bed, not on the part?",
+    hand_done="bed cut by hand", building="Side {side} is not built yet: building it so you can click the bed.", all_done="Every side in the model has a by-hand bed cut.",
 )
 
 ORIENT = dict(
@@ -194,12 +194,12 @@ PANELS = {
 
     "side": dict(title="Side", tabs=[
         # name = the key the page and the Workspace ribbon use; label = the tab's text (one word per concept: "Cut base")
-        dict(name="Platter", label="Cut base", controls=[
-            dict(kind="cutchoice", label="Cut base", path="side[{id}].platter.method", default="auto"),   # CUT below: the words
+        dict(name="Platter", label="Cut bed", controls=[
+            dict(kind="cutchoice", label="Cut bed", path="side[{id}].platter.method", default="auto"),   # CUT below: the words
             slider("Margin (mm)", "side.platter.margin", lo=0, hi=40, step=0.1, default=1.0, unit="mm",
-                   hint="Also cuts this much above the turntable, on every side. Raise it if bits of turntable are left; lower it if the part's bottom is cut."),
+                   hint="Also cuts this much above the bed, on every side. Raise it if bits of bed are left; lower it if the part's bottom is cut."),
             slider("Max tilt (deg)", "side.platter.max_tilt", lo=1, hi=20, step=1, default=8, unit="deg",
-                   hint="How far the turntable may lean and still count as the base, on every side. Raise it if a tilted base is not found.", advanced=True)],
+                   hint="How far the bed may lean and still be found, on every side. Raise it if a tilted bed is not found.", advanced=True)],
              apply_to=True, button=APPLY, run_to="side.keep@{id}"),
         dict(name="Isolation", label="Loose pieces", controls=[
             slider("Loose piece size", "side.keep.min_share", lo=0, hi=100, step=1, default=3, revo=15, unit="%",
@@ -303,6 +303,12 @@ PANELS = {
                    ),
             slider("Frames per side", "fused.frames_per_side", lo=0, hi=5000, step=50, default=300, advanced=True,
                    fmt="{:g}", hint="Uses at most this many frames a side, evenly spread. Raise it if detail is missing. 0 = all."),
+            # one switch, shown for the method in use: regular stripes on flat faces (user, 2026-12-07) come from the frames
+            # that see a face nearly edge-on; this leaves those readings out (fuse.py --edge-cut)
+            toggle("Remove grid stripes", "fused.tsdf.edge_cut", False, show_if="tsdf",
+                   hint="Takes out the regular stripes on flat faces by leaving out the parts of each frame seen nearly edge-on."),
+            toggle("Remove grid stripes", "fused.plus.edge_cut", False, show_if="plus",
+                   hint="Takes out the regular stripes on flat faces by leaving out the parts of each frame seen nearly edge-on."),
             # method params go under More settings, from e.schema("fused", method), with these labels:
             slider("Blend width (cells)", "fused.tsdf.trunc", lo=1, hi=8, step=0.5, default=3, advanced=True, show_if="tsdf",
                    hint="How far each surface reaches when frames blend. Raise it to merge doubled walls; lower it to keep thin sheets."),
@@ -330,9 +336,9 @@ PANELS = {
             slider("Loose piece size", tool="isolation", param="rate", lo=0, hi=100, step=0.5, default={"points": 1, "mesh": 3},
                    revo=15, unit="%", hint="Removes floating bits smaller than this share of the biggest piece. Raise it if junk stays; lower it if real small parts go.")],
              button=DETECT, run_to="fused"),
-        dict(name="Cut base", controls=[
+        dict(name="Cut bed", controls=[
             slider("Margin (mm)", tool="cut_plane", param="margin", lo=0, hi=20, step=0.5, default=1.5, unit="mm",
-                   hint="Also removes this much above the layer you clicked: for scan noise and a thick base.")],
+                   hint="Also removes this much above the layer you clicked: for scan noise and a thick bed.")],
              button=None, run_to="fused"),
         dict(name="Overlap Detection", label="Overlaps", controls=[
             slider("Merge distance (mm)", tool="overlap", param="distance", lo=0.05, hi=2.0, step=0.01, default=0.21, revo=0.21,
@@ -390,9 +396,9 @@ PANELS = {
             slider("Loose piece size", tool="isolation", param="rate", lo=0, hi=100, step=0.5, default=3, revo=15, unit="%",
                    hint="Removes floating bits smaller than this share of the biggest piece. Raise it if junk stays; lower it if real small parts go.")],
              button=DETECT, run_to="meshed"),
-        dict(name="Cut base", controls=[
+        dict(name="Cut bed", controls=[
             slider("Margin (mm)", tool="cut_plane", param="margin", lo=0, hi=20, step=0.5, default=1.5, unit="mm",
-                   hint="Also removes this much above the layer you clicked: for scan noise and a thick base.")],
+                   hint="Also removes this much above the layer you clicked: for scan noise and a thick bed.")],
              button=None, run_to="meshed"),
         dict(name="Simplify", controls=[
             slider("Triangles to keep", tool="simplify", param="keep_pct", lo=1, hi=99, step=1, default=40, revo=40, unit="%",
@@ -586,7 +592,7 @@ PROGRESS = dict(
 # what = the node in plain words; params = its key values
 PROGRESS_WHAT = {
     "side.fuse": ("Side {n}: Fusion", "{voxel} mm"),
-    "side.platter": ("Side {n}: Cut base", "{method}"),
+    "side.platter": ("Side {n}: Cut bed", "{method}"),
     "side.keep": ("Side {n}: Isolation", "{min_share_pct}%"),
     "lineup.pairs": ("Line-up: pair {k} of {n}", "{voxel} mm"),
     "lineup.place": ("Line-up: placing sides", "base {base}"),
@@ -675,7 +681,8 @@ ULTRA = dict(
 EXPORT = dict(
     title="Export STL", filter="STL files (*.stl)", suffix="_print.stl",     # default: <project>/<project name>_print.stl
     saving="Saving {name}...",
-    done="Saved {name}: {mb} MB, {faces} triangles.",
+    # the name on its own line, and no break between a number and its unit: it read "...stl: 24.7 / MB, 494583 triangles." (user, 2026-12-07)
+    done="Saved {name}\n{mb}\u00a0MB, {faces:,}\u00a0triangles.",
     failed="Export STL failed: {why}",
     nothing="Build the model first: there is nothing to export yet.",
 )
@@ -702,8 +709,8 @@ EXPORT_SHEET = dict(
     closed_no="Not closed: {n} open edges. Slicers will ask for a repair. Watertight in Meshed closes it.",
     closed_unknown="",
     make_watertight="Make watertight and rebuild",
-    done="Saved {name}: {mb} MB, {faces} triangles, {dims}.",
-    zip_done="Saved {name}: {mb} MB, the model ({faces} triangles, {dims}) and {sides} scan folder{s}.",
+    done="Saved {name}\n{mb}\u00a0MB, {faces:,}\u00a0triangles, {dims}.",
+    zip_done="Saved {name}\n{mb}\u00a0MB: the model ({faces:,}\u00a0triangles, {dims}) and {sides}\u00a0scan folder{s}.",
     failed="Export failed: {why}",
 )
 
@@ -726,8 +733,8 @@ VIEW = dict(
     quality_fail="Could not measure the quality: {why}",
     colour="Color", colours=[("shaded", "Shaded"), ("sides", "Sides"), ("support", "Support"), ("scanhere", "Coverage"),
                              ("flat", "Flat facets")],
-    platter_cut="Violet: base cut away",
-    cut_big="Lower the Margin or pick the base by hand if the part is not that small: this cut removes {pct}% of this side.",
+    platter_cut="Violet: bed cut away",
+    cut_big="Lower the Margin or pick the bed by hand if the part is not that small: this cut removes {pct}% of this side.",
     chip="{stage} \u00b7 {summary}",            # the view's label: "Fused · 6 sides", "Built model · 6 sides"
     built="Built model", finished="Finished for print", triangles="{n} triangles", nothing_yet="not built yet", showing_old="showing the last build",
     published="from Build combined model, read only",
@@ -741,7 +748,7 @@ VIEW = dict(
     # the loading card (one clear state while a project opens): the title names the project, the line says the step
     opening_title="Opening {name}", opening_saving="Saving the project that was open...", opening_reading="Reading the project...",
     opening_model="Loading the model...", opening_project="the project",
-    platter_chip="Turntable: {source}, tilt {tilt:.1f} deg",   # source = found while scanning / searched / manual / off
+    platter_chip="Bed: {source}, tilt {tilt:.1f} deg",   # source = found while scanning / searched / manual / off
 )
 
 VERSIONS = dict(
@@ -899,11 +906,12 @@ def tab_of(panel, name):
 # ------------------------------------------------------------------------------------------------ engine warnings, plainly
 # (pattern, plain words): the engine's own text stays in the build log file; the app shows these. {1}, {2} are the pattern's groups.
 PLAIN_WARN = [
-    (r"Side (\d+): the base plane found runs through the part", "Side {1}: Auto could not find the base, so the side was kept uncut. Fix it in Cut base, Manual."),
-    (r"plate top rejected \(", "No plate or riser was found under the part. That is normal when the part stands on the turntable itself."),
-    (r"plate top search failed \(", "The search for a plate or riser under the part did not finish. The turntable was looked for instead."),
-    (r"Side (\d+): its base plane was ignored for placing", "Side {1}: its base looked wrong, so Line-up placed it by shape alone."),
-    (r"table cut failed.*(?:using (?:it|the side) uncut)", "The base cut failed, so the side was kept uncut. It is tried again on the next build."),
+    (r"Side (\d+): the base plane found runs through the part", "Side {1}: Auto could not find the bed, so the side was kept uncut. Fix it in Cut bed, Manual."),
+    (r"No base in view: nothing to cut", "No bed in view: nothing to cut."),      # the build code still says base; people read bed (2026-12-09)
+    (r"plate top rejected \(", "No plate or riser was found under the part. That is normal when the part stands on the bed itself."),
+    (r"plate top search failed \(", "The search for a plate or riser under the part did not finish. The bed was looked for instead."),
+    (r"Side (\d+): its base plane was ignored for placing", "Side {1}: its bed looked wrong, so Line-up placed it by shape alone."),
+    (r"table cut failed.*(?:using (?:it|the side) uncut)", "The bed cut failed, so the side was kept uncut. It is tried again on the next build."),
     (r"GPU was requested, but fusion ran on the CPU", "Built on the CPU instead of the graphics card. The result can differ a little."),
     (r"failed the same way (\d+) runs in a row", "This step failed the same way {1} times in a row, so it is left as it is."),
     (r"will retry next run", "This step is tried again on the next build."),

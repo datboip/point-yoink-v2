@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 IMAGES = {'.png', '.jpg', '.jpeg'}
 VIDEOS = {'.mp4', '.mkv', '.webm', '.mov', '.avi', '.m4v'}
@@ -160,11 +161,27 @@ def release_desktop_mount(run=subprocess.run):
     gone = []
     for line in listing.splitlines():
         m = re.search(r'(mtp://\S+)', line)
-        if not m or not re.search(r'revopoint|miraco|2207', line, re.I): continue
+        # the MIRACO names itself "Chishine3d REVO_PRODUCT" here: that was never matched, so Connect USB failed while the desktop held it (user 2026-12-10)
+        if not m or not re.search(r'revopoint|miraco|2207|chishine|revo[ _]product', line, re.I): continue
         try:
             if run(['gio', 'mount', '-u', m.group(1)], capture_output=True, text=True, timeout=15).returncode == 0: gone.append(m.group(1))
         except (OSError, subprocess.TimeoutExpired): pass
     return gone
+
+
+def desktop_mount(wait=8.0, base=None):
+    """The folder where GNOME (gvfs) shows the scanner it has opened itself, or None. Waits a little: after being told
+    to let go, the desktop opens it again by itself. With a file manager window on the scanner the app could never
+    get it for itself, and Connect USB failed every time (user 2026-12-10)."""
+    base = base or '/run/user/%d/gvfs' % os.getuid(); end = time.monotonic() + wait
+    while True:
+        try: names = os.listdir(base)
+        except OSError: names = []
+        for name in names:
+            folder = os.path.join(base, name)
+            if name.startswith('mtp:') and re.search(r'revopoint|miraco|2207|chishine|revo[ _]product', name, re.I) and os.path.isdir(os.path.join(folder, 'Internal shared storage')): return folder
+        if time.monotonic() >= end: return None
+        time.sleep(0.5)
 
 
 def mount_device(path, notify=emit):
@@ -187,14 +204,19 @@ def mount_device(path, notify=emit):
     with os.fdopen(fd,'w') as handle: json.dump(receipt,handle)
     proc = None
     try:
-        for attempt in (1, 2):
+        for attempt in (1, 2, 3, 4):
             proc = subprocess.Popen(['jmtpfs', str(path), '-device=%d,%d' % (bus,device), '-o', 'fsname='+marker], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             _out, error = proc.communicate(timeout=35)
-            if not (proc.returncode or mount_source(path) != marker) or attempt == 2: break
-            try: released = release_desktop_mount()      # the desktop's own scanner mount blocks ours: let go of it, then try once more
-            except Exception: released = []
+            if not (proc.returncode or mount_source(path) != marker) or attempt == 4: break
+            try: released = release_desktop_mount()      # the desktop's own scanner mount blocks ours: let go of it, then try again
+            except Exception: released = []              # (GNOME takes it back within half a second, so one try often lost the race)
             if not released: break
         if proc.returncode or mount_source(path) != marker:
+            desk = desktop_mount()                       # the desktop won every time: read the scanner through its mount instead
+            if desk:
+                try: _cleanup_owned_mount(path, token)
+                except (OSError, subprocess.TimeoutExpired): pass
+                notify('mounted', mountpoint=desk, root=os.path.join(desk, 'Internal shared storage'), owned=False, token=None); return
             raise ValueError('USB could not open the scanner. Make sure it is in File Transfer mode and that no other program (a photo or file app) is using it, then retry.')
         notify('mounted', mountpoint=str(path), root=str(path/'Internal shared storage'), owned=True, token=token)
     except BaseException:

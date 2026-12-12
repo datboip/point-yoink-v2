@@ -94,9 +94,9 @@ def probe_gl():
 
 
 TK_PARAM = os.environ.get("POINTYOINK_PARAM", "")      # an extra calibration folder to fall back on (developer setups)
-NO_CALIBRATION = ("The app has no camera files yet. On the MIRACO itself (not PC mode), scan anything in Near mode (Up close in this app) and save it, "
-                  "then plug in USB File Transfer and use File, Import scanner projects. That import brings the camera's "
-                  "files, and the app keeps a copy. Do the same in Far mode once for Distance scan.")
+NO_CALIBRATION = ("The app has no calibration files yet. On the MIRACO itself (not PC mode), scan anything in Near mode (Up close in this app) "
+                  "and save it, and once in Far mode for Distance scan. Then plug in USB, pick File Transfer on the scanner, open Import "
+                  "and click Get calibration files. The app keeps a copy.")
 
 
 def has_cal(folder): return bool(folder) and os.path.exists(os.path.join(folder, "Pl.bin"))
@@ -139,7 +139,7 @@ def find_param(given, project, root, fallback=None):
     return None
 
 
-NO_RANGE_CALIBRATION = ("The RANGE's camera files could not be read. Unplug the RANGE, plug it in again, wait 10 seconds, "
+NO_RANGE_CALIBRATION = ("The RANGE's calibration files could not be read. Unplug the RANGE, plug it in again, wait 10 seconds, "
                         "then open the project again.")
 
 
@@ -175,8 +175,8 @@ def offline_safe_source(cls=None, **kw):
         def present(self): return not no_device() and super().present()
 
         def gone_text(self):
-            from app2.scan.sources import other_scanner
-            if self.model != "miraco" or other_scanner(self.depth_dev): return super().gone_text()   # a RANGE's own words
+            from app2.scan.sources import other_scanner, foreign_camera
+            if self.model != "miraco" or other_scanner(self.depth_dev) or foreign_camera(self.depth_dev): return super().gone_text()   # a RANGE's own words, or "another camera"
             from app2.scan.usb_mode import help_text
             return help_text()                     # says File Transfer mode when the scanner is plugged in that way
 

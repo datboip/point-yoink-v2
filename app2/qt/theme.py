@@ -191,7 +191,7 @@ QPushButton[kind="float"]:hover { background: %(raised_hi)s; }
 /* segmented switch: IR / Depth / Colour on short windows */
 QPushButton[kind="choice"] { border-radius: 8px; padding: 6px 12px; color: %(ink2)s; background: %(raised)s; font-size: 15px; }
 QPushButton[kind="choice"]:hover { background: %(raised_hi)s; color: %(ink)s; }
-QPushButton[kind="choice"]:checked { background: %(raised_hi)s; color: %(ink)s; font-weight: 600; border: 2px solid %(accent)s; }
+QPushButton[kind="choice"]:checked { background: %(raised_hi)s; color: %(ink)s; font-weight: 600; border: 2px solid %(accent)s; padding: 5px 3px; }
 QPushButton[kind="choice"]:disabled { color: %(ink3)s; background: transparent; border-style: dashed; }
 QPushButton[kind="seg"] { border-radius: 0; padding: 4px 10px; color: %(ink2)s; }
 QPushButton[kind="seg"][pos="first"] { border-top-left-radius: 7px; border-bottom-left-radius: 7px; }

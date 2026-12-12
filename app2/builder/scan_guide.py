@@ -113,7 +113,7 @@ def guide(project, src, mode='turntable', distance=None, lineup_file=None, frame
             except (OSError,ValueError):pass
         if bed is not None:break
     if bed is None:
-        result['reason']="Can't suggest scanner spots yet: the table was not found in this project's scan.";return finish()
+        result['reason']="Can't suggest scanner spots yet: the bed was not found in this project's scan.";return finish()
     axis,circle_center=axis_from_poses(poses,bed[0]);center=V.mean(0)
     if circle_center is not None:center=circle_center+axis*((center-circle_center)@axis)
     bad=np.flatnonzero(q['kind']>0)

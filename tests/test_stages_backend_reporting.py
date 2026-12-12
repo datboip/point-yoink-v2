@@ -53,6 +53,9 @@ class Context:
     def warn(self, text):
         self.warns.append(text)
 
+    def line(self, text):
+        pass
+
     def progress(self, *args):
         self.progress_events.append(args)
 

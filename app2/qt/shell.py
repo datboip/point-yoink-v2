@@ -127,6 +127,7 @@ class MainWindow(QMainWindow):
         self.workspace.folder_requested.connect(self._workspace_folder)
         self.workspace.mode_requested.connect(self._workspace_mode)
         self.workspace.import_requested.connect(lambda: self._menu_action('projects_import'))
+        self.scan.import_wanted.connect(lambda: self._menu_action('projects_import'))
         self.workspace.layout().removeWidget(self.workspace.ribbon_scroll)
         shell_layout.insertWidget(0, self.workspace.ribbon_scroll)
         self.stack.addWidget(self.workspace)
@@ -477,7 +478,7 @@ class MainWindow(QMainWindow):
     def captures_done(self):
         self._focus_changed(None,QApplication.focusWidget())
         if self._captures_quit:
-            self.build.shutdown();self._really=True;self.close();return
+            self.build.shutdown();self._really=True;QTimer.singleShot(0,self.close);return   # same as projects_done: never a close inside a close
         if self._captures_paused:
             self._captures_paused=False
             self.start_session(project=getattr(self,'_capture_return_project',None),last=False)
@@ -502,7 +503,9 @@ class MainWindow(QMainWindow):
         then = self._after_import; self._after_import = None
         self.workspace.refresh_projects()
         if self._projects_quit:
-            self.build.shutdown(); self._really = True; self.close(); return
+            # on the next turn of the loop: when Import had nothing to release this runs inside the close that asked for
+            # it, and Qt drops a close made inside a close. The page went blank and the app never quit (2026-12-10, three times).
+            self.build.shutdown(); self._really = True; QTimer.singleShot(0, self.close); return
         if self._projects_paused:
             self._projects_paused = False
             self.start_session(project=getattr(self, '_projects_return_project', None), last=False)
@@ -518,6 +521,8 @@ class MainWindow(QMainWindow):
         once the clean-up is over."""
         dp = self.device_projects
         if self.stack.currentWidget() is not dp or dp.isHidden(): return False
+        if dp.proc and dp.mode in ('mount', 'list'):             # only reading the list: nothing is lost by stopping it, so leaving just stops it
+            self._after_import = then; dp.dismiss_when_done = True; dp.cancel(); return True   # (it said "a transfer is running" with nothing being copied, user 2026-12-10)
         if dp.proc: self.say(MSG["import_running"]); return True
         self._after_import = then; dp.dismiss(); return True
 
@@ -640,7 +645,7 @@ class MainWindow(QMainWindow):
         active = self.imported_project or (getattr(self.state, "project", None) if not self._crashed else None)
         self.workspace.set_project_open(bool(active), export=self._menu_states()["export"])
         if self.imported_project:
-            for name in ("Edit", "Cut base", "Smooth", "Simplify", "Line-up"):
+            for name in ("Edit", "Cut bed", "Smooth", "Simplify", "Line-up"):
                 self.workspace.ribbon_tools[name].setEnabled(False)
                 self.workspace.ribbon_tools[name].setToolTip("This project is a model only: there are no scan frames to edit or rebuild")
 
@@ -902,7 +907,7 @@ class MainWindow(QMainWindow):
         if self.imported_project and mode not in ("Projects", "Build"):
             self.say("This project is a model only: it has no scan frames, so it can be viewed and exported. Start a new scan to use these tools."); return
         stages = {"Scan": (0, None, None), "Build": (1, None, None), "Edit": (2, None, None),
-                  "Cut base": (1, "side", "Platter"), "Smooth": (1, "fused", "Smooth"),
+                  "Cut bed": (1, "side", "Platter"), "Smooth": (1, "fused", "Smooth"),
                   "Simplify": (1, "meshed", "Simplify"), "Align": (1, "lineup", None)}
         if mode not in stages: return
         step, stage, tab = stages[mode]
@@ -1025,6 +1030,7 @@ class MainWindow(QMainWindow):
         if self._prepare_future is not None:
             e.ignore(); self.say("Wait for the imported scan preparation to finish."); return
         if self.imported_project: self.build.shutdown()
+        if self._session_still_open(): self._really = False       # Import's Done asked to quit: the open scan session saves and stops first
         if self._really or self.session is None or self._crashed:
             self.build.shutdown()
             try: QApplication.instance().focusChanged.disconnect(self._focus_changed)
@@ -1049,6 +1055,12 @@ class MainWindow(QMainWindow):
         self.build.shutdown()
         self._closing = True; self._close_after = True; self.scan.status.hint.setText("Saving every side...")
         self.session.close()
+
+    def _session_still_open(self):
+        """True when the window was told it may close (Import's Done after a quit) while a scan session is still running.
+        Import can be open with the session untouched (the remembered list, nothing connected yet); quitting from there
+        skipped the session's close, and its worker kept the app running with no window (2026-12-10, twice)."""
+        return bool(self._really and self.session is not None and not self._crashed and not getattr(self.session, "_stop", True))
 
     def on_closed(self, info):
         self._closing = False

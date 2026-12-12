@@ -65,7 +65,7 @@ def parse_line(ln, prog):
     elif name == "aligned": out.append("sides %s line up: fit %s, %s mm" % (info.get("sides"), info.get("fit"), info.get("rmse_mm")))
     elif name in ("warn", "error", "base", "done"): out.append("%s: %s" % (name, info.get("msg") or info.get("model", "")))
     elif "msg" in info and name not in ("align",): out.append(info["msg"])
-    if name == "table": info["msg"] = "platter cut on side %s" % info.get("side", "?")   # the cutter's report is a paragraph
+    if name == "table": info["msg"] = "bed cut on side %s" % info.get("side", "?")   # the cutter's report is a paragraph
     if "msg" in info:
         m = info["msg"] if len(info["msg"]) <= 60 else info["msg"][:57].rsplit(" ", 1)[0] + "..."   # two short lines at most
         prog.text = "Building: " + m

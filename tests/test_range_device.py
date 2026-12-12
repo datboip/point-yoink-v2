@@ -73,7 +73,8 @@ def test_miraco_settings_never_go_to_a_range(monkeypatch):
     monkeypatch.delenv("POINTYOINK_NO_DEVICE", raising=False)
     sent = []
     monkeypatch.setattr(sources.subprocess, "run", lambda *a, **k: sent.append(a))
-    monkeypatch.setattr(sources, "set_fill_led", lambda on: sent.append(on))
+    monkeypatch.setattr(sources, "set_fill_led", lambda on, node=None: sent.append(on))
+    monkeypatch.setattr(sources, "miraco_depth", lambda: "/dev/video0")         # whatever is really plugged in stays out of it
     monkeypatch.setattr(usb_mode, "camera_model", lambda node, root=None: "range")
     with pytest.raises(RuntimeError): sources.set_ir_gain(8)
     with pytest.raises(RuntimeError): sources.fill_led(True)
@@ -84,6 +85,7 @@ def test_miraco_settings_never_go_to_a_range(monkeypatch):
         assert s.proc is None and sent == []
     finally: s.device.close()
     monkeypatch.setattr(usb_mode, "camera_model", lambda node, root=None: "miraco")
+    monkeypatch.setattr(sources, "foreign_camera", lambda dev=None: False)
     sources.set_ir_gain(8); sources.fill_led(True); assert len(sent) == 2
 
 

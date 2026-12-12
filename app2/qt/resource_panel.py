@@ -283,9 +283,10 @@ class ResourcePanel(QDialog):
         self.graph.update();self.key_own.setVisible(bool(own))
         if average.get('samples',0) and key in average:
             if self.tile=='RAM':text='%.2f GiB used; PointYoink %.2f GiB'%(gib(average.get(key,0)),gib(average.get('app_ram',0)))
-            elif self.tile=='CPU':text='whole PC %.1f%%; PointYoink %.1f%%; rest %.1f%%'%(average.get('cpu',0),average.get('app_cpu',0),max(0,average.get('cpu',0)-average.get('app_cpu',0)))
+            elif self.tile=='CPU':text='whole PC %.1f%%, PointYoink %.1f%%'%(average.get('cpu',0),average.get('app_cpu',0))
             else:text='%.1f%%; app video memory %s'%(average.get(key,0),'unavailable' if average.get('app_vram') is None else '%.2f GiB'%gib(average['app_vram']))
-            self.average.setText('Last build average: '+text+', over %d s.'%round(average.get('seconds',0)))
+            # the time goes first and the line stays short: ", over 0 s." wrapped onto a line of its own (user 2026-12-09)
+            secs=round(average.get('seconds',0));self.average.setText('Last build average (%s): '%('under 1 s' if secs<1 else '%d s'%secs)+text+'.')
         else:self.average.setText('Last build average: no build samples yet.')
         from app2.builder.backend_notes import cuda_available
         if cuda_available() is False:return

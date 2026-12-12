@@ -43,6 +43,7 @@ def test_open_project_says_open_now_and_why_and_offers_close(tmp_path):
         mine, other = cards['ProjectLive111'], cards['ProjectLive222']
         assert 'Open now' in _texts(mine) and 'Open now' not in _texts(other)
         assert _named(mine, 'WorkspaceProjectClose') and not _named(other, 'WorkspaceProjectClose')
+        assert _named(mine, 'WorkspaceProjectOpen')[0].text() == 'Go to' and _named(other, 'WorkspaceProjectOpen')[0].text() == 'Open'   # not two "opens" on one card
         ask = _named(mine, 'WorkspaceProjectTrash')[0]
         assert ask.isEnabled() and ask.property('dimmed')                       # dimmed, but a click answers
         ask.click(); app.processEvents()
@@ -77,10 +78,10 @@ def test_folders_with_no_sides_show_as_other_folders_with_size_delete_and_open_f
         assert by['ProjectLive333'].inside.text() == 'A project with no scan sides · empty'
         for _ in range(200):
             app.processEvents(); time.sleep(.01)
-            if 'so far' not in home.space_note.text() and 'KB' in ' '.join(_texts(by['Project09102026101010'])): break
+            if 'so far' not in home.space_note.text().replace('\u00a0', ' ') and 'KB' in ' '.join(_texts(by['Project09102026101010'])): break
         assert any('KB' in t for t in _texts(by['Project09102026101010']))             # its size is on the row
         note = home.space_note.text()
-        assert note.startswith('Your 1 project uses ') and 'The 2 other folders use ' in note and note.endswith(' more.')
+        note = note.replace('\u00a0', ' '); assert note.startswith('1 project, ') and ' 2 other folders, ' in note and note.endswith('.')
         [b for b in by['Project09102026101010'].findChildren(QPushButton) if b.text() == 'Open folder'][0].click()
         assert opened == [str(old)]
         row = by['Project09102026101010']; row.delete_box.ask.click(); app.processEvents()
@@ -102,7 +103,7 @@ def test_no_other_folders_no_group_and_one_plain_total(tmp_path):
         for _ in range(100):
             app.processEvents(); time.sleep(.01)
             if 'so far' not in home.space_note.text(): break
-        assert home.space_note.text().startswith('Your 1 project uses ') and 'other' not in home.space_note.text()
+        assert home.space_note.text().replace('\u00a0', ' ').startswith('1 project, ') and 'other' not in home.space_note.text()
     finally: home.close()
 
 

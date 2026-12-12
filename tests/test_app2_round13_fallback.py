@@ -45,3 +45,13 @@ def test_retry_row_and_view_are_built(app,tmp_path):
     p.snap=None;p.shutdown();p.close()
 
 
+
+
+def test_view_label_with_no_warning_list(app,tmp_path):
+    """A Fused step whose warnings are None (a build with nothing to warn about) stopped the Build page with "Something
+    went wrong" (2026-12-08)."""
+    p=B.BuildStepPage(SessionBridge(),False);p.stage='fused';file=tmp_path/'mesh.ply';file.write_text('fixture')
+    node=dict(id='fused',status='ok',method='tsdf',params={},stats={},warn=None)
+    p.snap=Snapshot(groups=[dict(name='fused',nodes=[node])],sides=[],files={'fused':{'mesh':str(file)}},finals={'fused':'fused'},fused_kind='mesh',fused_method='tsdf')
+    try:assert isinstance(p.view_label(),list)
+    finally:p.close()

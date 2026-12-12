@@ -47,7 +47,7 @@ REC_QUEUE = 300             # frames kept waiting while recording (or held for a
 CMD_NAMES = dict(_go="Start / Pause", _new_side="+ New side", _pick_no="Picking a side", _delete="Delete side",
                  _set="A setting", _set_auto_gain="Auto gain", _set_led="Fill LED", _orbit="Turning the view", _home="Home view",
                  _build="Build model", _cancel_build="Stop build", _learn="Learn bed", _pick_bed="Pick bed", _view_model="View in 3D",
-                 _build_done="The build's result", _set_remove_base="Remove base",
+                 _build_done="The build's result", _set_remove_base="Remove bed",
                  _side_mesh_ready="Showing a saved side", _touch_up="Touch up", _rewind="Back", _forward="Forward")
 SIDE_CLOUD_KEEP = 300_000   # points of a saved side's cloud kept for showing it again (this session's sides)
 
@@ -360,13 +360,30 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         if self.scan_mode=='far' and not (self.picked is not None and self.picked.frames):self._set_scan_mode('far')
         self._emit_state(force=True)
 
+    def _calibration_from_projects(self,mode):
+        """This camera's files from a scan in the projects folder that the scanner marked as made with it, copied into the
+        settings folder and remembered; None when there is none. A MIRACO only (a RANGE reads its own from the scanner)."""
+        cfg=self.cfg
+        if getattr(cfg,'model','miraco')!='miraco':return None
+        from app2.scan.calibration import find_in_projects,store,CalibrationUnavailable
+        from app2.scan.settings import path,save
+        try:
+            found=find_in_projects(getattr(cfg,'projects_dir',None),mode,(cfg.w,cfg.h))
+            if found is None:return None
+            selected=store(found,path().parent,mode,(cfg.w,cfg.h))
+        except (CalibrationUnavailable,OSError,ValueError,KeyError):return None
+        setattr(cfg,mode+'_param',selected['folder']);save(**{mode+'_param':selected['folder']})
+        self._log("%s camera set up from your scan %s." % ('Distance scan' if mode=='far' else 'Up close',os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(found))))))
+        return selected
+
     def _select_calibration(self,mode):
         from app2.scan.calibration import load,CalibrationUnavailable,copy_parameters
         cfg=self.cfg
         folder=getattr(cfg,'far_param',None) if mode=='far' else getattr(cfg,'near_param',cfg.param_dir)
         try:selected=load(folder or '',mode,(cfg.w,cfg.h),getattr(cfg,'model','miraco'))
         except CalibrationUnavailable as error:
-            self.calibration_error=str(error);return False
+            selected=self._calibration_from_projects(mode) if not folder else None      # never set up: an imported scan may hold this camera's files
+            if selected is None:self.calibration_error=str(error);return False
         self.calibration_error='';self.cal=selected['intrinsics'];self.calibration_source=selected['source'];cfg.param_dir=selected['folder']
         project=getattr(self,'project',None)
         if project is not None:project.param_dir=cfg.param_dir
@@ -857,14 +874,14 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         # the table dots' camera platter (this pass's, right on lost frames too), else Auto remove base's seen from the
         # pass's last tracked poses. The platter does not move in the camera's view while the table turns, so Auto's is
         # worked out once per new plane (every 10th tracked frame) and kept for the pass, lost frames included
-        geo = self.bed.camera_geo(sd, self.recording); src = "the table dots"
+        geo = self.bed.camera_geo(sd, self.recording); src = "the bed dots"
         if geo is None:
             # the scan-frame platter (the dots' fixed plane while the finder looks for them again after the scanner
             # moved, else Auto remove base's) seen from the newest tracked pose. One pose, every frame: averaging the
             # pass's last 30 poses assumed the scanner stays put while the table turns, and a hand-moved scanner got a
             # plane tilted through the part, which cut the part itself (2026-10-22, the whole side purple, nothing fused)
             k = self._cut_geo_kept; tb = self.table; r = self.last
-            src = "Auto remove base" if tb is None or len(tb) < 5 or tb[4] != "bed" else "the table dots carried by tracking"
+            src = "Auto remove bed" if tb is None or len(tb) < 5 or tb[4] != "bed" else "the bed dots carried by tracking"
             same = k is not None and k[0] is sd and k[1] == sd.ps
             if tb is not None and r is not None and r.get("ok") and r.get("T") is not None:
                 Tm = r["T"] @ F; Tm = Tm.copy(); Tm[:3, 3] *= 1000.0
@@ -875,9 +892,9 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         idx = self.bedcut.apply(d, geo); self.cut_px = len(idx); self._cut_geo_last = geo
         said = self._cut_said
         if said is None or said[:2] != (sd, sd.ps):
-            self._log("side %d: cutting below the bed from frame %d on (platter from %s)" % (self._no(sd), sd.idx, src))
+            self._log("side %d: cutting below the bed from frame %d on (bed from %s)" % (self._no(sd), sd.idx, src))
         elif said[2] != src:                                      # the console only: the dots' platter may come and go
-            print("side %d frame %d: Cut below bed now uses the platter from %s" % (self._no(sd), sd.idx, src), flush=True)
+            print("side %d frame %d: Cut below bed now uses the bed from %s" % (self._no(sd), sd.idx, src), flush=True)
         self._cut_said = (sd, sd.ps, src)
         return idx
 
@@ -922,7 +939,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
             r=host.step(d,after_gap=(sd.ps,sd.idx) if sd.pass_ok==0 else None); timing.mark('step_end')
         self.last = r   # a Continue: placed first
         if r["ok"]: sd.pass_ok += 1
-        elif r.get("refused"): print("frame %d: a fit far from where the table dots put the camera was refused" % sd.idx, flush=True)
+        elif r.get("refused"): print("frame %d: a fit far from where the bed dots put the camera was refused" % sd.idx, flush=True)
         placed = r.get("placed")
         if placed is not None: self._placed(sd, no, placed, r["ok"])
         took = time.monotonic() - t_step - (placed or {}).get("secs", 0.0)       # the global search is slow on purpose
@@ -1648,13 +1665,13 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
             saved_mode=saved_profile.get('mode')
             if saved_mode in ('near','far'):self.scan_mode=saved_mode
             self.calibration_source=saved_profile.get('calibration_source') or dict(kind='saved side',declared_mode='unknown')
-            self.calibration_error=('Distance scan camera files are missing. Open Camera setup and press Rebuild Distance scan copy.'
+            self.calibration_error=('Distance scan calibration files are missing. Open Camera setup and press Rebuild Distance scan copy.'
                 if self.scan_mode=='far' and self.calibration_source.get('declared_mode')!='far' else '')
             if self.scan_mode=='far' and self.calibration_source.get('declared_mode')=='far':
                 import hashlib
                 actual=hashlib.sha256(open(os.path.join(self.picked.folder,'param','Pl.bin'),'rb').read()).hexdigest()
                 if actual!=self.calibration_source.get('calibration_sha256'):
-                    self.calibration_error='Distance scan camera files changed. Open Camera setup and press Rebuild Distance scan copy.'
+                    self.calibration_error='Distance scan calibration files changed. Open Camera setup and press Rebuild Distance scan copy.'
             from app2.scan import preview
             preview.set_rgb_calib(os.path.join(self.picked.folder,'param'))
             self.composer.cal=self.cal;self.composer.area=None;self.composer.scan_geometry=None
@@ -1811,7 +1828,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         msg = self.bed.pick_profile(name, self.project.sides)
         if msg: self._log(msg)
         from app2.scan.bedhook import FREEHAND
-        if name == FREEHAND and self.remove_base: self._set_remove_base(False); self._log("Remove base turned off for Freehand.")
+        if name == FREEHAND and self.remove_base: self._set_remove_base(False); self._log("Remove bed turned off for Freehand.")
         self._reset_mode_detection()
         if self.picked is not None: self.table = self._platter(self.picked)
         self._emit_sides(); self._emit_state()
@@ -1920,7 +1937,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         cards = []
         for i, sd in enumerate(self.project.sides):
             cards.append(dict(scan_mode=getattr(sd,"scan_profile",{}).get("mode"),no=i + 1, name=sd.name, frames=sd.frames, kept=len(sd.entries), lost=sd.lost, picked=sd is self.picked,
-                              scanning=sd is self.picked and self.recording, base=self.bed.card_base(sd) if sd.frames else None,
+                              scanning=sd is self.picked and self.recording, base=self.bed.card_base(sd) if sd.frames else None, bed_name=getattr(self.bed,'profile_name',None),
                               rgb_thumb=sd.rgb_thumb, model_thumb=sd.model_thumb, version=sd.version,
                               touch=getattr(sd, "touch_info", None) is not None))
         self._emit("sides", cards)

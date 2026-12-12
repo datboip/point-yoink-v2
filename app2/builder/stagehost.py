@@ -626,7 +626,7 @@ def tool_words(name, params, kind):
     if name == "mirror": return "Mirror (gap %g mm)" % float(p.get("gap_mm", 1.5))
     if name == "clone": return "Clone (%s %g mm)" % (p.get("shape", "cylinder"), float(p.get("width" if p.get("shape") == "box" else "diameter", 0)))
     if name == "local_fix": return "Smooth area (%s %g mm)" % (p.get("shape", "cylinder"), float(p.get("width" if p.get("shape") == "box" else "diameter", 0)))
-    if name == "cut_plane": return "Cut base (below %.1f mm)" % float(p.get("d", 0))
+    if name == "cut_plane": return "Cut bed (below %.1f mm)" % float(p.get("d", 0))
     if name == "match_cleaned_sides": return "Match the cleaned sides %s mm" % PR.fmt(float(p.get("distance_mm", 0)))
     if name == "fill_holes":
         h = float(p.get("hole_mm", 0)); return "Fill holes %s" % ("Auto" if not h else "%s mm" % PR.fmt(h))

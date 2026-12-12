@@ -52,7 +52,7 @@ def test_workspace_project_gate_and_show_all(tmp_path):
         modes = []; home.mode_requested.connect(modes.append)
         home.ribbon_tools['Line-up'].click(); assert modes == ['Align']
         home.set_project_open(False)
-        assert not any(home.ribbon_tools[n].isEnabled() for n in ('Build', 'Edit', 'Export', 'Cut base', 'Smooth', 'Simplify', 'Line-up'))
+        assert not any(home.ribbon_tools[n].isEnabled() for n in ('Build', 'Edit', 'Export', 'Cut bed', 'Smooth', 'Simplify', 'Line-up'))
         assert all(home.ribbon_tools[n].isEnabled() for n in ('Projects', 'Import', 'Scan'))
         home.set_project_open(True, export=False)
         assert home.ribbon_tools['Build'].isEnabled() and not home.ribbon_tools['Export'].isEnabled()

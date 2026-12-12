@@ -25,12 +25,13 @@ from scanner.adopt_device_scan import adopt_project, issue_summary
 from app2.qt.theme import T
 from PySide6.QtWidgets import (QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                                QTreeWidget, QTreeWidgetItem, QProgressBar, QComboBox, QMessageBox, QWidget,
-                               QCheckBox, QFileDialog, QInputDialog, QMenu, QTabBar, QListWidget, QListWidgetItem, QScrollArea, QLayout)
+                               QCheckBox, QFileDialog, QInputDialog, QMenu, QTabBar, QListWidget, QListWidgetItem, QScrollArea, QLayout, QGridLayout, QAbstractItemView)
 
 from app2 import REPO
 
 
 PREVIEW = 120                  # side preview size in the strip under the table (px)
+CARD_W = 240                   # least width of one side's card in the opened row: picture on top, lines under (px)
 LONG_COPY_S = 30 * 60             # past this, suggest Wi-Fi
 BYTES_PER_SECOND = 15 << 20       # big files (meshes) stream at ~15-19 MB/s over MTP
 SECONDS_PER_FILE = 1.0          # USB File Transfer pays about a second per file (the raw frames are thousands of files)
@@ -85,16 +86,29 @@ def scan_details(side):
     except (OSError,ValueError): info={}
     params=info.get('scan_param') or {}
     accuracy={1:'High',0:'Standard',2:'High-speed'}.get(params.get('accuracy_type'),'Unknown')
-    object_type={0:'General',4:'Dark',3:'Body'}.get(params.get('scan_object'),'Unknown')
+    object_type={0:'General',4:'Dark',3:'Body',5:'Large'}.get(params.get('scan_object'),'Unknown')
     color='Color on' if params.get('color_type')==1 else 'Color off' if params.get('color_type')==0 else 'Color unknown'
     w,h=params.get('depth_width'),params.get('depth_height')
     depth='%s x %s depth' % (w,h) if w and h else 'Depth size unknown'
-    try: frames=len(list((side/'cache').glob('*.dph')))
-    except OSError: frames=0
-    if not frames: frames=info.get('vf_count')
+    # the scan's own count first: listing hundreds of frame files over USB for every side held the scanner for minutes,
+    # and the app sat waiting behind it (user 2026-12-10: "it made app stop responding")
+    frames=info.get('vf_count')
+    if not frames:
+        try: frames=len(list((side/'cache').glob('*.dph'))) or None
+        except OSError: frames=None
     count=('%s frame%s' % (frames,'' if frames==1 else 's')) if frames is not None else 'Frames unknown'
     stamp=scanned_text('Project'+side.name) or side.name
-    return '%s | %s | %s | %s | %s | %s' % (stamp,accuracy,object_type,color,depth,count)
+    # one fact per line with its name: the single line of bare words left the opened row mostly empty and unexplained
+    # (user 2026-12-10: "the drop down info here are kinda blank and empty")
+    from app2.scan.calibration import lens
+    camera={'near':'Up close (Near)','far':'Distance scan (Far)'}.get(lens(side/'param'),'Camera unknown')
+    done=[w for w,k in (('fused points','fuse_file'),('mesh','mesh_file'),('texture','texture_file')) if info.get(k)]
+    # four short lines that fit beside a picture, so the sides sit in columns across the row (one long column left
+    # most of the row empty, user 2026-12-10: "lot of blank space ... make use of the area")
+    # the settings line is kept short: with "accuracy" and "object" spelled out it wrapped a lone "Color off" (user 2026-12-10)
+    dim="<span style='color:%s'>%%s</span>" % T['ink3']
+    return '<b>%s</b><br>%s, %s<br>%s<br>%s' % (stamp, camera, count, dim % ('%s, %s, %s' % (accuracy,object_type,color)),
+                                             dim % ('On scanner: '+', '.join(done) if done else 'Raw scan only, not fused yet'))
 
 
 def _names_path():
@@ -163,10 +177,10 @@ class Thumb(QLabel):
     """A side picture; hovering shows it bigger in a popup beside the pointer."""
     BIG = 420
 
-    def __init__(self, pm, tip, parent=None):
-        super().__init__(parent); self.full = pm; self.setToolTip(tip); self._pop = None
-        self.setFixedSize(PREVIEW, PREVIEW); self.setAlignment(Qt.AlignCenter); self.setStyleSheet('background:#0b0d10; border-radius:6px;')
-        if not pm.isNull(): self.setPixmap(pm.scaled(PREVIEW - 8, PREVIEW - 8, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+    def __init__(self, pm, tip, parent=None, size=None):
+        super().__init__(parent); self.full = pm; self.setToolTip(tip); self._pop = None; size = size or PREVIEW
+        self.setFixedSize(size, size); self.setAlignment(Qt.AlignCenter); self.setStyleSheet('background:#0b0d10; border-radius:6px;')
+        if not pm.isNull(): self.setPixmap(pm.scaled(size - 8, size - 8, Qt.KeepAspectRatio, Qt.SmoothTransformation))
 
     def enterEvent(self, e):
         if self.full.isNull(): return
@@ -184,30 +198,25 @@ class WayCard(QFrame):
     clicked = Signal()
 
     def __init__(self, icon_name, title, sub, parent=None):
-        super().__init__(parent); self.setObjectName('ImportWay'); self.setCursor(Qt.PointingHandCursor)
-        h = QHBoxLayout(self); h.setContentsMargins(12, 10, 12, 10); h.setSpacing(12)
-        ic = QLabel(); ic.setPixmap(icon(icon_name).pixmap(28, 28)); ic.setFixedSize(32, 32); h.addWidget(ic, 0, Qt.AlignTop)
-        v = QVBoxLayout(); v.setSpacing(2)
-        t = QLabel(title); t.setStyleSheet('font-size:15px; font-weight:600;'); v.addWidget(t)
-        d = QLabel(no_widow(sub)); d.setObjectName('ImportHint'); d.setWordWrap(True); v.addWidget(d)
-        v.addSpacing(3)
-        row = QHBoxLayout(); row.setSpacing(6)                  # status: the dot in its own gutter, the words beside it
-        self.dot = QLabel('\u25cf'); self.dot.setFixedWidth(14); self.dot.setAlignment(Qt.AlignTop | Qt.AlignHCenter); row.addWidget(self.dot, 0, Qt.AlignTop)
-        self.state = QLabel(''); self.state.setWordWrap(True); self.state.setAlignment(Qt.AlignTop | Qt.AlignLeft); self.state.setStyleSheet('font-size:12px;')
-        self.state.setMinimumHeight(2 * self.state.fontMetrics().lineSpacing() + 2); row.addWidget(self.state, 1)   # 2 lines kept: no jump
+        """In the strip across the top of Import: the icon, the name and one status line. What to do on the scanner is
+        the hover text (it was a second line in a tall card when Step 1 was a column, user 2026-12-10)."""
+        super().__init__(parent); self.setObjectName('ImportWay'); self.setCursor(Qt.PointingHandCursor); self.setToolTip(sub)
+        h = QHBoxLayout(self); h.setContentsMargins(10, 6, 12, 6); h.setSpacing(10)
+        ic = QLabel(); ic.setPixmap(icon(icon_name).pixmap(26, 26)); ic.setFixedSize(28, 28); h.addWidget(ic, 0, Qt.AlignVCenter)
+        v = QVBoxLayout(); v.setSpacing(1)
+        t = QLabel(title); t.setStyleSheet('font-size:14px; font-weight:600;'); v.addWidget(t)
+        row = QHBoxLayout(); row.setSpacing(5)                  # status: the dot, the words beside it, cut with "..." when the card is narrow
+        self.dot = QLabel('\u25cf'); self.dot.setFixedWidth(12); row.addWidget(self.dot)
+        self.state = ElidedLabel(''); self.state.setStyleSheet('font-size:12px;'); row.addWidget(self.state, 1)
         v.addLayout(row)
-        h.addLayout(v, 1); self.setChecked(False)
-        # Keep the title, two subtitle lines and two status lines readable.
-        # The containing connection panel scrolls when these need more room.
-        self.setMinimumHeight(20 + t.sizeHint().height() + 2 * d.fontMetrics().lineSpacing()
-                              + self.state.minimumHeight() + 9)
+        h.addLayout(v, 1); self.setChecked(False); self.setMinimumWidth(170); self.setMaximumWidth(330)
 
     def setChecked(self, on):
         self._on = on
         self.setStyleSheet('QFrame#ImportWay {border:%s; border-radius:10px; background:%s;}'
                            % (('2px solid %s' % T['accent'], '#1c2a3d') if on else ('1px solid #3a414b', '#22272e')))
 
-    def set_state(self, color, text): self.dot.setStyleSheet('color:%s; font-size:12px;' % color); self.state.setText(no_widow(text))
+    def set_state(self, color, text): self.dot.setStyleSheet('color:%s; font-size:12px;' % color); self.state.setText(text)
 
     def mousePressEvent(self, e):
         if self.isEnabled() and e.button() == Qt.LeftButton: self.clicked.emit()
@@ -215,6 +224,12 @@ class WayCard(QFrame):
 
 class ProjectItem(QTreeWidgetItem):
     """A row that sorts by value, not by its text: sides, sizes and copy time as numbers, the name as text."""
+    def __init__(self, *a):
+        # sizes and copy times end at the same edge, so "MB" sits under "MB" and "min" under "min" (user 2026-12-10:
+        # "so they all line up ... more like right aligned")
+        super().__init__(*a)
+        for c in (3, 4, 5, 6): self.setTextAlignment(c, Qt.AlignRight | Qt.AlignVCenter)
+
     KEYS = {0: 'name', 1: 'what', 2: 'sides', 3: 'models', 4: 'mfiles', 5: 'full', 6: 'files', 7: 'mesh', 8: 'exists', 9: 'scanned', 10: 'state'}
 
     def __lt__(self, other):
@@ -232,6 +247,7 @@ class ProjectItem(QTreeWidgetItem):
 
 class DeviceProjects(QFrame):
     open_requested = Signal(str)             # a received/imported project to open (right-click Open)
+    _calibDone = Signal(object)                # {'near': folder or None, 'far': ...} from the camera files reader thread
     _capsListed = Signal(list)                 # the scanner's screenshots and recordings, from the reader thread
     _capThumb = Signal(str, bytes)            # (path on the scanner, png bytes) for a screenshot's row picture
     _previewed = Signal(str, list)            # (project name, [(side, png bytes)]) from the preview reader thread
@@ -263,33 +279,31 @@ class DeviceProjects(QFrame):
         self.root = None; self.receipt = None; self.proc = None; self.mode = None
         self.buffer = ''; self.failed = False; self.paused = False; self.incomplete = False; self.skipped = []
         self._prepare_notes = []; self._prepared_sides = 0
-        box = QVBoxLayout(self); box.setContentsMargins(24, 20, 24, 20); box.setSpacing(10)
-        title = QLabel('Import from scanner'); title.setStyleSheet('font-size:22px;font-weight:600;'); box.addWidget(title); self.page_title = title
+        box = QVBoxLayout(self); box.setContentsMargins(24, 12, 24, 12); box.setSpacing(8)   # less air around: the list gets the height (user 2026-12-10: "wish this area was bigger")
+        title = QLabel('Import from scanner'); title.setStyleSheet('font-size:22px;font-weight:600;'); box.addWidget(title); self.page_title = title; title.hide()   # the bar above already says Import and which tab
         subtitle = QLabel('Bring complete scanner projects into this PC workspace. Raw scans and finished results stay together.')
         subtitle.setObjectName('ImportHint'); subtitle.setWordWrap(True); box.addWidget(subtitle); self.page_sub = subtitle
-        content = QHBoxLayout(); content.setSpacing(12); box.addLayout(content, 1)
-        connection = QFrame(); connection.setObjectName('ImportConnection'); connection.setFixedWidth(280)
+        content = QHBoxLayout(); content.setSpacing(12)
+        connection = QFrame(); connection.setObjectName('ImportConnection')
         connection_layout = QVBoxLayout(connection); connection_layout.setContentsMargins(0, 0, 0, 0)
         self.connection_scroll = QScrollArea(); self.connection_scroll.setWidgetResizable(True)
-        self.connection_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.connection_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); self.connection_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.connection_scroll.setStyleSheet('QScrollArea {border:none; background:transparent;}')
         body = QWidget(); body.setObjectName('ImportConnectionBody'); body.setStyleSheet('#ImportConnectionBody {background:transparent;}')
         self.connection_scroll.setWidget(body); connection_layout.addWidget(self.connection_scroll)
-        # Packed a little tighter (it needed 646 px, now about 600): at an everyday window size the card overflowed by a few
-        # pixels and grew a scroll bar for that (2026-12-03: "if we just squish it we dont need scroll bar?"). The bar is
-        # still there for a window too short to show it all.
-        left = QVBoxLayout(body); left.setContentsMargins(18, 14, 18, 12); left.setSpacing(9)
-        left.setSizeConstraint(QLayout.SetMinimumSize)
+        # Step 1 is one row across the top, so the list below has the whole width of the window (user 2026-12-10, after
+        # mockups: "yea A looks good"). It was a 280 px column down the left side.
+        left = QHBoxLayout(body); left.setContentsMargins(14, 8, 14, 8); left.setSpacing(10)
         eyebrow = QLabel('STEP 1 · CONNECT SCANNER'); eyebrow.setObjectName('ImportEyebrow'); left.addWidget(eyebrow)
         # two plain choices instead of a dropdown and a paragraph; the (hidden) combo still carries which one is picked
         self.transport = QComboBox(); self.transport.addItems(['USB File Transfer', 'Wi-Fi Share to PC']); self.transport.hide()
         self.transport.currentIndexChanged.connect(self.transport_changed)
         self.way_b = {}
         for i, (ic, title, sub) in enumerate((('usb', 'USB cable', 'File Transfer on the scanner'), ('wifi', 'Wi-Fi', 'Share to PC on the scanner'))):
-            b = WayCard(ic, title, sub); b.clicked.connect(lambda k=i: self.transport.setCurrentIndex(k)); left.addWidget(b); self.way_b[i] = b
-        self.help = StableLabel('', 2, ['Same Wi-Fi network for both. Enter the code shown below on the scanner.']); self.help.setObjectName('ImportHint'); left.addWidget(self.help)
+            b = WayCard(ic, title, sub); b.clicked.connect(lambda k=i: self.transport.setCurrentIndex(k)); left.addWidget(b, 2); self.way_b[i] = b
+        self.help = StableLabel('', 2, ['Same Wi-Fi network for both. Enter the code shown below on the scanner.']); self.help.setObjectName('ImportHint'); self.help.setParent(body); self.help.hide()   # its words are the Connect button's hover text now
         self.connect_b = QPushButton('Connect USB'); self.connect_b.setObjectName('ImportPrimary'); self.connect_b.clicked.connect(self.connect)
-        btn_row = QHBoxLayout(); btn_row.setSpacing(6); btn_row.addWidget(self.connect_b, 1); left.addLayout(btn_row)   # [Stop | New code] while receiving
+        btn_row = QHBoxLayout(); btn_row.setSpacing(6); btn_row.addWidget(self.connect_b); left.addLayout(btn_row)   # [Stop | New code] while receiving
         self.code_box = QFrame(); self.code_box.setObjectName('ImportCode'); self.code_box.hide()
         self.code_box.setStyleSheet('QFrame#ImportCode {border:none; background:transparent;}')     # plain, right under the button
         cb = QVBoxLayout(self.code_box); cb.setContentsMargins(0, 4, 0, 0); cb.setSpacing(2)
@@ -297,25 +311,24 @@ class DeviceProjects(QFrame):
         self.new_code_b = QPushButton(); self.new_code_b.setIcon(icon('refresh')); self.new_code_b.setToolTip('New code: restart the receiver with a fresh code')
         self.new_code_b.setFixedWidth(40); self.new_code_b.clicked.connect(self.new_code); btn_row.addWidget(self.new_code_b); self.new_code_b.hide()
         self.code.setText(self._code_html('0000', '000.000.000.000')); self.code_box.setFixedHeight(self.code_box.sizeHint().height()); self.code.setText('')   # room for a code
-        left.addWidget(self.code_box); keep_room(self.code_box)       # its room is kept: nothing below moves when the code shows
-        left.addStretch(1)
+        left.addStretch(1)                # the Wi-Fi code goes above the list (empty while the receiver waits), added below
         dest_title = QLabel('SAVE TO'); dest_title.setObjectName('ImportEyebrow'); left.addWidget(dest_title)
         box_ = QFrame(); box_.setObjectName('ImportDest'); box_.setStyleSheet('QFrame#ImportDest {border:1px solid #3a414b; border-radius:8px; background:#1a1e24;}')
-        dest_row = QHBoxLayout(box_); dest_row.setContentsMargins(10, 6, 6, 6); dest_row.setSpacing(8)
+        dest_row = QHBoxLayout(box_); dest_row.setContentsMargins(10, 6, 6, 6); dest_row.setSpacing(8); box_.setMinimumWidth(130); box_.setMaximumWidth(300)
         fi = QLabel(); fi.setPixmap(icon('projects').pixmap(20, 20)); dest_row.addWidget(fi)
         self.location = ElidedLabel(); self.location.setToolTip(self.library); dest_row.addWidget(self.location, 1)
-        left.addWidget(box_); self._show_library()
-        opts = QHBoxLayout(); self.change_b = QPushButton('Change folder'); self.change_b.clicked.connect(self.pick_library); opts.addWidget(self.change_b)
+        left.addWidget(box_, 3); self._show_library()
+        opts = QHBoxLayout(); self.change_b = QPushButton('Change folder'); self.change_b.clicked.connect(lambda: self.pick_caps_dir() if self.tabs.currentIndex() else self.pick_library()); opts.addWidget(self.change_b)
         self.default_c = QCheckBox('Default'); self.default_c.setToolTip('New and imported projects go here from now on')
-        self.default_c.toggled.connect(lambda on: set_default(self.library) if on else None); opts.addWidget(self.default_c); opts.addStretch(1); left.addLayout(opts)
-        content.addWidget(connection); self.connection = connection
+        self.default_c.toggled.connect(lambda on: set_default(self.library) if on else None); opts.addWidget(keep_room(self.default_c)); left.addLayout(opts)   # its room stays on the picture tabs: the strip does not shift between tabs
+        connection.setFixedHeight(body.sizeHint().height() + 2); box.addWidget(connection); box.addLayout(content, 1); self.connection = connection
         listing = QFrame(); listing.setObjectName('ImportList')
-        right = QVBoxLayout(listing); right.setContentsMargins(18, 16, 18, 16); right.setSpacing(9)
-        list_header = QHBoxLayout(); self.list_title = QLabel('STEP 2 · CHOOSE PROJECTS'); list_header.addWidget(self.list_title)
-        self.selection = QLabel('Connect to see scanner projects'); self.selection.setObjectName('ImportHint'); list_header.addStretch(1)
+        right = QVBoxLayout(listing); right.setContentsMargins(18, 12, 18, 10); right.setSpacing(9)
+        self.list_title = QLabel('STEP 2 · CHOOSE PROJECTS'); self.list_title.setObjectName('ImportEyebrow')   # same blue heading as Step 1 (it was plain white)
+        right.addWidget(self.code_box)            # the Wi-Fi code, shown only while the receiver waits
+        self.selection = QLabel('Connect to see scanner projects'); self.selection.setObjectName('ImportHint')
         self.refresh_b = QPushButton(' Refresh'); self.refresh_b.setIcon(icon('refresh')); self.refresh_b.setToolTip('Read the scanner again; reconnects if it stopped answering')
         self.refresh_b.clicked.connect(self.refresh)
-        right.addLayout(list_header)
         self.tabs = QTabBar(self); self.tabs.setDrawBase(False); self.tabs.setExpanding(False)
         for t in ('Projects', 'Screenshots', 'Screen recordings'): self.tabs.addTab(t)
         self.tabs.setStyleSheet('QTabBar::tab {background:#20252c; color:#a4b0bf; padding:7px 18px; border:1px solid #36414f; border-radius:6px; margin-right:6px;}'
@@ -334,20 +347,41 @@ class DeviceProjects(QFrame):
         self.eye_b.toggled.connect(lambda _on: self._show_serial()); top.addWidget(self.eye_b)
         self.dev_serial = QLabel(''); self.dev_serial.setObjectName('ImportHint')
         self.dev_serial.setFixedWidth(self.dev_serial.fontMetrics().horizontalAdvance('serial WWWWWWWWWWWWWWWWW') )   # same width shown or hidden
-        top.addWidget(self.dev_serial); dv.addLayout(top); self._serial = ''
+        top.addWidget(self.dev_serial)
+        # the serial to the clipboard without showing it first, for a support message (user 2026-12-10: "a copy button of serial would be nice")
+        self.copy_serial_b = QPushButton('Copy'); self.copy_serial_b.setToolTip('Copy the serial number'); self.copy_serial_b.setFixedHeight(22); self.copy_serial_b.hide()
+        self.copy_serial_b.setStyleSheet('QPushButton {border:1px solid #3a414b; background:transparent; border-radius:4px; padding:0 8px; color:#a4b0bf;} QPushButton:hover {background:#2a3038; color:#e6edf6;}')
+        self.copy_serial_b.clicked.connect(self._copy_serial); top.addWidget(self.copy_serial_b); dv.addLayout(top); self._serial = ''
         self.dev_bar = QProgressBar(); self.dev_bar.setFixedHeight(8); self.dev_bar.setTextVisible(False); dv.addWidget(self.dev_bar)
-        self.dev_info = QLabel(''); self.dev_info.setObjectName('ImportHint'); dv.addWidget(self.dev_info)
+        self.dev_info = QLabel(''); self.dev_info.setObjectName('ImportHint')
+        # with the scanner it belongs to, not among the list's buttons (user 2026-12-10: "move this ... to the miraco thing")
+        self.dev_foot = QHBoxLayout(); self.dev_foot.setSpacing(8); self.dev_foot.addWidget(self.dev_info, 1); dv.addLayout(self.dev_foot)
         self.dev_bar.setRange(0, 1000); self.dev_bar.setValue(0)
-        dc.addLayout(dv, 1); self.dev_card.setFixedWidth(440)
+        dc.addLayout(dv, 1); self.dev_card.setFixedWidth(560)
         keep_room(self.dev_card); self.dev_card.hide()          # its room is kept while empty: nothing jumps when it fills in
         pick_row = QHBoxLayout(); pick_row.setSpacing(8)
         self.all_b = QPushButton('Select all'); self.all_b.clicked.connect(lambda: self.select_all(True)); pick_row.addWidget(self.all_b)
         self.none_b = QPushButton('Clear'); self.none_b.clicked.connect(lambda: self.select_all(False)); pick_row.addWidget(self.none_b)
-        pick_row.addWidget(self.refresh_b); pick_row.addStretch(1)
-        picks = QVBoxLayout(); picks.setSpacing(6); picks.addLayout(pick_row); picks.addWidget(self.selection)   # the count under the buttons
-        top_row = QHBoxLayout(); top_row.addLayout(picks, 1); top_row.addWidget(self.dev_card, 0, Qt.AlignBottom); right.addLayout(top_row)
-        self.files = QTreeWidget(); self.files.setHeaderLabels(['Scanner project', 'Copy', 'Sides', 'Models', 'Models copy', 'Full', 'Full copy', 'Mesh', 'On this PC', 'Scanned', 'Status'])
-        self.files.setRootIsDecorated(True); self.files.setIndentation(20); self.files.setExpandsOnDoubleClick(False); self.files.setColumnWidth(0, 280)
+        pick_row.addWidget(self.refresh_b)
+        # the two cameras' files without importing a whole project for them (user 2026-12-10)
+        self.calib_b = QPushButton('Get calibration files'); self.calib_b.setEnabled(False); self.calib_b.clicked.connect(self.get_camera_files); self._calib_busy = False
+        self.calib_b.setToolTip('Copies the scanner\'s own calibration files to this PC, so the app can scan with it.\nNeeds one scan saved on the scanner in Near mode and one in Far mode. About 50 frames each is enough.')
+        self.calib_b.setFixedHeight(24); self.calib_b.setStyleSheet('QPushButton {border:1px solid #3a414b; background:#272d36; border-radius:4px; padding:0 10px;} QPushButton:hover {background:#2f3742;} QPushButton:disabled {color:#6f7b8b;}')
+        self.dev_foot.addWidget(self.calib_b); self._calibDone.connect(self._camera_files_done); pick_row.addSpacing(8); pick_row.addWidget(self.selection, 1)
+        # the heading and the buttons share the scanner card's height, the count sits beside the buttons: one row less
+        # above the list (user 2026-12-10: "move this camera thing to the top a bit and make some more room")
+        picks = QVBoxLayout(); picks.setSpacing(8); picks.addWidget(self.list_title); picks.addStretch(1); picks.addLayout(pick_row)
+        top_row = QHBoxLayout(); top_row.addLayout(picks, 1); top_row.addWidget(self.dev_card, 0, Qt.AlignTop); right.addLayout(top_row)
+        self.files = QTreeWidget(); self.files.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel); self.files.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)   # its room is always there: the columns jumped when it appeared (user 2026-12-10)
+        self.files.verticalScrollBar().setSingleStep(24)   # by row it jumped past a whole opened project (user 2026-12-10: "scroll bar ... skips entire top")
+        self.files.setHeaderLabels(['Project name', 'Copy', 'Sides', 'Models', 'Models copy', 'Full', 'Full copy', 'Mesh', 'On this PC', 'Scanned', 'Status'])
+        self.files.setRootIsDecorated(True); self.files.setIndentation(30); self.files.setExpandsOnDoubleClick(False); self.files.setColumnWidth(0, 280)
+        # the name takes whatever width is left and Status only what its words need: Status used to stretch across a
+        # third of the list while long names were cut (user 2026-12-10: "status shorter and project name longer")
+        from PySide6.QtWidgets import QHeaderView
+        hd = self.files.header(); hd.setStretchLastSection(False); hd.setSectionResizeMode(0, QHeaderView.Stretch); hd.setMinimumSectionSize(40)
+        self.files.setColumnWidth(10, self.files.fontMetrics().horizontalAdvance('Seen before') + 44)
+        for c in (3, 4, 5, 6): self.files.headerItem().setTextAlignment(c, Qt.AlignRight | Qt.AlignVCenter)
         for col, w in ((1, 118), (2, 55), (3, 115), (4, 105), (5, 115), (6, 105), (7, 60), (8, 90), (9, 150)): self.files.setColumnWidth(col, w)   # room for '1.8 GB', 'under a minute'
         self.files.setSortingEnabled(True); self.files.sortByColumn(0, Qt.AscendingOrder)   # click a header to sort by it
         self.files.header().setToolTip('Click a column to sort by it; click again to reverse')
@@ -395,26 +429,32 @@ class DeviceProjects(QFrame):
         self.caps.itemChanged.connect(self.update_selection); self.caps.hide(); right.addWidget(self.caps, 1)
         self._capsListed.connect(self._caps_ready); self._capThumb.connect(self._cap_thumb)
         self.detail = QLabel('Full project import includes raw scan files and any finished results.')
-        self.detail.setObjectName('ImportHint'); self.detail.setWordWrap(True); right.addWidget(self.detail)
-        self.slow_note = QLabel(''); self.slow_note.setWordWrap(True); self.slow_note.setStyleSheet('color:%s;' % T['warn']); right.addWidget(self.slow_note)
+        self.detail.setObjectName('ImportHint'); self.detail.setWordWrap(True)
+        self.slow_note = QLabel(''); self.slow_note.setWordWrap(True); self.slow_note.setStyleSheet('color:%s;' % T['warn'])
+        # one line under the list for both: the warning used to have a line of its own that sat empty almost always
+        # (user 2026-12-10: "is there a reason why this part is empty")
+        notes = QHBoxLayout(); notes.setSpacing(16); notes.addWidget(self.detail, 1); notes.addWidget(self.slow_note, 1); right.addLayout(notes)
         # the picked project's side previews (the scanner's own data/<side>/preview.png), read off the device in the
         # background so a slow USB read never holds the page
         strip = QWidget(); self.previews = QHBoxLayout(strip); strip.setVisible(False); self.previews.setContentsMargins(0, 4, 0, 0); self.previews.setSpacing(8)
         self.previews.addStretch(1); strip.setFixedHeight(PREVIEW + 8); strip.hide(); right.addWidget(strip); self.preview_strip = strip   # shown once a project is picked
         self._preview_for = None; self._previewed.connect(self._show_previews)
         content.addWidget(listing, 1)
-        transfer_header = QHBoxLayout(); transfer_header.addStretch(1)          # the bar and buttons speak for themselves: no heading
-        box.addLayout(transfer_header)
         # no "0%" while nothing runs: the percent shows only once a copy reports progress
         self.progress = QProgressBar(); self.progress.setRange(0,100); self.progress.setValue(0); self.progress.setTextVisible(False); box.addWidget(self.progress)
-        self.status = QLabel(''); self.status.setWordWrap(True); box.addWidget(self.status)
-        actions = QHBoxLayout()
+        # its room is always kept and it only shows during a copy: shown empty at rest and hidden on Connect, it made
+        # the whole list jump taller (user 2026-12-10: "refresh makes window bigger or something adjusts and removes something")
+        keep = self.progress.sizePolicy(); keep.setRetainSizeWhenHidden(True); self.progress.setSizePolicy(keep); self.progress.hide()
+        self.status = QLabel(''); self.status.setWordWrap(True); self.status.setMinimumWidth(1)
+        actions = QHBoxLayout(); actions.setSpacing(10)
         self.copy_b = QPushButton('Import selected projects'); self.copy_b.setObjectName('ImportPrimary'); self.copy_b.clicked.connect(self.copy); actions.addWidget(self.copy_b)
         self.stop_b = QPushButton('Cancel transfer'); self.stop_b.clicked.connect(self.cancel); actions.addWidget(self.stop_b)
-        actions.addStretch(); self.close_b = QPushButton('Back'); self.just_imported = False; self.close_b.clicked.connect(self.dismiss); actions.addWidget(self.close_b)
+        actions.addWidget(self.status, 1)                    # the status line sits between the buttons, not on a row of its own
+        self.close_b = QPushButton('Back'); self.just_imported = False; self.close_b.clicked.connect(self.dismiss); actions.addWidget(self.close_b)
         box.addLayout(actions)
         self.timer = QTimer(self); self.timer.setSingleShot(True); self.timer.timeout.connect(self.timed_out)
         self.transport_changed(); self._buttons(); self.hide()
+        self._dot_timer = QTimer(self); self._dot_timer.timeout.connect(self._tick_dots); self._dot_timer.start(450)
         self._usb_timer = QTimer(self); self._usb_timer.timeout.connect(self.refresh_usb_state); self._usb_timer.start(2000)   # live USB mode
 
     def present(self):
@@ -433,18 +473,25 @@ class DeviceProjects(QFrame):
         if not self._picked_here and self._from_default:
             current = str(Path(default_dir()).expanduser().resolve())
             if current != self.library: self.library = current; self._show_library()
+        self._auto_connected = False                   # opening the page again may connect by itself again
         super().showEvent(event)
 
     def _show_library(self):
         home = str(Path.home()); t = self.library.replace(home, '~', 1) if self.library.startswith(home) else self.library
         self.location.setText(t); self.location.setToolTip(self.library)
+        if hasattr(self, 'tabs') and self.tabs.currentIndex(): self._show_caps_dest()      # the strip shows the open tab's folder
 
     def refresh_usb_state(self):
         mode = usb_mode(); wifi = self.transport.currentIndex() == 1
-        text = {'transfer': ('#6ccf8e', 'Scanner connected in File Transfer mode'), 'pc': ('#f2b43a', 'Scanner is in PC mode: choose File Transfer on it'),
-                'other': ('#f2b43a', 'Scanner found: choose File Transfer on it'), None: (T['ink3'], 'No scanner on USB')}[mode]
+        text = {'transfer': ('#6ccf8e', 'Scanner in File Transfer'), 'pc': ('#f2b43a', 'In PC mode: pick File Transfer'),
+                'other': ('#f2b43a', 'Found: pick File Transfer on it'), None: (T['ink3'], 'No scanner on USB')}[mode]
         self.way_b[0].set_state(*text)
         if not (self.proc and self.mode == 'wifi'): self.way_b[1].set_state(T['ink3'], 'Receiver off')
+        # File Transfer is on and this page is open: connect by itself, once per plug-in (it said "Scanner connected" and still
+        # wanted Connect USB pressed, user 2026-12-10). After Stop reading it does not start again until the mode changes.
+        if mode != 'transfer': self._auto_connected = False
+        elif not wifi and self.isVisible() and not self.root and not self.proc and not getattr(self, '_auto_connected', False):
+            self._auto_connected = True; self.status.setText('The scanner is in File Transfer. Connecting...'); QTimer.singleShot(0, self.connect)
 
     def transport_changed(self):
         wifi = self.transport.currentIndex() == 1
@@ -452,6 +499,7 @@ class DeviceProjects(QFrame):
         self.refresh_usb_state()
         self.help.setText('Same Wi-Fi network for both. Enter the code shown below on the scanner.' if wifi else
                           'Copies go to this PC. The scanner keeps its originals.')
+        self.connect_b.setToolTip(self.help.text())
         self.connect_b.setText('Start Wi-Fi receiver' if wifi else 'Connect USB')
         self.status.setText('Start the receiver, then send projects from the scanner.' if wifi else 'Choose File Transfer on the scanner, then connect USB.')
         self.code.setText(''); self.files.clear(); self.caps.clear(); self._caps_rows = None; self._cap_data = {}; self.root = None; self.incomplete = False; self._side()
@@ -468,7 +516,11 @@ class DeviceProjects(QFrame):
         if self.transport.currentIndex() == 1: self.connect_b.setText('Stop Wi-Fi receiver' if receiving else 'Start Wi-Fi receiver')
         self.connect_b.setStyleSheet('QPushButton {background:#d9534f; color:white;} QPushButton:hover {background:#e06561;}' if receiving else '')   # red while it stops something
         if hasattr(self, 'code_box'): self.code_box.setVisible(receiving and bool(self.code.text())); self.new_code_b.setVisible(receiving)
-        if hasattr(self, 'refresh_b'): self.refresh_b.setEnabled(not busy)
+        usb = self.transport.currentIndex() == 0
+        # one button at a time: Connect before the scanner is open, Refresh after (both did the same, user 2026-12-10: "whats the point lol")
+        if usb: self.connect_b.setText('Disconnect USB' if self.root else 'Connect USB'); self.connect_b.setEnabled(not busy)
+        if hasattr(self, 'refresh_b'): self.refresh_b.setEnabled(not busy and (bool(self.root) or not usb))
+        if hasattr(self, 'calib_b'): self.calib_b.setEnabled(not busy and bool(self.root) and self.mode != 'wifi' and not self._calib_busy)
         self.files.setEnabled(not busy or receiving); self.caps.setEnabled(not busy); self.tabs.setEnabled(not busy)
         tree = self.caps if self.tabs.currentIndex() else self.files
         self.all_b.setEnabled(not busy and (tree.count() if tree is self.caps else tree.topLevelItemCount()) > 0)
@@ -476,6 +528,7 @@ class DeviceProjects(QFrame):
         selected = bool(self.caps_picked()) if self.tabs.currentIndex() else any(self.picked(self.files.topLevelItem(i)) for i in range(self.files.topLevelItemCount()))
         self.copy_b.setEnabled(not busy and bool(self.root) and selected and not self.incomplete)
         self.stop_b.setEnabled(busy and self.mode != 'unmount')
+        self.stop_b.setText('Stop reading' if busy and self.mode in ('mount', 'list') else 'Cancel transfer')   # reading the list is not a transfer (user 2026-12-10: "there is no stop tho")
         self.close_b.setEnabled(not busy)
 
     @staticmethod
@@ -527,7 +580,7 @@ class DeviceProjects(QFrame):
     def _received_view(self, on):
         """Wi-Fi lists what already arrived: no Models/Full choice or USB copy times, just the project, sides, size, status."""
         for col in (3, 4, 6, 7): self.files.setColumnHidden(col, on)
-        self.files.headerItem().setText(0, 'Received project' if on else 'Scanner project'); self.files.headerItem().setText(5, 'Size' if on else 'Full')
+        self.files.headerItem().setText(0, 'Project name'); self.files.headerItem().setText(5, 'Size' if on else 'Full')
 
     def _row_menu(self, pos):
         """Right-click a project: Rename, and for one on this PC, Open and Show in folder."""
@@ -538,6 +591,9 @@ class DeviceProjects(QFrame):
         m.addAction('Rename...', lambda: self._rename(item, 0))
         a = m.addAction('Open', lambda: self.imported.emit(path) or self.open_requested.emit(path)); a.setEnabled(here)
         b = m.addAction('Show in folder', lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(path))); b.setEnabled(here)
+        name = item.data(0, Qt.UserRole)
+        c = m.addAction('Use its calibration files', lambda: self.get_camera_files(only=name)); c.setEnabled(bool(self.root) and self.mode != 'wifi' and not self._calib_busy and self.proc is None)
+        c.setToolTip('Copies this scan\'s calibration files to this PC. The app tells by itself whether they are for Near or Far.'); m.setToolTipsVisible(True)
         m.exec(self.files.viewport().mapToGlobal(pos))
 
     def new_code(self):
@@ -547,7 +603,22 @@ class DeviceProjects(QFrame):
     def connect(self):
         if self.proc and self.mode == 'wifi': self.cancel(); return          # the button is Stop while the receiver waits
         if self.proc: return
+        if self.transport.currentIndex() == 0 and self.root: self.disconnect_usb(); return      # the button reads Disconnect USB then
         self.connect_requested.emit('wifi' if self.transport.currentIndex() == 1 else 'usb')
+
+    def disconnect_usb(self):
+        """Let go of the scanner and stay on Import, so it can be switched to PC mode or Wi-Fi without leaving the page
+        (user 2026-12-10: "a button for usb disconnect so we can switch it to ... wifi ... or pc mode")."""
+        if self.proc: return
+        self._preview_for = None; self._thumbs += 1; self.stop_sizes(); self._auto_connected = True     # and no connecting again by itself
+        if self.receipt and self.receipt.get('owned'):
+            self._stay = True; self.run('unmount', ['--mountpoint', self.receipt['mountpoint'], '--token', self.receipt['token']])
+        else: self._released()
+
+    def _released(self):
+        self.receipt = None; self.root = None; self.files.clear(); self.caps.clear(); self._caps_rows = None; self._cap_data = {}
+        self.dev_card.hide(); self._buttons(); self.update_selection()
+        self.status.setText('USB released. The scanner can now be switched to PC mode or Wi-Fi, or unplugged.')
 
     def start_transport(self):
         if self.transport.currentIndex() == 1:
@@ -572,11 +643,11 @@ class DeviceProjects(QFrame):
         self.stop_sizes()
         if self.root and self.transport.currentIndex() == 0 and not self._root_ok():
             self.status.setText('The scanner stopped answering. Reconnecting...')
-        self.connect()
+        self.connect_requested.emit('wifi' if self.transport.currentIndex() == 1 else 'usb')     # read again (the Connect button would disconnect)
 
     def scan(self):
         self._received_view(False); self._caps_rows = None; self._cap_data = {}
-        self.files.clear(); self.run('list', ['--root', self.root, '--dest', self.library])
+        self.files.clear(); self._show_remembered(); self.run('list', ['--root', self.root, '--dest', self.library])
 
     KINDS = {1: 'image', 2: 'video'}
     PAGES = (('Import from scanner', 'Bring complete scanner projects into this PC workspace. Raw scans and finished results stay together.'),
@@ -584,12 +655,23 @@ class DeviceProjects(QFrame):
              ('Import screen recordings', "Copy the scanner's screen recordings to this PC. Click one to play it. The scanner keeps its originals."))
     def _tab(self, i):
         """Projects / Screenshots / Recordings: one list shown at a time; the scanner and its mount are shared."""
-        self.files.setVisible(i == 0); self.caps.setVisible(i > 0); self.caps_bar.setVisible(i > 0)
+        # the same strip and heading on all three tabs; Save to in the strip shows the open tab's folder. Screenshots and
+        # Screen recordings had a layout of their own (user 2026-12-10: "match it to projects too")
+        self.files.setVisible(i == 0); self.caps.setVisible(i > 0); self.caps_bar.setVisible(False)
+        # Default on the picture tabs: shown ticked and fixed, because a folder chosen there is always remembered
+        # (user 2026-12-10: "no default button for folder on screen shots or screen recording?")
+        held = self.default_c.blockSignals(True)
+        if i and self.default_c.isEnabled(): self._default_was = self.default_c.isChecked()
+        self.default_c.setChecked(True if i else getattr(self, '_default_was', self.default_c.isChecked())); self.default_c.setEnabled(i == 0)
+        self.default_c.setToolTip('New and imported projects go here from now on' if i == 0 else 'The folder chosen here is always remembered for %s' % ('screenshots', 'screen recordings')[i - 1])
+        self.default_c.blockSignals(held)
+        self.list_title.setText('STEP 2 \u00b7 CHOOSE ' + ('PROJECTS', 'SCREENSHOTS', 'SCREEN RECORDINGS')[i])
+        if i == 0: self._show_library()
+        elif not self.proc: self.status.setText('')         # the projects' line does not belong under pictures
         self.detail.setVisible(i == 0); self.slow_note.setVisible(i == 0)
         if i: self._show_caps_dest()
         if i: self.preview_strip.hide()
         self._side()
-        self.list_title.setVisible(i == 0)                       # the steps belong to importing projects; pictures and videos are their own, one-step job
         title, sub = self.PAGES[i]; self.page_title.setText(title); self.page_sub.setText(sub)
         if i and self.root and self._caps_rows is None and not self.proc: self._list_caps()
         elif i and self._caps_rows is not None: self._fill_caps()
@@ -603,13 +685,14 @@ class DeviceProjects(QFrame):
 
     def _side(self):
         """Screenshots and Recordings only need the scanner already connected: the connect column steps aside for the grid."""
-        self.connection.setVisible(not self.tabs.currentIndex())
+        self.connection.setVisible(True)
 
     def _kind(self): return ('screenshots', 'recordings')[self.tabs.currentIndex() - 1]
 
     def _show_caps_dest(self):
         d = capture_dir(self._kind()); home = str(Path.home())
         self.caps_dest.setText(d.replace(home, '~', 1) if d.startswith(home) else d); self.caps_dest.setToolTip(d + '\nChange it here, or for all of them in File > Preferences.')
+        if self.tabs.currentIndex(): self.location.setText(self.caps_dest.text()); self.location.setToolTip(self.caps_dest.toolTip())
 
     def pick_caps_dir(self):
         d = QFileDialog.getExistingDirectory(self, 'Save %s to' % self._kind(), capture_dir(self._kind()))
@@ -657,16 +740,35 @@ class DeviceProjects(QFrame):
         self.caps.blockSignals(False); self.update_selection()
         if todo and self.root:                            # pictures fill in one at a time behind the list; a copy stops them
             self._thumbs += 1; gen = self._thumbs; root = self.root
+            # A small copy of each picture is kept on this PC after its first read, and a file already imported is read
+            # from the PC: opening the tab again does not pull every screenshot off the scanner again (user 2026-12-10:
+            # "still gotta find a way to cache screen shots"). The name and size together say which picture it is.
+            keep = Path(os.environ.get('XDG_CACHE_HOME') or Path.home()/'.cache')/'pointyoink'/'import-thumbs'
+            sizes = {r['relpath']: r.get('size', 0) for r in self._caps_rows or []}
             def read():
+                from PySide6.QtGui import QImage
                 for rel in todo:
                     if gen != self._thumbs: return
+                    name = Path(rel).name; small = keep/('%s.%s.jpg' % (name, sizes.get(rel, 0)))
+                    try: data = small.read_bytes()
+                    except OSError: data = b''
+                    if data: self._capThumb.emit(rel, data); continue
+                    local = dest/name; source = os.path.join(root, rel)
+                    try:
+                        if local.is_file() and local.stat().st_size == sizes.get(rel): source = str(local)
+                    except OSError: pass
                     try:
                         if rel.lower().endswith(('.png', '.jpg', '.jpeg')):
-                            with open(os.path.join(root, rel), 'rb') as f: data = f.read()
+                            with open(source, 'rb') as f: data = f.read()
                             self._cap_data[rel] = data
-                        else: data = video_frame(os.path.join(root, rel))
+                        else: data = video_frame(source)
                     except OSError: continue
-                    if data: self._capThumb.emit(rel, data)
+                    if not data: continue
+                    self._capThumb.emit(rel, data)
+                    try:
+                        img = QImage.fromData(data)
+                        if not img.isNull(): keep.mkdir(parents=True, exist_ok=True); img.scaled(CAP_W, CAP_H, Qt.KeepAspectRatio, Qt.SmoothTransformation).save(str(small), 'JPG', 88)
+                    except OSError: pass
             threading.Thread(target=read, name='import-thumbs', daemon=True).start()
 
     @staticmethod
@@ -748,7 +850,9 @@ class DeviceProjects(QFrame):
         human = self.names.get(name)
         text = (f'{human}   ({name})' if human else name) + ('  \u26a0' if row.get('bad') else '')
         item.setText(0, text)
-        item.setToolTip(0, (f'{human}\nScanner name: {name}\n' if human else '') + 'Double-click to give it a name')
+        bad = row.get('bad')     # the mark explains itself where it is shown: its reason was only on the Models copy cell (user 2026-12-10)
+        why = ('\u26a0 %d file%s in this project report%s a broken size on the scanner and will be skipped when importing. The rest imports as usual.\n' % (bad, '' if bad == 1 else 's', 's' if bad == 1 else '')) if bad else ''
+        item.setToolTip(0, why + (f'{human}\nScanner name: {name}\n' if human else '') + 'Double-click to give it a name')
 
     def _rename(self, item, col):
         if col != 0 or item.parent() is not None: return
@@ -785,9 +889,31 @@ class DeviceProjects(QFrame):
         s = self._serial
         if s and not self.eye_b.isChecked(): s = '\u2022' * len(s)     # fully hidden by default: nothing to match in a screenshot
         self.dev_serial.setText(('serial ' + s) if s else ''); self.eye_b.setVisible(bool(self._serial))
+        self.copy_serial_b.setVisible(bool(self._serial))
+
+    def _copy_serial(self):
+        from PySide6.QtWidgets import QApplication
+        if not self._serial: return
+        QApplication.clipboard().setText(self._serial); self.copy_serial_b.setText('Copied'); QTimer.singleShot(1500, lambda: self.copy_serial_b.setText('Copy'))
+
+    DOTS = ('\u2022', '\u2022 \u2022', '\u2022 \u2022 \u2022')
+
+    def _tick_dots(self):
+        """Rows whose size is not read yet show moving dots, so a long read looks alive (user 2026-12-10: "need like 3 dots
+        loading or something ... it could be reading for ages")."""
+        if not self.isVisible() or self.mode == 'wifi': return
+        self._dot = (getattr(self, '_dot', 0) + 1) % 3; text = self.DOTS[self._dot]; held = self.files.blockSignals(True)
+        try:
+            for i in range(self.files.topLevelItemCount()):
+                item = self.files.topLevelItem(i); row = item.data(0, Qt.UserRole + 1) or {}
+                if row.get('sized') or 'models' in row or 'path' in row: continue       # read, or counting with real numbers so far
+                item.setText(3, text); item.setText(5, text)
+        finally: self.files.blockSignals(held)
 
     def _toggle_copy(self, item, col):
         """A click anywhere on a project row ticks it for import (Models), or clears it; the Models and Full cells keep their own ticks."""
+        if col == 2 and item.parent() is None:     # the Sides number opens and closes the sides: the little arrow alone was hard to hit (user 2026-12-10)
+            item.setExpanded(not item.isExpanded()); return
         if col in (3, 5) or item.parent() is not None or self.mode == 'wifi': return      # Wi-Fi rows have no ticks
         if self.picked(item): item.setCheckState(3, Qt.Unchecked); item.setCheckState(5, Qt.Unchecked)
         else: item.setCheckState(3, Qt.Checked)
@@ -810,13 +936,29 @@ class DeviceProjects(QFrame):
             if not self.root:return
             base=Path(self.root)/'Projects' if (Path(self.root)/'Projects').is_dir() else Path(self.root)
             project_path=base/name
+        # pictures and facts read from the scanner once are kept on this PC: opening the same project again is instant
+        # (user 2026-12-10: "if seen before y not cache the images"). A project that changed on the scanner is read again.
+        keep = None
+        if not row.get('path'):
+            keep = Path(os.environ.get('XDG_CACHE_HOME') or Path.home()/'.cache')/'pointyoink'/'import-previews'/name
+        fresh = row.get('state') == 'changed'
         def read():
             got = []
             try:
-                for side in sorted(p for p in (project_path/'data').iterdir() if p.is_dir()):
+                for side in sorted(p for p in (project_path/'data').iterdir() if '.' not in p.name):   # no is_dir() per entry: each one is a round trip to the scanner
+                    if self._preview_for != name: return                         # the row was closed or another opened: stop reading this one
+                    png = keep/(side.name+'.png') if keep else None; txt = keep/(side.name+'.2.html') if keep else None
+                    if keep and not fresh and txt.is_file():
+                        try: got.append((side.name, png.read_bytes() if png.is_file() else b'', txt.read_text())); continue
+                        except OSError: pass
                     try: data=(side/'preview.png').read_bytes()
                     except OSError: data=b''
-                    got.append((side.name,data,scan_details(side)))
+                    details=scan_details(side); got.append((side.name,data,details))
+                    if keep:
+                        try:
+                            keep.mkdir(parents=True, exist_ok=True); txt.write_text(details)
+                            if data: png.write_bytes(data)
+                        except OSError: pass
             except OSError: pass
             self._previewed.emit(name, got)
         threading.Thread(target=read, name='import-previews', daemon=True).start()
@@ -831,21 +973,31 @@ class DeviceProjects(QFrame):
         item = next((self.files.topLevelItem(i) for i in range(self.files.topLevelItemCount())
                      if self.files.topLevelItem(i).data(0, Qt.UserRole) == name), None)
         if item is None: return
-        box=QWidget();h=QVBoxLayout(box);h.setContentsMargins(28,6,6,8);h.setSpacing(8)
+        box=QWidget();h=QVBoxLayout(box);h.setContentsMargins(0,6,6,8);h.setSpacing(8)   # in line with the project's name above
+        # its own plain ground: the list's hover color showed through as a brown band over the whole opened project
+        # (user 2026-12-10: "weird highlight")
+        box.setObjectName('ImportSides');box.setAttribute(Qt.WA_StyledBackground,True);box.setStyleSheet('#ImportSides {background:#14191f;}')
         if shots is None or not shots:
-            lab = QLabel('Loading previews...' if shots is None else 'No preview pictures on the scanner for this project.')
+            lab = QLabel('Reading this project\'s pictures from the scanner...' if shots is None else 'No preview pictures on the scanner for this project.')
             lab.setObjectName('ImportHint'); h.addWidget(lab)
         else:
-            for shot in shots:
+            # the picture on top, as big as its column, and the lines under it (user 2026-12-10: "would be nice if the text
+            # was under the previews instead of next to it so the image could be bigger")
+            room=self.files.viewport().width()-40;wide=max(1,room//CARD_W);gap=16;pic=min(320,room//wide-gap)
+            lines=self.fontMetrics().lineSpacing()*5+6                             # four lines, and one to spare if a long one wraps
+            grid=QGridLayout();grid.setContentsMargins(0,0,0,0);grid.setHorizontalSpacing(gap);grid.setVerticalSpacing(12)
+            for k,shot in enumerate(shots):
                 side,data=shot[:2];details=shot[2] if len(shot)>2 else side
-                row=QWidget();layout=QHBoxLayout(row);layout.setContentsMargins(0,0,0,0)
-                if data: layout.addWidget(Thumb(cropped(data),'Scan '+side))
+                row=QWidget();row.setFixedSize(pic,pic+6+lines);layout=QVBoxLayout(row);layout.setContentsMargins(0,0,0,0);layout.setSpacing(6)
+                if data: layout.addWidget(Thumb(cropped(data),'Scan '+side,size=pic))
                 else:
-                    image=QLabel('Preview not received');image.setFixedSize(PREVIEW,PREVIEW);layout.addWidget(image)
-                label=QLabel(details);label.setWordWrap(True);layout.addWidget(label,1);h.addWidget(row)
+                    image=QLabel('No picture');image.setFixedSize(pic,pic);image.setAlignment(Qt.AlignCenter)
+                    image.setStyleSheet('background:#0b0d10; border-radius:6px; color:%s;' % T['ink3']);layout.addWidget(image)
+                label=QLabel(details);label.setTextFormat(Qt.RichText);label.setWordWrap(True);label.setAlignment(Qt.AlignTop|Qt.AlignLeft);layout.addWidget(label,1);grid.addWidget(row,k//wide,k%wide)
+            grid.setColumnStretch(wide,1);h.addLayout(grid)
         h.addStretch(1)
         child = QTreeWidgetItem(item); child.setFirstColumnSpanned(True); child.setFlags(Qt.ItemIsEnabled)
-        tall = (PREVIEW+14)*len(shots)+16 if shots else 34                     # the row's real height (a widget's size hint is 0 before it is shown)
+        tall = (pic+6+lines+12)*(-(-len(shots)//wide))+16 if shots else 34                     # the row's real height (a widget's size hint is 0 before it is shown)
         child.setSizeHint(0, QSize(0, tall)); box.setFixedHeight(tall); self.files.setItemWidget(child, 0, box)
         self._opening = True; item.setExpanded(True); self._opening = False; self._relabel(item)
         self.files.scrollToItem(item)  # keep the project's count and sizes visible above its previews
@@ -879,6 +1031,42 @@ class DeviceProjects(QFrame):
         skip = box.addButton('Skip', QMessageBox.AcceptRole); again = box.addButton('Import again', QMessageBox.DestructiveRole)
         box.addButton('Cancel', QMessageBox.RejectRole); box.setDefaultButton(skip); box.exec()
         return 'skip' if box.clickedButton() is skip else 'copy' if box.clickedButton() is again else None
+
+    def get_camera_files(self, only=None):
+        if self._calib_busy or not self.root: return
+        self._calib_only = only
+        from app2.scan import settings
+        self._calib_busy = True; self._buttons(); self.status.setText('Looking for the calibration files on the scanner...'); self.calib_b.setText('Looking for calibration files...')
+        root = os.path.join(self.root, 'Projects'); folder = settings.path().parent
+        def work():
+            from app2.scan.calibration import store_from_scanner
+            try: got = store_from_scanner(root, folder, only=only)
+            except Exception: got = {'near': None, 'far': None}
+            self._calibDone.emit(got)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _camera_files_done(self, got):
+        from app2.scan import settings
+        self._calib_busy = False; self._buttons()
+        self.calib_b.setText('Get calibration files')
+        keep = {k + '_param': v for k, v in got.items() if v}
+        if keep:
+            was = settings.SECTION; settings.SECTION = 'scan'          # these are the MIRACO's, whichever scanner was used last
+            try: settings.save(**keep)
+            finally: settings.SECTION = was
+        names = {'near': 'Up close (Near)', 'far': 'Distance scan (Far)'}; how = 'On the scanner, scan anything in %s mode (about 50 frames) and save it as a new project, then press Get calibration files again.'
+        if getattr(self, '_calib_only', None):
+            text = ('Calibration files saved for %s, from %s.' % (' and '.join(names[k] for k in ('near', 'far') if got[k]), self._calib_only) if keep
+                    else 'No calibration files the app can use in %s. Pick a scan made on the scanner itself.' % self._calib_only)
+        elif all(got.values()): text = 'Calibration files saved for both cameras. The app is set up to scan in Up close and Distance scan.'
+        elif keep:
+            have, miss = [(k, o) for k, o in (('near', 'far'), ('far', 'near')) if got[k]][0]
+            text = 'Calibration files saved for %s. None found for %s. ' % (names[have], names[miss]) + how % ('Far' if miss == 'far' else 'Near')
+        else: text = 'No calibration files found on the scanner. ' + how % 'Near' + ' Do the same in Far mode.'
+        self.status.setText(text); self.camera_files = got
+        if self.isVisible():        # said in a small window too: one line at the bottom was easy to miss (user 2026-12-10: "has no real feedback")
+            box = QMessageBox(QMessageBox.Information if keep else QMessageBox.Warning, 'Calibration files', text, QMessageBox.Ok, self)
+            box.setAttribute(Qt.WA_DeleteOnClose); box.open()
 
     def start_sizes(self):
         """Read every project's models-only and full size in a second worker, filling the Size column as it goes. The
@@ -921,7 +1109,7 @@ class DeviceProjects(QFrame):
         process.finished.connect(self.finished); process.errorOccurred.connect(self.process_error)
         self.status.setText({'mount':'Connecting to USB File Transfer...', 'list':'Reading scanner projects...',
                              'import':'Copying complete projects...', 'wifi':'Waiting for scanner Wi-Fi transfer...',
-                             'unmount':'Releasing USB...', 'capcopy':'Copying from the scanner...'}[mode])
+                             'unmount':'Releasing USB...' if getattr(self, '_stay', False) else 'Leaving Import: letting go of the scanner...', 'capcopy':'Copying from the scanner...'}[mode])
         self.progress.setRange(0,100 if mode=='wifi' else 0);self.progress.setValue(0)
         self.progress.setVisible(mode in ('import','capcopy'));self.progress.setTextVisible(False);self._buttons()   # only a copy shows the bar: reading the list is not an import
         self.timer.start(60000 if mode != 'wifi' else 1800000); process.start()
@@ -935,23 +1123,59 @@ class DeviceProjects(QFrame):
             try: self.worker_event(json.loads(line))
             except (ValueError, TypeError): continue
 
+    def _list_file(self): return Path(os.environ.get('XDG_CACHE_HOME') or Path.home()/'.cache')/'pointyoink'/'import-list.json'
+
+    def _show_remembered(self):
+        """The list as it was last time, shown at once while the scanner is read again; each row is marked until the
+        scanner confirms it (user 2026-12-10: "can we cache this list too with an icon on it ... saying its old")."""
+        try: rows = json.loads(self._list_file().read_text())
+        except (OSError, ValueError): return
+        for event in rows if isinstance(rows, list) else []:
+            if isinstance(event, dict) and event.get('name'): self._add_project(event, old=True)
+
+    OLD = '\u21bb From last time'
+
+    def _add_project(self, event, old=False):
+        name = event['name']; mine = None
+        for i in range(self.files.topLevelItemCount()):
+            if self.files.topLevelItem(i).data(0, Qt.UserRole) == name: mine = self.files.topLevelItem(i); break
+        if mine is not None:                 # a remembered row the scanner just confirmed: it keeps its place, ticks and open sides
+            row = dict(mine.data(0, Qt.UserRole + 1) or {}, **event); row.pop('old', None); mine.setData(0, Qt.UserRole + 1, row)
+            mine.setText(2, str(event['sides'])); mine.setText(7, 'Yes' if event['mesh'] else 'No'); mine.setText(8, 'Yes' if event.get('exists') else 'Not yet')
+            if mine.text(10) == self.OLD: mine.setText(10, ''); mine.setToolTip(10, '')
+            self.update_selection(); return
+        event = dict(event, what='models', scanned=scanned_at(name) or event.get('modified') or 0)
+        if old: event['old'] = True
+        item = ProjectItem([name, '', str(event['sides']), self.DOTS[0], '', self.DOTS[0], '', 'Yes' if event['mesh'] else 'No',
+                            'Yes' if event.get('exists') else 'Not yet', scanned_text(name), self.OLD if old else ''])
+        item.setData(0, Qt.UserRole, name); item.setData(0, Qt.UserRole + 1, event)
+        if old: item.setToolTip(10, 'Shown from the last time this scanner was read. It is being checked against the scanner now.'); item.setForeground(10, QBrush(QColor(T['ink3'])))
+        if event.get('scanned'): item.setToolTip(9, datetime.fromtimestamp(event['scanned']).strftime('%A, %B %d, %Y, %I:%M:%S %p'))
+        if self.mode != 'wifi':
+            item.setCheckState(3, Qt.Unchecked); item.setCheckState(5, Qt.Unchecked)     # USB Models or Full choice
+            item.setToolTip(3, 'Tick to import the finished models and previews (fast)'); item.setToolTip(5, 'Tick to import the full project with every raw frame (slow over USB)')
+        else:
+            for column in (1,4,6): self.files.setColumnHidden(column,True)
+        item.setChildIndicatorPolicy(QTreeWidgetItem.ShowIndicator)                 # the arrow opens its side pictures
+        item.setToolTip(2, 'Click to show or hide the sides of this project')
+        self.files.addTopLevelItem(item); self._relabel(item); self.update_selection()
+
+    def _settle_list(self, ok):
+        """The scanner's list is in: rows it no longer has go away, and the list is remembered for next time."""
+        keep = []
+        for i in reversed(range(self.files.topLevelItemCount())):
+            item = self.files.topLevelItem(i); row = item.data(0, Qt.UserRole + 1) or {}
+            if row.get('old'): self.files.takeTopLevelItem(i)
+            else: keep.append({k: row[k] for k in ('name', 'sides', 'mesh', 'meshes', 'modified') if k in row})
+        if not ok: return
+        try: f = self._list_file(); f.parent.mkdir(parents=True, exist_ok=True); f.write_text(json.dumps(keep))
+        except OSError: pass
+
     def worker_event(self, event):
         kind = event.get('event')
         if kind == 'mounted': self.root = event['root']; self.receipt = event; self._show_device(); self._side()
         elif kind == 'project':
-            event = dict(event, what='models', scanned=scanned_at(event['name']) or event.get('modified') or 0)
-            item = ProjectItem([event['name'], '', str(event['sides']), 'reading', 'reading', 'reading', 'reading', 'Yes' if event['mesh'] else 'No',
-                                    'Yes' if event.get('exists') else 'Not yet', scanned_text(event['name']), ''])
-            item.setData(0, Qt.UserRole, event['name']); item.setData(0, Qt.UserRole + 1, event)
-            if event.get('scanned'): item.setToolTip(9, datetime.fromtimestamp(event['scanned']).strftime('%A, %B %d, %Y, %I:%M:%S %p'))
-            if self.mode != 'wifi':
-                item.setCheckState(3, Qt.Unchecked); item.setCheckState(5, Qt.Unchecked)     # USB Models or Full choice
-            else:
-                for column in (1,4,6): self.files.setColumnHidden(column,True)
-            item.setChildIndicatorPolicy(QTreeWidgetItem.ShowIndicator)                 # the arrow opens its side pictures
-            if self.mode != 'wifi':
-                item.setToolTip(3, 'Tick to import the finished models and previews (fast)'); item.setToolTip(5, 'Tick to import the full project with every raw frame (slow over USB)')
-            self.files.addTopLevelItem(item); self._relabel(item); self.update_selection()
+            self._add_project(event)
         elif kind == 'size':
             for i in range(self.files.topLevelItemCount()):
                 item = self.files.topLevelItem(i); row = item.data(0, Qt.UserRole + 1) or {}
@@ -966,9 +1190,14 @@ class DeviceProjects(QFrame):
                 for c in (3, 4, 5, 6): item.setForeground(c, QBrush(QColor(T['ink'] if event['done'] else T['ink3'])))   # dim while still counting
                 if event.get('state'):
                     row['state'] = event['state']; item.setData(0, Qt.UserRole + 1, row)
-                    item.setText(10, {'seen': 'Seen before', 'changed': 'Changed on scanner', 'new': 'New'}[event['state']] if event['done'] else 'Counting...')
-                    if event.get('first_seen'): item.setToolTip(10, 'First seen here ' + datetime.fromtimestamp(event['first_seen']).strftime('%b %d, %Y, %I:%M %p'))
+                    item.setText(10, {'seen': 'Seen before', 'changed': 'Changed', 'new': 'New'}[event['state']] if event['done'] else 'Counting...')
+                    if event.get('first_seen'): item.setToolTip(10, ('Changed on the scanner since this PC last read it. ' if event['state'] == 'changed' else '') + 'First seen here ' + datetime.fromtimestamp(event['first_seen']).strftime('%b %d, %Y, %I:%M %p'))
                 for c in (3, 4, 5, 6): item.setToolTip(c, f"Finished models {nice(event['models'])}; full project {nice(event['full'])} in {event['files']} files, about {eta(event['files'])} to copy over USB" + ('' if event['done'] else ' (still counting)'))
+            # the rows said "reading" with nothing moving (user 2026-12-10: "reading needs like a loading thing cause it dont show much")
+            if not self.progress.isVisible():
+                n = self.files.topLevelItemCount(); got = sum(1 for i in range(n) if (self.files.topLevelItem(i).data(0, Qt.UserRole + 1) or {}).get('sized'))
+                self.status.setText('Reading project sizes: %d of %d done. You can already tick the ones that show a size.' % (got, n) if got < n
+                                    else '%d projects found, all sizes read. Select those to import.' % n)
             self.update_selection()
         elif kind == 'listening':
             self.code.setText(self._code_html(event['code'], event['ip']))
@@ -1061,6 +1290,7 @@ class DeviceProjects(QFrame):
         if not process: return
         self.read(); mode = self.mode; error = bytes(process.readAllStandardError()).decode('utf8','replace')
         self.timer.stop(); self.proc = None; process.deleteLater()
+        if mode == 'list': self._settle_list(not code and not self.failed)
         if self.dismiss_when_done and mode != 'unmount':          # the app is closing: release USB and leave
             self.dismiss_when_done = False; QTimer.singleShot(0, self.dismiss); return
         if mode == 'wifi':                                       # the receiver ended: nothing left on screen from it
@@ -1071,7 +1301,7 @@ class DeviceProjects(QFrame):
             if code or self.failed: self.status.setText('Wi-Fi receiver stopped.'); self.failed = True
         if getattr(self, '_restart_wifi', False) and mode == 'wifi':
             self._restart_wifi = False; self.code.setText(''); self.failed = False; self.run('wifi', ['--dest', self.library]); return
-        self.progress.setRange(0,100); self._buttons()
+        self.progress.setRange(0,100); self.progress.hide(); self._buttons()
         if code or self.failed:
             if not self.failed: self.status.setText('Transfer stopped. ' + (error.strip()[-300:] or 'Try connecting again.'))
             return
@@ -1096,7 +1326,9 @@ class DeviceProjects(QFrame):
             if self._prepared_sides: self.status.setText(self.status.text() + ' Prepared %d raw side%s for Build.' %
                                                          (self._prepared_sides, 's' if self._prepared_sides != 1 else ''))
             if self._prepare_notes: self.status.setText(self.status.text() + ' ' + ' '.join(self._prepare_notes))
-        elif mode == 'unmount': self.receipt = None; self.root = None; self._dismissed()
+        elif mode == 'unmount':
+            if getattr(self, '_stay', False): self._stay = False; self._released()         # Disconnect USB: the page stays
+            else: self.receipt = None; self.root = None; self._dismissed()
 
     def process_error(self, error):
         if error == QProcess.FailedToStart:
@@ -1107,7 +1339,7 @@ class DeviceProjects(QFrame):
 
     def cancel(self):
         if self.proc:
-            self.failed = True; self.status.setText('Canceling transfer. Partial projects will not appear in Workspace.')
+            self.failed = True; self.status.setText('Stopping...' if self.mode in ('mount', 'list') else 'Canceling transfer. Partial projects will not appear in Workspace.')
             process = self.proc; process.terminate()
             QTimer.singleShot(1500, lambda: process.kill() if self.proc is process else None)
 
@@ -1116,6 +1348,7 @@ class DeviceProjects(QFrame):
 
     def dismiss(self):
         if self.proc: return
+        self._preview_for = None; self._thumbs += 1      # stop the picture readers first: the scanner is let go faster
         if self.receipt and self.receipt.get('owned'):
             self.run('unmount', ['--mountpoint', self.receipt['mountpoint'], '--token', self.receipt['token']])
         else: self._dismissed()
