@@ -71,7 +71,27 @@ def load_file(path):
         return dict(kind="points", P=V, N=np.ascontiguousarray(N, np.float32), S=None, side_ids=[], vrgb=vrgb)
     F = np.ascontiguousarray(F, np.uint32)
     N = Nf if Nf is not None else plyio.vertex_normals(V.astype(np.float64), F.astype(np.int64))
-    return dict(kind="mesh", V=V, N=np.ascontiguousarray(N, np.float32), F=F, vrgb=vrgb)
+    from app2.builder.scan_texture import texcoords_for
+    tex = texcoords_for(path, F)                     # the scanner's photo texture for the same faces (issue #3)
+    return dict(kind="mesh", V=V, N=np.ascontiguousarray(N, np.float32), F=F, vrgb=vrgb,
+                uv=tex[0] if tex else None, tex_path=tex[1] if tex else None)
+
+
+def textured(d):
+    """A mesh with the scanner's photo, ready to draw: every face gets its own three corners (the photo's coordinates
+    differ per face at seams), in the same face order, so face i is still face i for flags and picking. Kept in d."""
+    if d.get("uv") is None or d.get("tex_path") is None: return None
+    if d.get("tex_corners") is None:
+        from app2.builder.scan_texture import load_picture
+        F = d["F"].astype(np.int64).reshape(-1)
+        try: pic = load_picture(d["tex_path"])
+        except (OSError, ValueError) as e:
+            print("view: texture not loaded:", e, flush=True); d["uv"] = None; return None
+        d["tex_corners"] = dict(V=np.ascontiguousarray(d["V"][F]), N=np.ascontiguousarray(d["N"][F]),
+                                F=np.arange(len(F), dtype=np.uint32).reshape(-1, 3),
+                                vrgb=np.ascontiguousarray(d["vrgb"][F]) if d.get("vrgb") is not None else None,
+                                uv=d["uv"], picture=pic)
+    return d["tex_corners"]
 
 
 class ViewLoader:
@@ -120,6 +140,7 @@ class ViewLoader:
     def _bytes(self):
         """Loaded results and their selection elements (centroids + normals: ~240 MB at 10 M faces) together."""
         return sum(a.nbytes for d in self.cache.values() for a in d.values() if isinstance(a, np.ndarray)) + \
+            sum(a.nbytes for d in self.cache.values() for a in (d.get("tex_corners") or {}).values() if isinstance(a, np.ndarray)) + \
             sum(a.nbytes for e in self.elem_cache.values() for a in e if isinstance(a, np.ndarray))
 
     def _load(self, req):
@@ -149,6 +170,8 @@ class ViewLoader:
                         face_rgb[mask] = np.uint8([184, 102, 242])
                 o = dict(key=it["key"], kind="mesh", V=d["V"], N=d["N"], F=d["F"], face_rgb=face_rgb, vertex_rgb=d.get("vrgb") if mode=="scan_color" else None, model=it.get("model"),
                          colour=colour if colour is not None else np.float32(hex_rgb(T["mesh"])) / 255.0, n=len(d["F"]), path=p)
+                tc = textured(d) if mode == "scan_color" else None
+                if tc is not None: o.update(V=tc["V"], N=tc["N"], F=tc["F"], vertex_rgb=tc["vrgb"], uv=tc["uv"], picture=tc["picture"])
             else:
                 rgb = None
                 if mode == "sides" and d.get("S") is not None: rgb = side_rgb(d["S"], d["side_ids"], W.SIDE_COLOURS)

@@ -502,7 +502,7 @@ class EditView(QOpenGLWidget):
             for it in todo["items"]:
                 try:
                     if it["kind"] == "mesh":
-                        self.scene.set_mesh(it["key"], it["V"], it["N"], it["F"], face_rgb=it.get("face_rgb"), vertex_rgb=it.get("vertex_rgb"), model=it.get("model"), colour=it.get("colour"))
+                        self.scene.set_mesh(it["key"], it["V"], it["N"], it["F"], face_rgb=it.get("face_rgb"), vertex_rgb=it.get("vertex_rgb"), model=it.get("model"), colour=it.get("colour"), uv=it.get("uv"), picture=it.get("picture"))
                     else:
                         self.scene.set_points(it["key"], it["P"], it["N"], rgb=it.get("rgb"), model=it.get("model"), colour=it.get("colour"))
                 except Exception as e: self.error = str(e); print("view:", e, flush=True)

@@ -69,7 +69,7 @@ def needs_preparation(project):
         return False
     data = project / "data"
     try:
-        return any(not (side / "cache" / TRACK).exists() and any((side / "cache").glob("*.dph"))
+        return any(not (side / "cache" / TRACK).exists() and (any((side / "cache").glob("*.dph")) or (side / "cache" / "frames.dataset").is_file())
                    for side in data.iterdir() if side.is_dir() and not side.is_symlink())
     except OSError:
         return False
@@ -157,12 +157,21 @@ def adopt_project(project):
     data = project / "data"
     if not data.is_dir() or data.is_symlink():
         raise ValueError("Choose a project with a data folder.")
+    for side in sorted(data.iterdir()):
+        if side.is_dir() and (side.is_symlink() or (side / "cache").is_symlink()):
+            raise ValueError("An imported scan side contains a link.")
+    # a MIRACO Plus keeps a side's frames in one cache/frames.dataset: write them out as frame files first (issue #3)
+    try: from scanner import frames_dataset
+    except ImportError: import frames_dataset
+    for side in sorted(data.iterdir()):
+        if side.is_dir() and frames_dataset.has_dataset(side):
+            try: frames_dataset.unpack_side(side, log=lambda *a: None)
+            except (OSError, ValueError, frames_dataset.sqlite3.Error, struct.error) as exc:
+                raise ValueError("could not read the scan frames of %s (%s)" % (side.name, exc))
     plans = []
     for side in sorted(data.iterdir()):
         if not side.is_dir():
             continue
-        if side.is_symlink() or (side / "cache").is_symlink():
-            raise ValueError("An imported scan side contains a link.")
         cache = side / "cache"
         if not cache.is_dir() or (cache / TRACK).exists():
             continue

@@ -2,6 +2,13 @@
 
 All notable changes to PointYoink.
 
+## 2.0.11
+
+- MIRACO Plus scans import: Prepare reads their frames, and a Near+Far scan becomes two sides. Thanks to bernieke.
+- Scan color shows the scanner's photo texture when the scan has one, so printed text and small detail stay sharp.
+- Test a scanner keeps your answers when the scanner drops off USB or the window closes. Thanks to ghost_iq_0.
+- Prepare refuses a scan folder that contains links.
+
 ## 2.0.10
 
 - Organize sides: pick sides from any of your projects and copy or move them into a new project or another one. Each project keeps a short history of sides that came in or left.

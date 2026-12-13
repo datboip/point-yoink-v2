@@ -17,6 +17,7 @@ def no_real_devices(monkeypatch, tmp_path):
     monkeypatch.setattr(sc, 'usb_devices', lambda root='/sys/bus/usb/devices': [] if root == '/sys/bus/usb/devices' else real_usb(root))
     monkeypatch.setattr(sc, 'video_nodes', lambda uid, root='/sys/class/video4linux': [] if root == '/sys/class/video4linux' else real_nodes(uid, root))
     monkeypatch.setattr(sc, 'device_inputs', lambda *a, **k: [])
+    monkeypatch.setenv('POINTYOINK_CONFIG', str(tmp_path / 'cfg' / 'config.json'))   # each test its own draft of answers
     monkeypatch.setattr(sc, 'report', lambda grab_on=False, save=None, show_serials=False, usb_root=None, video_glob=None, cli=True, meaning=True:
                         real_report(False, None, show_serials, str(tmp_path), str(tmp_path / 'video*'), cli, meaning))
 
@@ -390,3 +391,30 @@ def test_all_at_once_list_still_answers_after_an_untick(monkeypatch):
     a.setCheckState(0, Qt.Checked); assert list(w.previews) == [w._key(a)] and b.checkState(0) == Qt.Unchecked     # one view per camera
     w._tick(); w._step_state(); assert w.n_tried.text() == '2 of 2 tried' and w.vb_head.text() != 'Next step'
     w.close()
+
+
+def test_answers_survive_the_scanner_dropping_off_a_replug_and_a_closed_window(monkeypatch, tmp_path):
+    """A scanner that drops off USB mid-test (forum report, Dec 2026) lost everything typed. Now nothing is lost."""
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from app2.qt.scanner_test import ScannerTest
+    node = {'dev': '/dev/video0'}
+    monkeypatch.setattr(sc, 'usb_devices', lambda root='/sys/bus/usb/devices': [DEV])
+    monkeypatch.setattr(sc, 'video_nodes', lambda uid, root='': [dict(dev=node['dev'], name='cam')])
+    monkeypatch.setattr(sc, 'node_formats', lambda dev: [('Y16', '640x400')])
+    w = ScannerTest(); key = '/dev/video0 Y16 640x400'
+    w.labels.setdefault(key, {})['notes'] = 'stripes on the left'
+    g = w.guided; g.go(g.pages().index('about')); app.processEvents()
+    box = g.pager.bv.itemAt(0).widget(); box.setText('Revo 9000') if hasattr(box, 'setText') else box.setPlainText('Revo 9000')
+    assert 'Revo 9000' in w.answers.values()                                       # kept while typing, before Next
+    monkeypatch.setattr(sc, 'usb_devices', lambda root='/sys/bus/usb/devices': [])
+    for _ in range(5): w._rescan()
+    assert w.pick is None
+    node['dev'] = '/dev/video2'; monkeypatch.setattr(sc, 'usb_devices', lambda root='/sys/bus/usb/devices': [dict(DEV, id='1-4')])   # another port
+    w._rescan()
+    assert w.labels.get('/dev/video2 Y16 640x400', {}).get('notes') == 'stripes on the left' and 'Revo 9000' in w.answers.values()
+    w.close()
+    w2 = ScannerTest()                                                             # the window closed: its answers come back
+    assert 'Revo 9000' in w2.answers.values() and 'answers from last time' in w2.stat.text()
+    w2._write(str(tmp_path / 'report.txt')); assert not w2.draft_path().exists()   # saved: the draft is gone
+    w2.close()

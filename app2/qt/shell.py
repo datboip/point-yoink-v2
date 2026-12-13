@@ -19,7 +19,7 @@ from app2 import REPO, library_dir
 from app2.version import APP_TITLE
 from PySide6.QtWidgets import QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QStackedWidget, QStackedLayout, QMessageBox, QFileDialog, QApplication, QLineEdit, QAbstractSpinBox
 from app2.scan import fmt
-from app2.imported_projects import PACKED_MESSAGE, RAW_ONLY_MESSAGE, imported_project
+from app2.imported_projects import RAW_ONLY_MESSAGE, imported_project
 from scanner.adopt_device_scan import adopt_project, issue_summary, needs_preparation
 from app2.qt.bridge import SessionBridge
 from app2.qt.widgets import Rail, Header, Scrim, KeysSheet, Toast, STEPS
@@ -823,8 +823,8 @@ class MainWindow(QMainWindow):
         if not path or not os.path.isdir(os.path.join(path, "data")):
             self.say(MSG["not_project"].format(name=os.path.basename(os.path.normpath(path or "")) or "That folder")); return
         kind, sides = imported_project(path)
-        if kind in ("raw_only", "packed"):
-            self.show_workspace(); self.say(PACKED_MESSAGE if kind == "packed" else RAW_ONLY_MESSAGE, secs=16); return
+        if kind == "raw_only":
+            self.show_workspace(); self.say(RAW_ONLY_MESSAGE, secs=16); return
         if self._is_open(path): self.show_step(self.landing_step(path)); return        # already open: no new session
         if kind == "models":
             if self.session is None or self._crashed: self._open_imported(path, sides); return
@@ -983,8 +983,8 @@ class MainWindow(QMainWindow):
             self.scan.log.append("Open project: %s has no data folder, so it is not a scan project" % path)
             self.say(MSG["not_project"].format(name=os.path.basename(os.path.normpath(path)))); return
         kind, sides = imported_project(path)
-        if kind in ("raw_only", "packed"):
-            self.show_workspace(); self.say(PACKED_MESSAGE if kind == "packed" else RAW_ONLY_MESSAGE, secs=16); return
+        if kind == "raw_only":
+            self.show_workspace(); self.say(RAW_ONLY_MESSAGE, secs=16); return
         if self._is_open(path): return path                                  # already open: keep its session
         if kind == "models":
             if self.session is None or self._crashed: self._open_imported(path, sides); return

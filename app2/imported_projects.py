@@ -38,9 +38,6 @@ def color_words(model, side=None):
 RAW_ONLY_MESSAGE = ("This project only has raw scan frames. Choose Prepare on its card in Your projects to make "
                     "its sides available in Build.")
 
-# Some scanners (MIRACO Plus, issue #3) keep a side's frames in one cache/frames.dataset file that this version can't read.
-PACKED_MESSAGE = ("This project's scan frames are stored in a format this version of PointYoink can't read yet, "
-                  "so it can't be built here. Models the scanner made from it still open.")
 
 
 def imported_project(path):
@@ -69,8 +66,8 @@ def imported_project(path):
         models.append(dict(name=side.name, path=str(model), preview=str(side / "preview.png"), faces=faces, texture=texture))
     if models:
         return "models", models
-    if any(any(cache.glob("*.dph")) or any(cache.glob("*.inf")) for cache in (side / "cache" for side in sides) if cache.is_dir()):
+    # frames.dataset (MIRACO Plus) is raw frames too: Prepare writes them out as frame files first (2.0.11)
+    if any(any(cache.glob("*.dph")) or any(cache.glob("*.inf")) or (cache / "frames.dataset").is_file()
+           for cache in (side / "cache" for side in sides) if cache.is_dir()):
         return "raw_only", []
-    if any((side / "cache" / "frames.dataset").is_file() for side in sides):
-        return "packed", []
     return "empty", []

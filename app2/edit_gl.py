@@ -63,17 +63,19 @@ layout(location = 0) in vec3 a_pos;
 layout(location = 1) in vec3 a_nrm;
 uniform mat4 u_mv, u_proj;
 layout(location = 2) in vec3 a_rgb;
-out vec3 v_col;
+layout(location = 3) in vec2 a_uv;   // only a textured mesh has it (the scanner's photo); others read (0, 0)
+out vec3 v_col; out vec2 v_uv;
 out vec3 v_n; out vec3 v_p;
 void main() {
     vec4 p = u_mv * vec4(a_pos, 1.0);
-    v_p = p.xyz; v_n = mat3(u_mv) * a_nrm; v_col = a_rgb;
+    v_p = p.xyz; v_n = mat3(u_mv) * a_nrm; v_col = a_rgb; v_uv = a_uv;
     gl_Position = u_proj * p;
 }
 """
 MESH_FS = """#version 330 core
-in vec3 v_n; in vec3 v_p; in vec3 v_col;
-uniform int u_use_vertex_rgb;
+in vec3 v_n; in vec3 v_p; in vec3 v_col; in vec2 v_uv;
+uniform int u_use_vertex_rgb, u_use_tex;
+uniform sampler2D u_tex;             // the scanner's photo (Scan color), unit 2
 uniform usamplerBuffer u_flags;      // R8UI, one per face (gl_PrimitiveID)
 uniform samplerBuffer u_fcol;        // RGBA8, one per face; used when u_use_fcol
 uniform int u_use_fcol, u_use_flags, u_flat, u_only_marked;
@@ -87,7 +89,7 @@ void main() {
     vec3 n = u_flat == 1 ? normalize(cross(dFdx(v_p), dFdy(v_p))) : normalize(v_n);
     if (u_flat == 0 && !gl_FrontFacing) n = -n;
     if (u_flat == 1 && dot(n, v_p) > 0.0) n = -n;
-    vec3 base = u_use_fcol == 1 ? texelFetch(u_fcol, gl_PrimitiveID).rgb : (u_use_vertex_rgb == 1 ? v_col : u_colour);
+    vec3 base = u_use_fcol == 1 ? texelFetch(u_fcol, gl_PrimitiveID).rgb : (u_use_tex == 1 ? texture(u_tex, v_uv).rgb : (u_use_vertex_rgb == 1 ? v_col : u_colour));
     if (!gl_FrontFacing && u_use_vertex_rgb == 0 && !u_capture_colors) base = u_back;
     vec3 c = u_capture_colors ? base : lit(base, n, v_p);
     uint f = u_use_flags == 1 ? texelFetch(u_flags, gl_PrimitiveID).r : 0u;
@@ -137,6 +139,7 @@ out vec4 frag;
 void main() { frag = u_rgba; }
 """
 EMESH_ATTRS = (("pos", 0, 3, GL.GL_FLOAT, False, np.float32), ("nrm", 1, 3, GL.GL_FLOAT, False, np.float32), ("rgb", 2, 3, GL.GL_UNSIGNED_BYTE, True, np.uint8))
+EMESH_TEX_ATTRS = EMESH_ATTRS + (("uv", 3, 2, GL.GL_FLOAT, False, np.float32),)
 EPOINT_ATTRS = (("pos", 0, 3, GL.GL_FLOAT, False, np.float32), ("nrm", 1, 3, GL.GL_FLOAT, False, np.float32),
                 ("rgb", 2, 3, GL.GL_UNSIGNED_BYTE, True, np.uint8), ("flag", 3, 1, GL.GL_UNSIGNED_BYTE, False, np.uint8))
 LINE_ATTRS = (("pos", 0, 3, GL.GL_FLOAT, False, np.float32),)
@@ -173,11 +176,11 @@ class TexBuf:
 class Item:
     """One mesh or cloud: kind "mesh" | "points", its GPU buffers, model matrix (object -> world), colour, flags."""
 
-    def __init__(self, kind):
+    def __init__(self, kind, textured=False):
         self.kind = kind; self.model = np.eye(4); self.colour = BASE.copy(); self.visible = True
-        self.n = 0; self.fcol = None; self.flags_on = False
+        self.n = 0; self.fcol = None; self.flags_on = False; self.textured = textured; self.tex = None
         if kind == "mesh":
-            self.d = gl_core.Drawable(EMESH_ATTRS, True); self.flags = TexBuf(GL.GL_R8UI)
+            self.d = gl_core.Drawable(EMESH_TEX_ATTRS if textured else EMESH_ATTRS, True); self.flags = TexBuf(GL.GL_R8UI)
         else:
             self.d = gl_core.Drawable(EPOINT_ATTRS, False); self.flags = None
         self.use_rgb = False; self.use_vertex_rgb = False
@@ -205,20 +208,54 @@ class EditScene:
                 name = GL.glGetActiveUniform(p, i)[0]; name = name.decode() if isinstance(name, bytes) else name
                 self._u[p][name] = GL.glGetUniformLocation(p, name)
         self.max_texbuf = int(GL.glGetIntegerv(GL.GL_MAX_TEXTURE_BUFFER_SIZE))
+        self.max_tex = int(GL.glGetIntegerv(GL.GL_MAX_TEXTURE_SIZE)); self.textures = {}
 
     # ---------------- data in (context current) ----------------
-    def set_mesh(self, key, V, N, F, face_rgb=None, model=None, colour=None, vertex_rgb=None):
-        """V (n,3) float32, N (n,3) float32 vertex normals, F (m,3) uint32 in the engine's face order."""
+    def set_mesh(self, key, V, N, F, face_rgb=None, model=None, colour=None, vertex_rgb=None, uv=None, picture=None):
+        """V (n,3) float32, N (n,3) float32 vertex normals, F (m,3) uint32 in the engine's face order. uv (n,2) with
+        picture (h,w,3) uint8, top row first: drawn with that photo (the scanner's texture)."""
         if len(F) > self.max_texbuf: raise ValueError("%d faces > GL_MAX_TEXTURE_BUFFER_SIZE %d" % (len(F), self.max_texbuf))
+        textured = uv is not None and picture is not None
         it = self.items.get(key)
-        if it is None or it.kind != "mesh": it = self.items[key] = Item("mesh")
+        if it is None or it.kind != "mesh" or it.textured != textured:
+            if it is not None: it.delete()
+            it = self.items[key] = Item("mesh", textured)
         it.use_vertex_rgb = vertex_rgb is not None
-        it.d.upload(pos=V, nrm=N, rgb=np.zeros((len(V),3),np.uint8) if vertex_rgb is None else vertex_rgb, faces=F, static=True); it.n = len(F)
+        arrays = dict(pos=V, nrm=N, rgb=np.zeros((len(V),3),np.uint8) if vertex_rgb is None else vertex_rgb)
+        if textured: arrays["uv"] = uv; it.tex = self._texture(picture)
+        it.d.upload(faces=F, static=True, **arrays); it.n = len(F)
         it.flags.upload(np.zeros(len(F), np.uint8)); it.flags_on = False
         self.set_face_colours(key, face_rgb)
         if model is not None: it.model = np.asarray(model, float)
         if colour is not None: it.colour = np.float32(colour)
         return it
+
+    def _texture(self, picture):
+        """The photo on the GPU, kept while an item uses it: a view request draws the items again, and sending
+        8192 px again each time would stall the view. -> GL texture id."""
+        k = id(picture)
+        if k in self.textures: return self.textures[k][1]
+        a = np.ascontiguousarray(picture, np.uint8)
+        step = 1
+        while max(a.shape[:2]) // step > self.max_tex: step *= 2
+        if step > 1: a = np.ascontiguousarray(a[::step, ::step])
+        tex = GL.glGenTextures(1)
+        GL.glActiveTexture(GL.GL_TEXTURE2); GL.glBindTexture(GL.GL_TEXTURE_2D, tex)
+        GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
+        GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGB8, a.shape[1], a.shape[0], 0, GL.GL_RGB, GL.GL_UNSIGNED_BYTE, a)
+        GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 4)
+        GL.glGenerateMipmap(GL.GL_TEXTURE_2D)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR_MIPMAP_LINEAR)
+        GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
+        for w in (GL.GL_TEXTURE_WRAP_S, GL.GL_TEXTURE_WRAP_T): GL.glTexParameteri(GL.GL_TEXTURE_2D, w, GL.GL_CLAMP_TO_EDGE)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, 0); GL.glActiveTexture(GL.GL_TEXTURE0)
+        self.textures[k] = (picture, tex)            # the array is kept too, so its id stays its own
+        return tex
+
+    def _drop_unused_textures(self):
+        used = {it.tex for it in self.items.values() if it.tex is not None}
+        for k, (_a, tex) in list(self.textures.items()):
+            if tex not in used: GL.glDeleteTextures(1, [tex]); del self.textures[k]
 
     def set_face_colours(self, key, face_rgb):
         """(m,3) uint8 per face (sides, scan here) or None for the item's plain colour."""
@@ -281,6 +318,7 @@ class EditScene:
         GL.glClearColor(*self.background, 1.0); GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
         GL.glEnable(GL.GL_DEPTH_TEST); GL.glDepthFunc(GL.GL_LESS); GL.glDisable(GL.GL_BLEND); GL.glEnable(GL.GL_PROGRAM_POINT_SIZE)
         pj = np.ascontiguousarray(proj, np.float32)
+        if self.textures: self._drop_unused_textures()
         for it in self.items.values():
             if not it.visible or not it.n: continue
             mv = np.ascontiguousarray(view @ it.model, np.float32)
@@ -289,7 +327,9 @@ class EditScene:
                 it.flags.bind(0); GL.glUniform1i(u["u_flags"], 0)
                 if it.fcol: it.fcol.bind(1)
                 GL.glUniform1i(u["u_fcol"], 1)
-                GL.glUniform1i(u["u_use_vertex_rgb"], 1 if it.use_vertex_rgb else 0)
+                GL.glUniform1i(u["u_use_vertex_rgb"], 1 if (it.use_vertex_rgb or it.tex is not None) else 0)
+                GL.glActiveTexture(GL.GL_TEXTURE2); GL.glBindTexture(GL.GL_TEXTURE_2D, it.tex or 0)
+                GL.glUniform1i(u["u_tex"], 2); GL.glUniform1i(u["u_use_tex"], 1 if it.tex is not None else 0)
                 GL.glUniform1i(u["u_use_fcol"], 1 if it.use_rgb else 0); GL.glUniform1i(u["u_use_flags"], 1 if it.flags_on else 0)
                 GL.glUniform1i(u["u_flat"], 1 if self.flat else 0); GL.glUniform3fv(u["u_colour"], 1, it.colour)
             else:

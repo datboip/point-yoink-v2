@@ -62,7 +62,7 @@ HELP = [   # (section, [(question, answer)]): the "?" button, for when something
     ]),
     ("This window", [
         ("It closed by itself, or stopped answering",
-         "Open it again: Help, then Test a scanner. Your answers are lost, sorry. If it happens again, tell us what you clicked last, "
+         "Open it again: Help, then Test a scanner. Your answers so far come back. If it happens again, tell us what you clicked last, "
          "and which scanner it was."),
         ("Do I have to answer everything?", "No. Skip anything you don't know. Even a short report helps."),
     ]),
@@ -996,6 +996,7 @@ class Pager(QWidget):
             if kind == "text": w.setPlaceholderText(opt); w.setMinimumHeight(38); w.returnPressed.connect(self.keep_and_next)
             else: w.setFixedHeight(140)
             self.bv.addWidget(w); self.get = lambda w=w, kind=kind: (w.text() if kind == "text" else w.toPlainText()).strip(); w.setFocus()
+            w.textChanged.connect(lambda *_a, key=key, g=self.get: self.dlg.answers.update({key: g()}))    # kept as typed: a scanner that drops off loses nothing
         elif kind == "choice":
             for o in opt:
                 b = QPushButton("  " + o); b.setCheckable(True); b.setChecked(o == old); b.setMinimumHeight(46); b.setStyleSheet(self.BTN)
@@ -2103,7 +2104,9 @@ class ScannerTest(QDialog):
         self.help_b.clicked.connect(self._help)
         top.addStretch(1); top.addWidget(self.help_b); outer = QVBoxLayout(self); outer.addLayout(top); outer.addWidget(self.modes, 1)
         self.timer = QTimer(self); self.timer.timeout.connect(self._tick); self.timer.start(100); self._last_scan = 0.0
+        back = self._load_draft()
         self._rescan(); self.show_mode(self.guided)
+        if back: self.stat.setText("Your answers from last time are back. Carry on where you left off.")
 
     def show_mode(self, w):
         """Guided (one thing at a time) or All at once; the results are shared, so switching loses nothing."""
@@ -2154,8 +2157,9 @@ class ScannerTest(QDialog):
     def _picked(self, row):
         self._stop_all()
         if row < 0 or row >= len(self.devs): return
-        same = self.pick is not None and (self.pick["id"], self.pick.get("serial"), self.pick["product"]) == (self.devs[row]["id"], self.devs[row].get("serial"), self.devs[row]["product"])
-        d = self.pick = self.devs[row]; self.q.bind(None)
+        last = getattr(self, "last_pick", None)                             # kept while the scanner is gone, so a replug is still the same scanner
+        same = last is not None and (last.get("vendor"), last.get("serial"), last["product"]) == (self.devs[row].get("vendor"), self.devs[row].get("serial"), self.devs[row]["product"])
+        d = self.pick = self.last_pick = self.devs[row]; self.q.bind(None); old_cams = dict(self.cam_no)
         if not same: self.streams = {}; self.labels = {}                    # the same scanner back after a reconnect keeps its answers
         if getattr(self, "watch", None): self.watch.close()
         nodes_in = [n for i in d.get("ids", [d["id"]]) for n in sc.device_inputs(i)]; self.watch = sc.ButtonWatch(nodes_in)
@@ -2174,6 +2178,7 @@ class ScannerTest(QDialog):
                 it = QTreeWidgetItem(top, [sc.describe(fmt, size)]); it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
                 it.setCheckState(0, Qt.Unchecked); it.setData(0, Qt.UserRole, (n["dev"], fmt or "YUYV", size)); count += 1
         self.tree.blockSignals(False)
+        if same and old_cams != self.cam_no: self._move_answers(old_cams)
         self.mtp = sc.desktop_mtp(d["name"]) if "06" in d["classes"] or "ff" in d["classes"] else (None, [])
         self.det = {}
         for i in d.get("ids", [d["id"]]):                                    # every USB part of this scanner
@@ -2190,6 +2195,46 @@ class ScannerTest(QDialog):
         self._verdict()
 
     # -- previews: one per ticked stream, one stream per camera node
+    def _move_answers(self, old_cams):
+        """After a replug the cameras can come back under other /dev/video names: carry each picture's answers over by camera number."""
+        new_dev = {n: dev for dev, n in self.cam_no.items()}
+        def moved(key):
+            dev, _, rest = key.partition(" ")
+            n = old_cams.get(dev)
+            return ("%s %s" % (new_dev[n], rest)) if n in new_dev else key
+        self.labels = {moved(k): v for k, v in self.labels.items()}; self.streams = {moved(k): v for k, v in self.streams.items()}
+        self.sizes = {moved(k): v for k, v in self.sizes.items()}
+
+    # -- the answers so far live in a draft file too: a crash, a closed window or a scanner that drops off loses nothing
+    @staticmethod
+    def draft_path():
+        from app2.general_prefs import _path
+        return _path().with_name("scanner_test_draft.json")
+
+    def _save_draft(self, force=False):
+        import json
+        if not (self.answers or self.labels) or getattr(self, "saved", False): return
+        try: text = json.dumps(dict(answers=self.answers, labels=self.labels), default=str, sort_keys=True)
+        except (TypeError, ValueError): return
+        if text == getattr(self, "_draft_text", None) and not force: return
+        try:
+            path = self.draft_path(); path.parent.mkdir(parents=True, exist_ok=True); tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(dict(json.loads(text), t=time.time()))); os.replace(tmp, path); self._draft_text = text
+        except OSError: pass
+
+    def _load_draft(self):
+        import json
+        try: d = json.loads(self.draft_path().read_text())
+        except (OSError, ValueError): return False
+        if not isinstance(d, dict) or time.time() - float(d.get("t", 0)) > 14 * 86400: return False
+        a, l = d.get("answers"), d.get("labels")
+        if not isinstance(a, dict) or not isinstance(l, dict) or not (a or l): return False
+        self.answers.update(a); self.labels.update({k: v for k, v in l.items() if isinstance(v, dict)}); return True
+
+    def _drop_draft(self):
+        try: self.draft_path().unlink()
+        except OSError: pass
+
     def _key(self, item):
         dev, fmt, size = item.data(0, Qt.UserRole); return "%s %s %s" % (dev, fmt, size)
 
@@ -2298,7 +2343,7 @@ class ScannerTest(QDialog):
 
     def _tick(self):
         if time.time() - getattr(self, "_steps_t", 0) > 0.5: self._steps_t = time.time(); self._step_state()
-        if time.time() - self._last_scan > 2.0: self._last_scan = time.time(); self._rescan()
+        if time.time() - self._last_scan > 2.0: self._last_scan = time.time(); self._rescan(); self._save_draft()
         w = getattr(self, "watch", None)
         if w and w.poll():
             self.button.setText("<b>Button</b><br><span style='color:%s'>\u2714 Press seen: %s</span>" % (T["kept"], "; ".join(w.seen[-3:])))
@@ -2531,7 +2576,7 @@ class ScannerTest(QDialog):
                     streams=self.streams, answers_per_picture=self.labels, sizes=self.sizes, owner=self.answers,
                     button=getattr(self.watch, "seen", []) if getattr(self, "watch", None) else [], usb=getattr(self, "det", {}), verdict=dict(zip(("level", "text"), self.assess())), lens=getattr(self, "lens", None))
         with open(os.path.splitext(path)[0] + ".json", "w") as f: f.write(sc.hide_ids(json.dumps(data, indent=1, default=str)))      # the same, for our tools
-        self.saved = True; extra = ""
+        self.saved = True; extra = ""; self._drop_draft()
         if getattr(self, "add_pics", False):
             folder = os.path.splitext(path)[0] + "-pictures"; os.makedirs(folder, exist_ok=True); n = 0
             for key, img in self.sample_frames().items():
@@ -2552,7 +2597,7 @@ class ScannerTest(QDialog):
         return out
 
     def closeEvent(self, e):
-        self.guided.leave()
+        self.guided.leave(); self._save_draft(force=True)
         if getattr(self, "watch", None): self.watch.close()
         self._stop_all(); self.timer.stop(); super().closeEvent(e)
 
