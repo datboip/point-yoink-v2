@@ -1,6 +1,6 @@
 # PointYoink
 
-[![Release](https://img.shields.io/github/v/release/datboip/point-yoink-v2?include_prereleases&color=4aa3ff)](https://github.com/datboip/point-yoink-v2/releases)
+[![Release](https://img.shields.io/github/v/release/datboip/point-yoink-v2?color=4aa3ff)](https://github.com/datboip/point-yoink-v2/releases)
 [![Downloads](https://img.shields.io/github/downloads/datboip/point-yoink-v2/total?color=3ecf8e)](https://github.com/datboip/point-yoink-v2/releases)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Linux-informational)
