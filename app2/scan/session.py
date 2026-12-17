@@ -151,7 +151,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         # a RANGE: the dots only place a Continue or a lost frame. Its depth tracks the turn on its own (the clean lab
         # scans, 2026-11-15); a dot look every 0.3 s pulled each fit about 1 mm toward the dots' pose and the live
         # model shook in a 4-frame rhythm, with a refused fit every 4th frame (2026-11-28)
-        if getattr(cfg, "model", "miraco") == "range": self.bed.hint_rest_s = None
+        if getattr(cfg, "model", "miraco") in ("range", "inspire2"): self.bed.hint_rest_s = None
         self._skipped = 0; self._skipped_said = 0.
         self._cmds = queue.Queue(); self._frames = deque(); self._flock = threading.Lock(); self._wake = threading.Event()
         self._arrivals = deque(maxlen=64); self._stop = False; self._closed_sent = False; self.closed = threading.Event()

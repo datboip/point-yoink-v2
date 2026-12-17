@@ -74,3 +74,19 @@ def test_range_grabs_its_own_depth_mode(fake_report):
 def test_miraco_grabs_its_own_depth_mode(fake_report):
     _, grabs = fake_report([MIRACO], fmts(('YUYV', ['1600x1200']), ('Y16', ['800x1200', '1600x1200'])))
     assert grabs == [('Y16', '800x1200')]
+
+
+def test_same_id_without_the_range_depth_view_is_not_called_a_range():
+    """An INSPIRE 2 shares the RANGE's USB id (2207:110c) but offers Y16 640x512/640x1024/1920x512, not 640x800."""
+    inspire = node(('Y16', ['640x512', '640x1024', '1920x512']), ('YUYV', ['1280x1024']), ('MJPG', ['1280x1024']))
+    text = " ".join(sc.verdict([RANGE], [inspire]))
+    assert 'INSPIRE 2' in text and 'This looks like a Revopoint RANGE' not in text
+    other = node(('Y16', ['640x512']))
+    assert 'another Revopoint model' in " ".join(sc.verdict([RANGE], [other]))
+    depth = dict(filled_pct=4.3, kind='16-bit values (depth?)', low=1008, high=5367)
+    det = dict(sizes=['Y16 640x512', 'Y16 640x1024', 'Y16 1920x512', 'YUYV 1280x1024'])
+    level, text = sc.assess(RANGE, [depth], [], det)
+    assert level == 'supported' and 'INSPIRE 2' in text and 'This is a Revopoint RANGE' not in text
+    level, text = sc.assess(RANGE, [depth], [], dict(sizes=['Y16 640x512']))
+    assert level == 'promising' and 'not support it yet' in text
+    assert sc.assess(RANGE, [depth], [], dict(sizes=['Y16 640x800']))[0] == 'supported'

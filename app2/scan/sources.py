@@ -16,7 +16,7 @@ from app2.scan import fmt
 from app2.scan import profiles
 from app2.scan import timing
 
-MIRACO, RANGE = profiles.MIRACO, profiles.RANGE     # nodes, formats and sizes come from the scanner profiles (profiles.py)
+MIRACO, RANGE, INSPIRE2 = profiles.MIRACO, profiles.RANGE, profiles.INSPIRE2     # nodes, formats and sizes come from the scanner profiles (profiles.py)
 W, H = MIRACO.size                  # 800x600, the MIRACO's depth picture (replays are checked against it too)
 COLOR_SYNC_S = .1   # nearest color exposure may be at most 100 ms from a depth frame
 FS = MIRACO.frame_bytes             # Y16 800x1200: depth u16 | IR left u8 | IR right u8
@@ -439,6 +439,62 @@ class RangeSource(LiveSource):
         if self.leaving: return                 # closing: the RANGE restarts with its own values, nothing to put back
         self.gain_step = int(g)
         if self.send_fn is not None and (self.settings_sent or not self.settings) and self.seq: self.send_fn(range_device.brightness(g), self.depth_dev)
+
+
+def split_inspire(buf, t, seq):
+    """One INSPIRE 2 frame: the RANGE's layout at 640x512."""
+    from app2.scan import inspire_device
+    d, ir, other = inspire_device.split(buf)
+    return Frame(t, d, ir, other, seq)
+
+
+class InspireSource(RangeSource):
+    """The Revopoint INSPIRE 2 on USB: Y16 640x1024 (depth 640x512 and two infrared pictures) and MJPG 1280x800 color.
+    It shares the RANGE's USB id and ways (see inspire_device); its start lines are the ones RevoScan sends it, and
+    the projector goes off again when the stream closes."""
+    label = "INSPIRE 2 on USB"
+    model = INSPIRE2.id
+    size = INSPIRE2.size
+    frame_bytes = INSPIRE2.frame_bytes
+    split = staticmethod(split_inspire)
+
+    def __init__(self, depth_argv=None, colour_argv=None, settings=None, send_fn=None):
+        from app2.scan import inspire_device
+        super().__init__(depth_argv, colour_argv, settings=(), send_fn=send_fn or (inspire_device.send if depth_argv is None else None))
+        self.settings = [inspire_device.setting(*s) for s in (inspire_device.START if settings is None else settings)]
+
+    def present(self):
+        if not self.default_argv: return True
+        from app2.scan import inspire_device
+        return "depth" in inspire_device.nodes()
+
+    def gone_text(self):
+        return "Scanner disconnected. Connect the INSPIRE 2's USB cable. We will reconnect automatically."
+
+    def _find_cameras(self):
+        from app2.scan import inspire_device
+        if any(p is not None and p.poll() is None for p in (self.proc, self.rgb)):
+            self._stop_streams(wait=True); self.closed_t = time.monotonic()
+        end = self.closed_t + self.RESTART_S
+        while time.monotonic() < end and self.running: time.sleep(.1)
+        found = inspire_device.nodes()
+        if "depth" not in found: raise RuntimeError("the INSPIRE 2's cameras are not there (it can take about 10 s after plugging in)")
+        self.depth_dev = found["depth"]; self.depth_argv = INSPIRE2.depth_argv(found["depth"])
+        self.colour_argv = INSPIRE2.color_argv(found["color"]) if "color" in found else None
+
+    def _send_gain(self, g):
+        from app2.scan import inspire_device
+        if self.leaving: return
+        self.gain_step = int(g)
+        if self.send_fn is not None and (self.settings_sent or not self.settings) and self.seq: self.send_fn(inspire_device.brightness(g), self.depth_dev)
+
+    def stop(self):
+        self.leaving = True
+        if self.send_fn is not None and self.depth_dev and self.settings_sent:
+            from app2.scan import inspire_device
+            try: self.send_fn([inspire_device.setting(*s) for s in inspire_device.STOP], self.depth_dev)
+            except Exception: pass
+        super().stop()
 
 
 class ReplaySource(FrameSource):

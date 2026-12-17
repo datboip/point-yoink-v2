@@ -125,11 +125,11 @@ def _open(node):
     return os.open(node, os.O_RDWR)
 
 
-def send(lines, node=None, pause=.05):
+def send(lines, node=None, pause=.05, allow=None):
     """Send setting lines (made by setting()) to the scanner, in order. Any other line is refused before anything goes
-    out."""
+    out. allow: another model's own check (inspire_device.allowed) in place of the RANGE's."""
     lines = [lines] if isinstance(lines, str) else list(lines)
-    bad = [l for l in lines if not _allowed(l)]
+    bad = [l for l in lines if not (allow or _allowed)(l)]
     if bad: raise RangeError("not a RANGE setting, refused: %r" % bad[0])
     fd = _open(node or nodes().get("depth"))
     try:

@@ -21,7 +21,7 @@ try:        # inside the app these come from the scanner profiles; the lines abo
     from app2.scan import profiles as _P
     MIRACO.update(vendor=_P.MIRACO.vendor, product_ids=(_P.MIRACO.pc_product, _P.RANGE.pc_product), depth_bytes=2 * _P.MIRACO.frame_bytes,
                   depth_size=_P.MIRACO.depth_mode[1], depth_format=_P.MIRACO.depth_mode[0])
-    KNOWN_DEPTH = {p.usb_id: p.depth_mode for p in _P.PROFILES.values()}
+    KNOWN_DEPTH = {p.usb_id: p.depth_mode for p in _P.PROFILES.values() if p.usb_modes}    # not a model that borrows another's USB id
     RANGE_ID = _P.RANGE.usb_id
     FIRMWARE_XU = {p.vendor: p.firmware_xu for p in _P.PROFILES.values() if p.firmware_xu}
 except ImportError: pass
@@ -135,7 +135,13 @@ def verdict(devs, nodes):
     same_maker = [d for d in same_maker if d not in range_dev]
     if same_id and offers: lines.append("This looks like the MIRACO in PC mode (%s:%s, Y16 800x1200 depth). PointYoink supports it." % (same_id[0]["vendor"], same_id[0]["product"]))
     elif same_id: lines.append("The USB id matches the MIRACO, but it does not offer Y16 800x1200 depth. Is it in PC mode?")
-    if range_dev:
+    range_view = any(fmt == "Y16" and size == "640x800" for n in nodes for fmt, size in n["formats"])
+    inspire_view = any(fmt == "Y16" and size == "640x1024" for n in nodes for fmt, size in n["formats"])
+    if range_dev and nodes and not range_view and inspire_view:
+        lines.append("This looks like a Revopoint INSPIRE 2 (it has the RANGE's USB id and a Y16 640x1024 depth view). PointYoink scans with it; support is new, so please send this report.")
+    elif range_dev and nodes and not range_view:
+        lines.append("It has the RANGE's USB id (2207:110c) but not the RANGE's Y16 640x800 depth view: another Revopoint model on the same chip. PointYoink does not support it yet.")
+    elif range_dev:
         lines.append("This looks like a Revopoint RANGE (2207:110c). PointYoink supports it: it streams its Y16 640x800 depth.")
     if same_maker:
         lines.append("A scanner from the same chip maker (%s:%s) is present, but it is not one PointYoink knows." % (same_maker[0]["vendor"], same_maker[0]["product"]))
@@ -379,6 +385,13 @@ def _assess(dev, streams, mtp_folders, det):
         return "supported", "This is a MIRACO in PC mode, which PointYoink supports. Try a Y16 camera view to check its depth."
     if is_miraco: return "supported", ("This is a MIRACO in PC mode, which PointYoink supports, but its depth sent nothing during this test. "
                                        "This happens after it has scanned on its own screen. Leave PC mode on the scanner, pick it again, and test again.")
+    if is_range and det.get("sizes") and "Y16 640x800" not in det["sizes"] and "Y16 640x1024" in det["sizes"]:
+        return "supported", ("This is a Revopoint INSPIRE 2. PointYoink scans with it: support is new, so please send this report"
+                             + (", and tell us how a scan goes." if depth else ". Its depth sent nothing in this test; a scan in PointYoink turns its projector on."))
+    if is_range and det.get("sizes") and "Y16 640x800" not in det["sizes"]:     # an INSPIRE 2 has the RANGE's USB id but not its depth view
+        return ("promising" if depth else "capture"), (
+            "It has the RANGE's USB id (2207:110c) but not the RANGE's Y16 640x800 depth view, so it is another Revopoint model on the "
+            "same chip (an INSPIRE 2 looks like this). PointYoink does not support it yet: please send this report.")
     if is_range and depth: return "supported", "This is a Revopoint RANGE, and its depth stream works. PointYoink supports it."
     if is_range: return "supported", ("This is a Revopoint RANGE, which PointYoink supports. Its depth comes in the Y16 640x800 view; "
                                       "the other Y16 sizes carry none.")
@@ -452,7 +465,9 @@ def usb_details(usb_id, root="/sys/bus/usb/devices", mounts="/proc/mounts"):
     if ver and ver.split(".")[0] >= "3" and speed in ("480", "12", "1.5"):
         out["warnings"].append("It is a USB 3 device running at USB 2 speed: plug it straight into a blue (USB 3) port, with its own cable.")
     for n in video_nodes(usb_id):
-        try: out["fourccs"] += [f for f, _s in (node_formats(n["dev"]) or [])]
+        try:
+            fm = node_formats(n["dev"]) or []
+            out["fourccs"] += [f for f, _s in fm]; out.setdefault("sizes", []).extend("%s %s" % (f, sz) for f, sz in fm)
         except Exception: pass
         if not out.get("firmware"):
             try: out["firmware"] = firmware(n["dev"], read(os.path.join(d, "idVendor")).strip())

@@ -167,7 +167,10 @@
         "meshed.poisson.trim": 1.5,
         "fused.plus.trunc_mm": 3.0,
         "fused.plus.smooth_mm": 0.8,
-        "fused.ops.match_cleaned_sides": {"distance_mm": 3.0, "loose_min_sides": 2}
+        "fused.ops.match_cleaned_sides": {
+          "distance_mm": 3.0,
+          "loose_min_sides": 2
+        }
       }
     },
     "note": "Two parts gave good scans: one at 560 to 840 mm (2026-11-15) and one at 325 to 340 mm (2026-11-23, IR gain step 9). Other distances and surfaces are unmeasured.",
@@ -202,6 +205,70 @@
           }
         ],
         "note": "2026-11-28, one sprayed part about 8 in long on the big turntable, full turns: 430 mm 0% lost (cleanest), 580 mm 0.9%, 630 mm 0.2%, 690 mm 1.7-2.0% and a doubled part. A first band, not a calibration; redo with a fixed target. The fill levels are still placeholders."
+      }
+    }
+  },
+  "inspire2": {
+    "version": 1,
+    "source_kind": "RevoScan settings, not measured yet",
+    "source": "Revopoint INSPIRE 2: RevoScan's own depth range for a scan (250 to 400 mm, a tester's Wi-Fi captures, 2026-12-16) and one sample scan at 214 to 299 mm",
+    "frame_size": [
+      640,
+      512
+    ],
+    "controls": {
+      "gain": 9
+    },
+    "scan": {
+      "mode": "far",
+      "near": 150,
+      "far": 600,
+      "voxel_mm": 0.5,
+      "hardware_switch": false,
+      "build": {
+        "fused.point_distance": 0.3,
+        "fused.points.step": 1,
+        "meshed.poisson.trim": 1.5,
+        "fused.plus.trunc_mm": 3.0,
+        "fused.plus.smooth_mm": 0.8,
+        "fused.ops.match_cleaned_sides": {
+          "distance_mm": 3.0,
+          "loose_min_sides": 2
+        }
+      }
+    },
+    "note": "Unmeasured in PointYoink: the first live scans set these. Its sample scan sat at 214 to 299 mm.",
+    "modes": {
+      "far": {
+        "source_kind": "working range, not measured yet",
+        "observed_distance_mm": [
+          150,
+          600
+        ],
+        "fill_quartiles": [
+          0.4,
+          0.6,
+          0.8
+        ],
+        "zones": [],
+        "distance_bands": [
+          {
+            "lo": 150,
+            "hi": 220,
+            "state": "usable depth"
+          },
+          {
+            "lo": 220,
+            "hi": 400,
+            "state": "strong depth"
+          },
+          {
+            "lo": 400,
+            "hi": 600,
+            "state": "usable depth"
+          }
+        ],
+        "note": "RevoScan scans it at 250 to 400 mm. A first band, not a calibration; the fill levels are placeholders."
       }
     }
   }

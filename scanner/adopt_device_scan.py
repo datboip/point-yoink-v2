@@ -62,10 +62,34 @@ def _global_poses(path):
     return poses
 
 
+def _side_has_frames(side):
+    cache = side / "cache"
+    try:
+        return cache.is_dir() and not cache.is_symlink() and (
+            any(cache.glob("*.dph")) or any(cache.glob("*.inf")) or (cache / "frames.dataset").is_file())
+    except OSError:
+        return False
+
+
+def has_raw_frames(project):
+    """Any side of the project holds the scanner's raw frames."""
+    try:
+        return any(_side_has_frames(side) for side in (Path(project) / "data").iterdir()
+                   if side.is_dir() and not side.is_symlink())
+    except OSError:
+        return False
+
+
+def is_models_only(project):
+    """Imported as finished models only, and no frames have arrived since. A later full or Wi-Fi import that brought
+    the frames makes the mark stale: the project can then be prepared and rebuilt."""
+    return (Path(project) / MODELS_ONLY).exists() and not has_raw_frames(project)
+
+
 def needs_preparation(project):
     """A full imported project has raw sides not yet adopted by PointYoink."""
     project = Path(project)
-    if (project / MODELS_ONLY).exists():
+    if is_models_only(project):
         return False
     data = project / "data"
     try:
@@ -152,7 +176,7 @@ def _replace(path, content):
 def adopt_project(project):
     """Return a report. Any pose issue prevents writes to the whole project."""
     project = Path(project)
-    if (project / MODELS_ONLY).exists():
+    if is_models_only(project):
         return dict(status="models_only", frames=0, tracked=0, lost=0, sides=[], issues=[])
     data = project / "data"
     if not data.is_dir() or data.is_symlink():

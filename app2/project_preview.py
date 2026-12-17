@@ -7,6 +7,8 @@ import re
 import tempfile
 from pathlib import Path
 
+from scanner.adopt_device_scan import is_models_only
+
 PREVIEW_NAME = '.pointyoink-preview.png'
 # How a saved preview was made, written into the PNG itself (a text field). Cards trust only these (2.0.8, "why this green,
 # rest not"): a preview with no tag, or an older number, was a grab of the Build view in whatever look it had, and is redone once.
@@ -123,7 +125,7 @@ def project_rows(folder):
         pictures.extend(sorted((p / 'data').glob('*/preview.png')))        # the scanner's own side pictures
         name = str(meta.get('name') or p.name); t = scan_time(p.name)
         shown = ('Scan · ' + datetime.fromtimestamp(t).strftime('%b %d, %I:%M %p').replace(' 0', ' ')) if needs_name(name) and t else name
-        rows.append(dict(backup=backup_kind(p), path=str(p.resolve()), name=shown, unnamed=needs_name(name), folder=p.name, models_only=(p / '.pointyoink-models-only').is_file(),
+        rows.append(dict(backup=backup_kind(p), path=str(p.resolve()), name=shown, unnamed=needs_name(name), folder=p.name, models_only=is_models_only(p),
                          date=stamp, sides=len(sides), model=str(model) if model else None, color=_color(model, sides),
                          pictures=[str(f) for f in pictures if f.is_file()]))
     return sorted(rows, key=lambda row: row['date'], reverse=True)

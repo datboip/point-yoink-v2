@@ -79,7 +79,23 @@ RANGE = Profile(
     calibration="scanner", calibration_size=(640, 400), section="scan_range", auto_gain=False,
     firmware_xu=(4, 6))
 
-PROFILES = {p.id: p for p in (MIRACO, RANGE)}       # in this order: a MIRACO first where both could answer
+# The INSPIRE 2 answers on USB with the RANGE's own id (2207:110c), so it lists no USB modes of its own: it is told
+# from a RANGE by its cameras (inspire_device.is_inspire: it offers Y16 640x1024, not the RANGE's 640x800). Its depth
+# camera sends the RANGE's layout at 640x512: depth u16 on top, the two infrared pictures below. It takes the RANGE's
+# setting lines over the same USB control; RevoScan sends it the same lines over Wi-Fi (a tester's captures, 2026-12-16).
+# Its calibration on the scanner is for 1280x1024 and is kept scaled to 640x512, the size its depth comes in.
+INSPIRE2 = Profile(
+    id="inspire2", name="INSPIRE 2", vendor="2207",
+    usb_modes={}, pc_product="110c",
+    node_rule="sysfs", node_names={"depth": "Depth", "color": "RGB"},
+    depth_format=("Y16 ", 640, 1024), color_format=("MJPG", 1280, 800),
+    size=(640, 512), frame_bytes=640 * 512 * 4, color_size=(1280, 800), header_pixels=40,
+    split="split_inspire", source="InspireSource", turn=0,
+    commands="inspire_device",
+    calibration="scanner", calibration_size=(640, 512), section="scan_inspire2", auto_gain=False,
+    firmware_xu=(4, 6))
+
+PROFILES = {p.id: p for p in (MIRACO, RANGE, INSPIRE2)}       # in this order: a MIRACO first where both could answer
 DEFAULT = MIRACO                                    # what the app assumes when nothing says otherwise (an old project, no scanner)
 
 

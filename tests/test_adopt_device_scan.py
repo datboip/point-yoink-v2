@@ -5,6 +5,7 @@ import os
 import subprocess
 import struct
 import sys
+import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -136,6 +137,7 @@ def test_models_only_skips_adoption_and_full_import_prepares_before_publish(tmp_
     fake_side(source)
     source_only = tmp_path / "models-only"
     fake_side(source_only)
+    shutil.rmtree(source_only / "data" / "side01" / "cache")          # a models-only import leaves the frames out
     (source_only / ".pointyoink-models-only").touch()
     assert adopt_project(source_only)["status"] == "models_only"
     assert not needs_preparation(source_only)

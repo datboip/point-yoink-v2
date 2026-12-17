@@ -110,7 +110,8 @@ def depth_size(param):
     try:
         with open(os.path.join(param, "Pl.bin"), "rb") as f: size = calib_size(f.read(4))
     except OSError: size = None
-    return size if profiles.for_calibration_size(size) else profiles.DEFAULT.size      # only another scanner's own size (a RANGE's 640x400) is taken from the file
+    p = profiles.for_calibration_size(size)
+    return p.size if p else profiles.DEFAULT.size      # only another scanner's own size (a RANGE's 640x400) is taken from the file
 
 
 def side_params(project):
@@ -161,6 +162,16 @@ def range_calibration(config_folder):
     try: range_device.read_calibration(folder, range_device.nodes().get("depth"))
     except (range_device.RangeError, OSError) as e: print("RANGE calibration not read: %s" % e, flush=True)
     return folder if depth_size(folder) == range_device.PROFILE.calibration_size else None
+
+
+def inspire_calibration(config_folder):
+    """The INSPIRE 2's calibration folder on this PC (Pl.bin scaled to 640x512): read from the scanner when it is
+    plugged in, else the copy kept from last time. None when there is neither."""
+    from app2.scan import inspire_device
+    folder = os.path.join(str(config_folder), "calibrations", "inspire2", "param")
+    try: inspire_device.read_calibration(folder, inspire_device.nodes().get("depth"))
+    except (inspire_device.RangeError, OSError) as e: print("INSPIRE 2 calibration not read: %s" % e, flush=True)
+    return folder if depth_size(folder) == inspire_device.PROFILE.size else None
 
 
 def offline_safe_source(cls=None, **kw):
@@ -223,6 +234,11 @@ def session_factory(a, model_view):
                 src = offline_safe_source(RangeSource)
                 param = a.param or range_calibration(settings.path().parent) or next(iter(side_params(project)), None)
                 if not has_cal(param): raise ValueError(NO_RANGE_CALIBRATION)
+            elif model == "inspire2":
+                from app2.scan.sources import InspireSource
+                src = offline_safe_source(InspireSource)
+                param = a.param or inspire_calibration(settings.path().parent) or next(iter(side_params(project)), None)
+                if not has_cal(param): raise ValueError(NO_RANGE_CALIBRATION.replace("RANGE", "INSPIRE 2"))
             else: src = offline_safe_source(); param = find_param(a.param, project, a.root)
         if not has_cal(param): raise ValueError(NO_CALIBRATION if not a.param else "No calibration (Pl.bin) in %s." % a.param)
         os.makedirs(a.root, exist_ok=True)

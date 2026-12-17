@@ -16,7 +16,7 @@ import time
 import threading
 
 from app2.transfer.captures import emit, mount_device, unmount_device
-from scanner.adopt_device_scan import adopt_project
+from scanner.adopt_device_scan import adopt_project, is_models_only
 
 
 def _safe_name(name):
@@ -207,9 +207,13 @@ def import_projects(root, dest, names, notify=emit, chunk_size=1024*1024, existi
         if add_to is not None:
             only -= {d.name for d in (add_to / 'data').iterdir()}
             if not only: notify('exists', name=name, path=str(add_to)); continue
-        elif existing == 'skip' and os.path.lexists(library_folder(dest, name)):
-            notify('exists', name=name, path=str(library_folder(dest, name))); continue
         models_only = (what or {}).get(name) == 'models'
+        # a full import of a project the PC only has as finished models: bring the frames into that copy
+        fill = library_folder(dest, name) if (add_to is None and not models_only and not only
+                                              and is_models_only(library_folder(dest, name))
+                                              and (library_folder(dest, name) / 'data').is_dir()) else None
+        if add_to is None and fill is None and existing == 'skip' and os.path.lexists(library_folder(dest, name)):
+            notify('exists', name=name, path=str(library_folder(dest, name))); continue
         files = _files(project, models_only)
         all_sides = [d for d in (project / 'data').iterdir() if d.is_dir() and not d.is_symlink()]
         if only:
@@ -245,8 +249,15 @@ def import_projects(root, dest, names, notify=emit, chunk_size=1024*1024, existi
                 shutil.copystat(origin, target, follow_symlinks=False)
             if not (staging / 'data').is_dir(): raise ValueError('Project has no scan data.')
             if models_only: (staging / MODELS_ONLY_MARK).write_text('Imported without raw frames: finished models only.\n')
-            prepared = adopt_project(staging) if not models_only else None
-            if add_to is not None:               # picked sides into the project already on the PC: one side folder at a time
+            prepared = adopt_project(staging) if not models_only and fill is None else None
+            if fill is not None:                 # only what the models-only copy lacks: frames, and sides it never got
+                for origin in sorted(staging.rglob('*')):
+                    target = fill / origin.relative_to(staging)
+                    if origin.is_file() and not origin.is_symlink() and not os.path.lexists(target):
+                        target.parent.mkdir(parents=True, exist_ok=True); origin.rename(target)
+                (fill / MODELS_ONLY_MARK).unlink(missing_ok=True)
+                prepared = adopt_project(fill); candidate = fill
+            elif add_to is not None:               # picked sides into the project already on the PC: one side folder at a time
                 for side_dir in sorted((staging / 'data').iterdir()):
                     if side_dir.is_dir() and not (add_to / 'data' / side_dir.name).exists():
                         side_dir.rename(add_to / 'data' / side_dir.name)
@@ -261,10 +272,11 @@ def import_projects(root, dest, names, notify=emit, chunk_size=1024*1024, existi
             if staging.exists(): shutil.rmtree(staging)
 
 
-def receive_wifi(dest, notify=emit):
+def receive_wifi(dest, notify=emit, sessions=None):
+    """Receive projects over Wi-Fi until stopped: after each transfer ends, listen again with the same code, so the
+    scanner can send the next project without a new code (user 2026-12-13: the receiver turned off after one project)."""
     from wifi import Receiver
     dest = Path(dest).expanduser().resolve(); dest.mkdir(parents=True, exist_ok=True)
-    finished=False
     class ProjectReceiver(Receiver):
         def __init__(self,*args,**kwargs):
             super().__init__(*args,**kwargs);self._transfer=threading.local()
@@ -281,18 +293,20 @@ def receive_wifi(dest, notify=emit):
             if not name: return
             notify('received_file',name=name,scan=scan,relpath=rel,stage=self.stage,
                    file_bytes=(Path(self.stage)/rel).stat().st_size)
-    def event(kind,info):
-        nonlocal finished
-        if kind == 'done': finished = True
-        if kind=='progress': info=dict(info,relpath=receiver.current_file)
-        notify(kind,**info,stage=receiver.stage)
-    receiver=ProjectReceiver(str(dest),on_event=event)
-    receiver.start()
-    notify('listening', code=receiver.code, ip=receiver.ip, stage=receiver.stage)
-    try:
-        while not finished: time.sleep(.2)
-    finally:
-        receiver.stop()
+    code = None; count = 0
+    while sessions is None or count < sessions:
+        finished = threading.Event()
+        def event(kind, info, finished=finished):
+            if kind=='progress': info=dict(info,relpath=receiver.current_file)
+            notify(kind,**info,stage=receiver.stage)
+            if kind == 'done': finished.set()
+        receiver = ProjectReceiver(str(dest), on_event=event) if code is None else ProjectReceiver(str(dest), code=code, on_event=event)
+        receiver.start(); code = receiver.code; count += 1
+        notify('listening', code=receiver.code, ip=receiver.ip, stage=receiver.stage)
+        try:
+            while not finished.wait(.2): pass
+        finally:
+            receiver.stop()
 
 
 def main():

@@ -97,6 +97,13 @@ def folder_summary(path):
     return what + " · " + ", ".join("%d %s%s" % (counts[k], k, "" if counts[k] == 1 else "s") for k in order if k in counts)
 
 
+def _folder_title(path):
+    """A picked folder's name as a project name; None for RevoScan's own id folders (41c732f7-26b0-...)."""
+    import re
+    base = os.path.basename(os.path.normpath(path))
+    return None if re.fullmatch(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", base) else base
+
+
 class MiniProgress(QFrame):
     """A build that was minimized: one line, a thin bar and a small Stop in the top bar. Click the line to bring the card back."""
     restore = Signal()
@@ -369,10 +376,37 @@ class WorkspaceHome(QWidget):
         path = QFileDialog.getExistingDirectory(self, "Open project from folder", start)
         if not path: return
         if not os.path.isdir(os.path.join(path, "data")):
+            from app2.revoscan6 import find_scans
+            scans = find_scans(path)
+            if scans: return self._bring_in_revoscan(path, scans)
             QMessageBox.information(self, "Not a scan project",
-                                    "That folder has no data folder inside, so it is not a scan project. Pick the project's own folder.")
+                                    "That folder has no data folder inside, so it is not a scan project. Pick the project's own folder, "
+                                    "or a RevoScan 6 scan folder (the one with a .revox file in it).")
             return
         self.project_requested.emit(path)
+
+    def _bring_in_revoscan(self, path, scans):
+        """RevoScan 6 scans (INSPIRE 2): copy them into a new project, one side per scan, and open it."""
+        from PySide6.QtWidgets import QApplication, QProgressDialog
+        from app2.revoscan6 import import_scans
+        n = len(scans)
+        ask = QMessageBox(QMessageBox.Question, "RevoScan scans",
+                          "This folder has %d RevoScan scan%s. PointYoink copies %s into a new project, one side each, "
+                          "then Prepare and Build work as usual. The folder itself is not changed." % (n, "" if n == 1 else "s", "it" if n == 1 else "them"),
+                          parent=self)
+        go = ask.addButton("Copy into a new project", QMessageBox.AcceptRole); ask.addButton("Cancel", QMessageBox.RejectRole)
+        ask.exec()
+        if ask.clickedButton() is not go: return
+        if not self.projects_dir:
+            QMessageBox.information(self, "RevoScan scans", "Pick where your projects are saved first (Preferences).")
+            return
+        bar = QProgressDialog("Copying the scans...", None, 0, 1000, self); bar.setWindowTitle("RevoScan scans"); bar.setMinimumDuration(0)
+        def notify(done, total, side):
+            bar.setValue(int(1000 * done / max(1, total))); QApplication.processEvents()
+        try: project = import_scans(scans, self.projects_dir, name=_folder_title(path), notify=notify)
+        except (OSError, ValueError) as e:
+            bar.close(); QMessageBox.warning(self, "RevoScan scans", "The scans could not be copied: %s" % e); return
+        bar.close(); self.refresh_projects(); self.project_requested.emit(str(project))
 
     def _toggle_show_all(self):
         self._show_all = not self._show_all; self.refresh_projects()

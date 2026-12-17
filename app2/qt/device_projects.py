@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Scanner project import inside the unified app."""
+import html
 import json
 import shutil
 import time
@@ -21,7 +22,7 @@ from app2.qt.widgets import StableLabel, ElidedLabel, keep_room
 from app2.library_dir import set_default, default_dir, capture_dir, set_capture_dir
 from app2.qt.capture_grid import CapList, CaptureViewer, CAP_W, CAP_H
 from app2.project_preview import rename_project
-from scanner.adopt_device_scan import adopt_project, issue_summary
+from scanner.adopt_device_scan import adopt_project, is_models_only, issue_summary
 from app2.qt.theme import T
 from PySide6.QtWidgets import (QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                                QTreeWidget, QTreeWidgetItem, QProgressBar, QComboBox, QMessageBox, QWidget,
@@ -308,14 +309,19 @@ class DeviceProjects(QFrame):
             b = WayCard(ic, title, sub); b.clicked.connect(lambda k=i: self.transport.setCurrentIndex(k)); left.addWidget(b, 2); self.way_b[i] = b
         self.help = StableLabel('', 2, ['Same Wi-Fi network for both. Enter the code shown below on the scanner.']); self.help.setObjectName('ImportHint'); self.help.setParent(body); self.help.hide()   # its words are the Connect button's hover text now
         self.connect_b = QPushButton('Connect USB'); self.connect_b.setObjectName('ImportPrimary'); self.connect_b.clicked.connect(self.connect)
+        # one width for every label it shows: Wi-Fi on and off must not move the strip (user 2026-12-13)
+        self._fix_connect_width()
         btn_row = QHBoxLayout(); btn_row.setSpacing(6); btn_row.addWidget(self.connect_b); left.addLayout(btn_row)   # [Stop | New code] while receiving
         self.code_box = QFrame(); self.code_box.setObjectName('ImportCode'); self.code_box.hide()
-        self.code_box.setStyleSheet('QFrame#ImportCode {border:none; background:transparent;}')     # plain, right under the button
-        cb = QVBoxLayout(self.code_box); cb.setContentsMargins(0, 4, 0, 0); cb.setSpacing(2)
-        self.code = QLabel(''); self.code.setTextFormat(Qt.RichText); self.code.setWordWrap(True); self.code.setAlignment(Qt.AlignCenter); self.code.setStyleSheet('background:transparent; border:none;'); cb.addWidget(self.code)
+        # a card like the USB scanner card, in its slot beside the Step 2 title (user 2026-12-13: "look like import via usb")
+        self.code_box.setStyleSheet('QFrame#ImportCode {border:1px solid #3a414b; border-radius:8px; background:#1a1e24;}')
+        cb = QHBoxLayout(self.code_box); cb.setContentsMargins(12, 8, 16, 8); cb.setSpacing(12)
+        wi = QLabel(); wi.setPixmap(icon('wifi').pixmap(24, 24)); wi.setStyleSheet('background:transparent; border:none;'); cb.addWidget(wi)
+        self.code = QLabel(''); self.code.setTextFormat(Qt.RichText); self.code.setWordWrap(False); self.code.setAlignment(Qt.AlignVCenter | Qt.AlignLeft); self.code.setStyleSheet('background:transparent; border:none;'); cb.addWidget(self.code, 1)
         self.new_code_b = QPushButton(); self.new_code_b.setIcon(icon('refresh')); self.new_code_b.setToolTip('New code: restart the receiver with a fresh code')
-        self.new_code_b.setFixedWidth(40); self.new_code_b.clicked.connect(self.new_code); btn_row.addWidget(self.new_code_b); self.new_code_b.hide()
-        self.code.setText(self._code_html('0000', '000.000.000.000')); self.code_box.setFixedHeight(self.code_box.sizeHint().height()); self.code.setText('')   # room for a code
+        self.new_code_b.setFixedWidth(40); self.new_code_b.clicked.connect(self.new_code); btn_row.addWidget(self.new_code_b)
+        sp = self.new_code_b.sizePolicy(); sp.setRetainSizeWhenHidden(True); self.new_code_b.setSizePolicy(sp); self.new_code_b.hide()   # its room stays, so the cards keep their width when it shows (user 2026-12-14)
+        self.code.setText('')
         left.addStretch(1)                # the Wi-Fi code goes above the list (empty while the receiver waits), added below
         dest_title = QLabel('SAVE TO'); dest_title.setObjectName('ImportEyebrow'); left.addWidget(dest_title)
         box_ = QFrame(); box_.setObjectName('ImportDest'); box_.setStyleSheet('QFrame#ImportDest {border:1px solid #3a414b; border-radius:8px; background:#1a1e24;}')
@@ -330,7 +336,6 @@ class DeviceProjects(QFrame):
         listing = QFrame(); listing.setObjectName('ImportList')
         right = QVBoxLayout(listing); right.setContentsMargins(18, 12, 18, 10); right.setSpacing(9)
         self.list_title = QLabel('STEP 2 · CHOOSE PROJECTS'); self.list_title.setObjectName('ImportEyebrow')   # same blue heading as Step 1 (it was plain white)
-        right.addWidget(self.code_box)            # the Wi-Fi code, shown only while the receiver waits
         self.selection = QLabel('Connect to see scanner projects'); self.selection.setObjectName('ImportHint')
         self.refresh_b = QPushButton(' Refresh'); self.refresh_b.setIcon(icon('refresh')); self.refresh_b.setToolTip('Read the scanner again; reconnects if it stopped answering')
         self.refresh_b.clicked.connect(self.refresh)
@@ -364,6 +369,7 @@ class DeviceProjects(QFrame):
         self.dev_bar.setRange(0, 1000); self.dev_bar.setValue(0)
         dc.addLayout(dv, 1); self.dev_card.setFixedWidth(560)
         keep_room(self.dev_card); self.dev_card.hide()          # its room is kept while empty: nothing jumps when it fills in
+        self.code_box.setFixedSize(560, self.dev_card.sizeHint().height())     # the same card size: the slot never grows
         pick_row = QHBoxLayout(); pick_row.setSpacing(8)
         self.all_b = QPushButton('Select all'); self.all_b.clicked.connect(lambda: self.select_all(True)); pick_row.addWidget(self.all_b)
         self.none_b = QPushButton('Clear'); self.none_b.clicked.connect(lambda: self.select_all(False)); pick_row.addWidget(self.none_b)
@@ -376,7 +382,10 @@ class DeviceProjects(QFrame):
         # the heading and the buttons share the scanner card's height, the count sits beside the buttons: one row less
         # above the list (user 2026-12-10: "move this camera thing to the top a bit and make some more room")
         picks = QVBoxLayout(); picks.setSpacing(8); picks.addWidget(self.list_title); picks.addStretch(1); picks.addLayout(pick_row)
-        top_row = QHBoxLayout(); top_row.addLayout(picks, 1); top_row.addWidget(self.dev_card, 0, Qt.AlignTop); right.addLayout(top_row)
+        # the Wi-Fi code shares the scanner card's slot (empty in Wi-Fi mode): Step 2 and the table never move for it
+        slot = QWidget(); sg = QGridLayout(slot); sg.setContentsMargins(0, 0, 0, 0)
+        sg.addWidget(self.dev_card, 0, 0, Qt.AlignTop); sg.addWidget(self.code_box, 0, 0, Qt.AlignTop)
+        top_row = QHBoxLayout(); top_row.addLayout(picks, 1); top_row.addWidget(slot, 0, Qt.AlignTop); right.addLayout(top_row)
         self.files = QTreeWidget(); self.files.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel); self.files.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)   # its room is always there: the columns jumped when it appeared (user 2026-12-10)
         self.files.verticalScrollBar().setSingleStep(24)   # by row it jumped past a whole opened project (user 2026-12-10: "scroll bar ... skips entire top")
         self.files.setHeaderLabels(['Project name', 'Copy', 'Sides', 'Models', 'Models copy', 'Full', 'Full copy', 'Mesh', 'On this PC', 'Scanned', 'Status'])
@@ -387,7 +396,7 @@ class DeviceProjects(QFrame):
         hd = self.files.header(); hd.setStretchLastSection(False); hd.setSectionResizeMode(0, QHeaderView.Stretch); hd.setMinimumSectionSize(40)
         self.files.setColumnWidth(10, self.files.fontMetrics().horizontalAdvance('Seen before') + 44)
         for c in (3, 4, 5, 6): self.files.headerItem().setTextAlignment(c, Qt.AlignRight | Qt.AlignVCenter)
-        for col, w in ((1, 118), (2, 55), (3, 115), (4, 105), (5, 115), (6, 105), (7, 60), (8, 90), (9, 150)): self.files.setColumnWidth(col, w)   # room for '1.8 GB', 'under a minute'
+        for col, w in self.COL_W: self.files.setColumnWidth(col, w)   # room for '1.8 GB', 'under a minute'
         # the sort last clicked, kept between runs; first time: Scanned, newest first. By name was the old default, but the
         # names are month-day-year, so a 2024 scan sorted above this week's (user 2026-12-12: "do it save your last filter?")
         from app2 import general_prefs
@@ -455,6 +464,8 @@ class DeviceProjects(QFrame):
         self.progress = QProgressBar(); self.progress.setRange(0,100); self.progress.setValue(0); self.progress.setTextVisible(False); box.addWidget(self.progress)
         # its room is always kept and it only shows during a copy: shown empty at rest and hidden on Connect, it made
         # the whole list jump taller (user 2026-12-10: "refresh makes window bigger or something adjusts and removes something")
+        self.progress.setStyleSheet('QProgressBar {background:%s; border:1px solid %s; border-radius:5px; text-align:center; color:#ffffff; font-weight:600;}'
+                                    'QProgressBar::chunk {background:#2b64ad; border-radius:4px;}' % (T['well'], T['line']))   # white text on a deeper blue reads on both halves (user 2026-12-14)
         keep = self.progress.sizePolicy(); keep.setRetainSizeWhenHidden(True); self.progress.setSizePolicy(keep); self.progress.hide()
         self.status = QLabel(''); self.status.setWordWrap(True); self.status.setMinimumWidth(1)
         actions = QHBoxLayout(); actions.setSpacing(10)
@@ -513,8 +524,10 @@ class DeviceProjects(QFrame):
         self.connect_b.setToolTip(self.help.text())
         self.connect_b.setText('Start Wi-Fi receiver' if wifi else 'Connect USB')
         self.status.setText('Start the receiver, then send projects from the scanner.' if wifi else 'Choose File Transfer on the scanner, then connect USB.')
-        self.code.setText(''); self.files.clear(); self.caps.clear(); self._caps_rows = None; self._cap_data = {}; self.root = None; self.incomplete = False; self._side()
+        self._side_picks = {}; self.just_imported = False; self._wifi_received = []; self._received_view(wifi)
+        self.code.setText(''); self.dev_card.hide(); self.files.clear(); self.caps.clear(); self._caps_rows = None; self._cap_data = {}; self.root = None; self.incomplete = False; self._side()
         self.tabs.setVisible(not wifi)
+        self.list_title.setText('STEP 2 \u00b7 ' + ('RECEIVED PROJECTS' if wifi else 'CHOOSE PROJECTS'))
         if wifi: self.tabs.setCurrentIndex(0)             # screenshots and recordings come over the cable only
         self._buttons(); self.update_selection()
 
@@ -538,15 +551,44 @@ class DeviceProjects(QFrame):
         self.none_b.setEnabled(not busy and (tree.count() if tree is self.caps else tree.topLevelItemCount()) > 0)
         selected = bool(self.caps_picked()) if self.tabs.currentIndex() else (any(self.picked(self.files.topLevelItem(i)) for i in range(self.files.topLevelItemCount())) or bool(getattr(self, '_side_picks', None)))
         self.copy_b.setEnabled(not busy and bool(self.root) and selected and not self.incomplete)
+        for b in (self.copy_b, self.all_b, self.none_b): b.setVisible(usb)      # Wi-Fi projects arrive whole: nothing to pick or import
+        self.stop_b.setMinimumHeight(self.copy_b.sizeHint().height())     # the bottom row keeps its height without the Import button
         self.stop_b.setEnabled(busy and self.mode != 'unmount')
         self.stop_b.setText('Stop reading' if busy and self.mode in ('mount', 'list') else 'Cancel transfer')   # reading the list is not a transfer (user 2026-12-10: "there is no stop tho")
-        self.close_b.setEnabled(not busy)
+        self.close_b.setEnabled(not busy or receiving)        # Show in Your projects works while the Wi-Fi receiver waits: it stops it
 
     @staticmethod
     def _code_html(code, ip):
-        return ('<div style="font-size:13px;color:#a3aab3;">Enter this code on the scanner</div>'
-                '<div style="font-size:34px;font-weight:700;letter-spacing:6px;color:#91c0fa;">%s</div>'
-                '<div style="font-size:12px;color:#a3aab3;">This PC: %s</div>' % (code, ip))
+        return ('<table width="100%%" cellspacing="0" cellpadding="0"><tr>'
+                '<td valign="middle" style="white-space:nowrap;"><div style="font-size:16px;font-weight:600;color:#e6edf6;">Enter this code on the scanner</div>'
+                '<div style="font-size:13px;color:#a3aab3;">Share to PC on the scanner · same Wi-Fi · this PC %s</div></td>'
+                '<td valign="middle" align="right"><span style="font-size:34px;font-weight:700;letter-spacing:6px;color:#91c0fa;">%s</span></td>'
+                '</tr></table>' % (ip, code))
+
+    @staticmethod
+    def _receiving_html(name, got, rate):
+        """The Wi-Fi card while a project comes in: what is arriving and how fast, in place of the code."""
+        more = nice(got) + ' so far' + (' · %.1f MB/s' % (rate / 1048576) if rate else '')
+        return ('<table width="100%%" cellspacing="0" cellpadding="0"><tr>'
+                '<td valign="middle" style="white-space:nowrap;"><div style="font-size:16px;font-weight:600;color:#e6edf6;">Receiving %s</div>'
+                '<div style="font-size:13px;color:#a3aab3;">%s · keep the scanner on this screen until it finishes</div></td></tr></table>') % (html.escape(name), more)
+
+    def _wifi_receiving(self, name=None, got=None, rate=None):
+        if name: self._wifi_name = name
+        name = getattr(self, '_wifi_name', None) or 'a project'
+        if got is not None: self._wifi_got = got
+        if rate is not None: self._wifi_rate = rate
+        self.code.setText(self._receiving_html(name, getattr(self, '_wifi_got', 0), getattr(self, '_wifi_rate', 0)))
+        self.code_box.setVisible(self.proc is not None)
+        self.way_b[1].set_state('#6ccf8e', ('Receiving ' + name) if len(name) <= 26 else ('Receiving ' + name[:24] + '...'))
+
+    def _fix_connect_width(self):
+        """One width for every label the Step 1 button shows, measured with its real style: Wi-Fi on and off must not
+        move the strip, and no label may be cut off (user 2026-12-13)."""
+        b = self.connect_b; keep = b.text(); b.ensurePolished(); w = 0
+        for t in ('Connect USB', 'Disconnect USB', 'Start Wi-Fi receiver', 'Stop Wi-Fi receiver'):
+            b.setText(t); w = max(w, b.sizeHint().width())
+        b.setText(keep); b.setMinimumWidth(w + 12); b.setMaximumWidth(w + 12)
 
     def _place_received(self, stage):
         """Wi-Fi already brought whole projects to this PC (into a holding folder in the library): move each into the
@@ -557,9 +599,15 @@ class DeviceProjects(QFrame):
             from app2.transfer.incoming import install_received, received_target
             from app2.transfer.projects import library_folder
             target = received_target(proj, library_folder(self.library, proj.name))
+            from app2.transfer.projects import MODELS_ONLY_MARK
+            from scanner.adopt_device_scan import has_raw_frames
+            was_models = (target / MODELS_ONLY_MARK).exists()
             try: install_received(proj, target)
             except (OSError, ValueError):
                 attention.append(proj.name + ': could not update this copy. Send the project again.'); continue
+            if was_models and has_raw_frames(target):     # the models-only copy got its frames: a full project now (user 2026-12-14: "it didnt say")
+                (target / MODELS_ONLY_MARK).unlink(missing_ok=True)
+                attention.append(proj.name + ': its scan frames were added to the models-only copy you had. It is a full project now and can be built.')
             try:
                 report = adopt_project(target)
                 if report['issues']: attention.append(proj.name + ': ' + issue_summary(report))
@@ -573,7 +621,10 @@ class DeviceProjects(QFrame):
             if stage.name != '.wifi-incoming' and '.wifi-incoming' in stage.parts and not any(source.iterdir()):
                 shutil.rmtree(stage)   # keep any failed incoming project for a later retry
         except OSError: pass
-        self.files.clear(); self._received_view(True)
+        self._received_view(True)
+        names = {n for n, _ in placed}
+        self._wifi_received = [n for n in getattr(self, '_wifi_received', []) if n not in names] + [n for n, _ in placed]
+        self.files.clear()                 # only the newest project shows; earlier ones are named in the line above the list
         for name, target in placed:
             try: sides = sum(1 for d in (target / 'data').iterdir() if d.is_dir())
             except OSError: sides = 0
@@ -582,16 +633,29 @@ class DeviceProjects(QFrame):
             it.setData(0, Qt.UserRole, name); it.setData(0, Qt.UserRole + 1, dict(name=name, sized=True, sides=sides, full=size, path=str(target)))
             it.setChildIndicatorPolicy(QTreeWidgetItem.ShowIndicator)
             self.files.addTopLevelItem(it);self._relabel(it)
-        self.root = None; self.just_imported = bool(placed)
+        if placed:                         # the one that just came stays open with its sides, as it was while arriving
+            last = self.files.topLevelItem(self.files.topLevelItemCount() - 1); self.files.setCurrentItem(last)
+            self._preview_for = None; self._load_previews(last)
+        self.files.setColumnWidth(10, max(self.files.columnWidth(10), max((self.files.fontMetrics().horizontalAdvance(self.files.topLevelItem(i).text(10)) for i in range(self.files.topLevelItemCount())), default=0) + 40))   # "Received 10:42 PM" whole
+        self.root = None; self.just_imported = self.just_imported or bool(placed)
         if placed: self.close_b.setText('Show in Your projects')
-        self.status.setText(('Received %d project%s over Wi-Fi in %s. They are in Your projects.' % (len(placed), 's' if len(placed) != 1 else '', clock(time.monotonic() - self._t0)))
+        t0 = getattr(self, '_wifi_t0', None) or self._t0; self._wifi_t0 = None; self._wifi_name = None; self._wifi_got = 0; self._wifi_rate = 0
+        self.status.setText(('Received %d project%s over Wi-Fi in %s. They are in Your projects.' % (len(placed), 's' if len(placed) != 1 else '', clock(time.monotonic() - t0)))
                             if placed else 'Nothing complete arrived. Send the project again from the scanner.')
+        if placed and self.proc is not None and self.mode == 'wifi': self.status.setText(self.status.text() + ' The receiver is still on: send the next one from the scanner.')
         if attention: self.status.setText(self.status.text() + ' ' + ' '.join(attention))
         self.update_selection()
+
+    COL_W = ((1, 118), (2, 55), (3, 115), (4, 105), (5, 115), (6, 105), (7, 60), (8, 90), (9, 150))
 
     def _received_view(self, on):
         """Wi-Fi lists what already arrived: no Models/Full choice or USB copy times, just the project, sides, size, status."""
         for col in (3, 4, 6, 7): self.files.setColumnHidden(col, on)
+        # Wi-Fi brings one project at a time: it shows open with its sides, no arrow to fold it (user 2026-12-14)
+        self.files.setRootIsDecorated(not on); self.files.setItemsExpandable(not on)
+        if not on:                         # back to USB: every column gets its room again (user 2026-12-14: Models came back a sliver)
+            fm = self.files.header().fontMetrics()
+            for col, w in self.COL_W: self.files.setColumnWidth(col, max(w, fm.horizontalAdvance(self.files.headerItem().text(col)) + 40))
         self.files.headerItem().setText(0, 'Project name'); self.files.headerItem().setText(5, 'Size' if on else 'Full')
 
     def _row_menu(self, pos):
@@ -679,7 +743,7 @@ class DeviceProjects(QFrame):
         self.default_c.setChecked(True if i else getattr(self, '_default_was', self.default_c.isChecked())); self.default_c.setEnabled(i == 0)
         self.default_c.setToolTip('New and imported projects go here from now on' if i == 0 else 'The folder chosen here is always remembered for %s' % ('screenshots', 'screen recordings')[i - 1])
         self.default_c.blockSignals(held)
-        self.list_title.setText('STEP 2 \u00b7 CHOOSE ' + ('PROJECTS', 'SCREENSHOTS', 'SCREEN RECORDINGS')[i])
+        self.list_title.setText('STEP 2 \u00b7 ' + ('RECEIVED PROJECTS' if self.transport.currentIndex() == 1 else 'CHOOSE PROJECTS', 'CHOOSE SCREENSHOTS', 'CHOOSE SCREEN RECORDINGS')[i])
         if i == 0: self._show_library()
         elif not self.proc: self.status.setText('')         # the projects' line does not belong under pictures
         self.detail.setVisible(i == 0); self.slow_note.setVisible(i == 0)
@@ -814,6 +878,18 @@ class DeviceProjects(QFrame):
             if name: self._load_previews(next((self.files.topLevelItem(i) for i in range(self.files.topLevelItemCount()) if self.files.topLevelItem(i).data(0, Qt.UserRole) == name), None))
         self.update_selection()
 
+    def _list_line(self):
+        n = self.files.topLevelItemCount(); coming = self._arriving()
+        if not n: return 'Projects you send from the scanner show up here' if self.transport.currentIndex() == 1 else 'Connect to see scanner projects'
+        if not self.files.isColumnHidden(3): return '%d project%s on the scanner' % (n, 's' if n != 1 else '')
+        got = getattr(self, '_wifi_received', []); before = got[:-1] if not coming else got
+        if coming: return coming + ' arriving' + (' · received before: ' + ', '.join(before) if before else '')
+        return '%d received' % len(got) + (' · before this one: ' + ', '.join(before) if before else '')
+
+    def _arriving(self):
+        """The Wi-Fi project still coming in, by name ('' when none): it is not counted as received yet."""
+        return next((self.files.topLevelItem(i).text(0) for i in range(self.files.topLevelItemCount()) if self.files.topLevelItem(i).text(10) == 'Receiving...'), '')
+
     def update_selection(self, *_args):
         if self.tabs.currentIndex():
             n = len(self.caps_picked()); total = self.caps.count(); word = ('screenshot', 'screen recording')[self.tabs.currentIndex() - 1]
@@ -831,7 +907,7 @@ class DeviceProjects(QFrame):
         long_ = known and count and secs > LONG_COPY_S and self.transport.currentIndex() == 0
         self.slow_note.setText('Over USB this takes about %s. Wi-Fi Share to PC may be faster for full projects.' % eta(files + mfiles, models + full) if long_ else '')
         self.selection.setText(f'{count} selected' + sizes if count else
-                               (f'{self.files.topLevelItemCount()} project' + ('s' if self.files.topLevelItemCount() != 1 else '') + (' received' if self.files.isColumnHidden(3) else ' on the scanner')) if self.files.topLevelItemCount() else 'Connect to see scanner projects')
+                               self._list_line())
         singles = {n: v for n, v in self._side_picks.items() if v}
         if singles:
             k = sum(len(v) for v in singles.values())
@@ -955,11 +1031,12 @@ class DeviceProjects(QFrame):
     def _collapsed(self, item):
         if item.parent() is None and self._preview_for == item.data(0, Qt.UserRole): self._preview_for = None
 
-    def _load_previews(self, item=None):
+    def _load_previews(self, item=None, quiet=False):
         from app2.transfer.projects import side_is_empty
         item = item or self.files.currentItem(); name = item.data(0, Qt.UserRole) if item else None
         if name == self._preview_for: return
-        self._preview_for = name; self._show_previews(name, None)
+        self._preview_for = name
+        if not quiet: self._show_previews(name, None)     # a refresh while Wi-Fi files arrive keeps the pictures up (user 2026-12-15: "keeps flashing")
         if not name:return
         row=item.data(0,Qt.UserRole+1) or {}
         project_path=Path(row['path']) if row.get('path') else None
@@ -1002,11 +1079,20 @@ class DeviceProjects(QFrame):
             self._previewed.emit(name, got)
         threading.Thread(target=read, name='import-previews', daemon=True).start()
 
+    def _open_preview_row(self, name):
+        for i in range(self.files.topLevelItemCount()):
+            it = self.files.topLevelItem(i)
+            if it.data(0, Qt.UserRole) == name and it.childCount(): return True
+        return False
+
     def _show_previews(self, name, shots):
         """The picked project's side pictures in a row that opens right under it (one open at a time)."""
         if name != self._preview_for: return                     # the pick moved on while this was read
         empty = sum(x[3] for x in shots if len(x) > 3) if shots else 0       # empty scan starts, counted by the reader
         if shots: shots = [x for x in shots if len(x) < 4]
+        seen = (name, tuple((x[0], len(x[1]), x[2] if len(x) > 2 else '') for x in shots) if shots is not None else None, empty)
+        if shots is not None and seen == getattr(self, '_shown_previews', None) and self._open_preview_row(name): return   # nothing new: no rebuild
+        self._shown_previews = seen if shots is not None else None
         for i in range(self.files.topLevelItemCount()):          # close any open preview row
             it = self.files.topLevelItem(i)
             while it.childCount(): it.removeChild(it.child(0))
@@ -1026,8 +1112,11 @@ class DeviceProjects(QFrame):
         else:
             # the picture on top, as big as its column, and the lines under it (user 2026-12-10: "would be nice if the text
             # was under the previews instead of next to it so the image could be bigger")
-            room=self.files.viewport().width()-40;wide=max(1,room//CARD_W);gap=16;pic=min(320,room//wide-gap)
             lines=self.fontMetrics().lineSpacing()*5+6+30                          # four lines, one to spare if a long one wraps, and the tick box
+            # few sides share the whole width with bigger pictures, as tall as the list allows (user 2026-12-14: "too much space")
+            room=self.files.viewport().width()-40;wide=max(1,min(len(shots),room//CARD_W));gap=16
+            tall_room=self.files.viewport().height()-self.files.visualItemRect(self.files.topLevelItem(0)).height()-lines-40
+            pic=max(CARD_W-gap,min(480,room//wide-gap,tall_room))
             grid=QGridLayout();grid.setContentsMargins(0,0,0,0);grid.setHorizontalSpacing(gap);grid.setVerticalSpacing(12)
             for k,shot in enumerate(shots):
                 side,data=shot[:2];details=shot[2] if len(shot)>2 else side
@@ -1036,9 +1125,10 @@ class DeviceProjects(QFrame):
                 else:
                     image=QLabel('No picture');image.setFixedSize(pic,pic);image.setAlignment(Qt.AlignCenter)
                     image.setStyleSheet('background:#0b0d10; border-radius:6px; color:%s;' % T['ink3']);layout.addWidget(image)
-                pick=QCheckBox('Import this side');pick.setChecked(side in self._side_picks.get(name,()))
-                pick.setToolTip('Import only the ticked sides of this project, with their scan frames. If the project is already on this PC, they are added to it.')
-                pick.toggled.connect(lambda on,n=name,sd=side:self._pick_side(n,sd,on));layout.addWidget(pick)
+                if self.transport.currentIndex()==0:      # over Wi-Fi the project is already here: nothing to tick
+                    pick=QCheckBox('Import this side');pick.setChecked(side in self._side_picks.get(name,()))
+                    pick.setToolTip('Import only the ticked sides of this project, with their scan frames. If the project is already on this PC, they are added to it.')
+                    pick.toggled.connect(lambda on,n=name,sd=side:self._pick_side(n,sd,on));layout.addWidget(pick)
                 label=QLabel(details);label.setTextFormat(Qt.RichText);label.setWordWrap(True);label.setAlignment(Qt.AlignTop|Qt.AlignLeft);layout.addWidget(label,1);grid.addWidget(row,k//wide,k%wide)
             grid.setColumnStretch(wide,1);h.addLayout(grid)
             if empty:
@@ -1064,7 +1154,11 @@ class DeviceProjects(QFrame):
         names += sorted(singles)
         if not names: self.status.setText('Select at least one project.'); return
         from app2.transfer.projects import library_folder
-        existing = [n for n in names if n not in singles and os.path.lexists(library_folder(self.library, n))]
+        full = {self.files.topLevelItem(i).data(0, Qt.UserRole) for i in range(self.files.topLevelItemCount())
+                if self.picked(self.files.topLevelItem(i)) == 'full'}
+        # Full on a project this PC only has as finished models adds the frames to that copy: nothing to ask
+        existing = [n for n in names if n not in singles and os.path.lexists(library_folder(self.library, n))
+                    and not (n in full and is_models_only(library_folder(self.library, n)))]
         policy = 'skip'
         if existing:
             policy = self.ask_existing(existing)
@@ -1257,16 +1351,20 @@ class DeviceProjects(QFrame):
         elif kind == 'listening':
             self.code.setText(self._code_html(event['code'], event['ip']))
             self.way_b[1].set_state('#6ccf8e', 'Waiting for the scanner'); link_status.set_wifi('waiting', event['code']); self.code_box.show(); self._stage = event.get('stage')      # the code arrives after the buttons were set
-            self.status.setText('Waiting for the scanner');self.progress.hide()
+            self._received_view(True)
+            if not self.just_imported: self.status.setText('Waiting for the scanner')
+            self.progress.hide()
         elif kind=='searching':
             from app2.scan.scanner_ip import remember; remember(event.get('ip'))      # the scanner's address, for its motion stream
-        elif kind=='connected': self.status.setText('Waiting for the scanner');self.progress.hide()
+        elif kind=='connected':
+            self._wifi_t0 = getattr(self, '_wifi_t0', None) or time.monotonic(); self._wifi_receiving(); self.progress.hide()
         elif kind=='received_file':
             self.root=event.get('stage') or self.root
             name=event.get('name');scan=event.get('scan');self._current_file=event.get('relpath','')
             item=next((self.files.topLevelItem(i) for i in range(self.files.topLevelItemCount())
                        if self.files.topLevelItem(i).data(0,Qt.UserRole)==name),None)
             if name and item is None:
+                self.files.clear()         # a new project is coming: it takes the place of the last one
                 self.worker_event(dict(event='project',name=name,sides=0,mesh=False))
                 item=self.files.topLevelItem(self.files.topLevelItemCount()-1)
             if item is not None:
@@ -1276,7 +1374,7 @@ class DeviceProjects(QFrame):
                 row['path'] = str(incoming)
                 scans=set(row.get('received_scans',[])); scans.update(side_names(incoming))
                 if scan: scans.add(scan)
-                row['received_scans']=sorted(scans); item.setText(2,str(len(scans)))
+                row['received_scans']=sorted(scans); item.setText(2,str(len(scans))); row['sides']=len(scans); row['mesh']=None   # nothing known about a mesh until it is here
                 sizes = dict(row.get('received_sizes', {})); rel = event.get('relpath', '')
                 if rel:
                     count = event.get('file_bytes')
@@ -1287,14 +1385,19 @@ class DeviceProjects(QFrame):
                 row['received_sizes'] = sizes
                 row['full'] = sum(sizes.values()); row['models'] = sum(n for path,n in sizes.items() if 'cache' not in Path(path).parts)
                 row['sized'] = False; item.setData(0,Qt.UserRole+1,row)
-                item.setText(3, nice(row['models']) + ' received'); item.setText(5, nice(row['full']) + ' received')
+                item.setText(3, nice(row['models'])); item.setText(5, nice(row['full'])); item.setText(10, 'Receiving...')
                 item.setText(4, ''); item.setText(6, '')
-                for column in (3,5):
+                self._wifi_t0 = getattr(self, '_wifi_t0', None) or time.monotonic(); self._wifi_receiving(item.text(0) or name, row['full'])
+                for column in (3,5,10):
                     item.setToolTip(column, 'Files received so far. The project is incomplete until the transfer ends.')
                     self.files.setColumnWidth(column, max(self.files.columnWidth(column), self.files.sizeHintForColumn(column)))
-                now=time.monotonic()
-                if item.isExpanded() and now-getattr(self,'_received_preview_at',0)>=1:
+                now=time.monotonic(); new_side=len(scans)>len(getattr(self,'_received_sides_seen',{}).get(name,()))
+                self._received_sides_seen={name:set(scans)}
+                if not row.get('opened'):          # the scanner sends one project: open it so its sides fill the list (user 2026-12-14)
+                    row['opened']=True;item.setData(0,Qt.UserRole+1,row);self.files.setCurrentItem(item)
                     self._received_preview_at=now;self._preview_for=None;self._load_previews(item)
+                elif item.isExpanded() and (new_side or Path(rel).name in ('preview.png','property.rvproj')) and now-getattr(self,'_received_preview_at',0)>=1:
+                    self._received_preview_at=now;self._preview_for=None;self._load_previews(item,quiet=True)   # only when a side or its picture came in
             self.progress.show()
             self.status.setText('Receiving '+self._current_file)
         elif kind == 'progress':
@@ -1303,7 +1406,7 @@ class DeviceProjects(QFrame):
             total = event.get('total') or 0; done = event.get('bytes') or 0
             if total: self.progress.setRange(0,100); self.progress.setTextVisible(True); self.progress.setValue(min(99,int(done*100/total)))
             rate = event.get('rate') or 0; names = getattr(self, '_import_names', []); link_status.set_rate(rate)
-            if self.mode == 'wifi': link_status.set_wifi('receiving', link_status.state.get('code'))
+            if self.mode == 'wifi': link_status.set_wifi('receiving', link_status.state.get('code')); self._wifi_receiving(rate=rate)
             if self.mode == 'capcopy':
                 paths = getattr(self, '_cap_paths', []); k = paths.index(event['relpath']) + 1 if event.get('relpath') in paths else 0
                 self.progress.setRange(0, 100); self.progress.setValue(int(100 * (k - 1) / max(1, len(paths))))
@@ -1317,9 +1420,11 @@ class DeviceProjects(QFrame):
                                 f"{done/1048576:.1f} MB received · {rate/1048576:.1f} MB/s · time left unknown")
             current=event.get('relpath') or getattr(self,'_current_file','')
             if current: self.status.setText(current+' · '+self.status.text())
-        elif kind == 'done' and self.mode == 'wifi':
-            self.root = event.get('stage'); self.incomplete = bool(event.get('incomplete'))
-            if self.incomplete: self.status.setText('Transfer has incomplete files. Send the projects again before importing.')
+        elif kind == 'done' and self.mode == 'wifi':        # one transfer ended; the receiver listens again for the next
+            self.incomplete = bool(event.get('incomplete')); self.progress.hide(); self.progress.setValue(0)
+            if self.incomplete:
+                self.root = event.get('stage'); self.status.setText('Transfer has incomplete files. Send the projects again from the scanner.')
+            elif event.get('stage'): self._place_received(event['stage'])
         elif kind == 'badfiles':
             self.status.setText('%s: skipped %d file%s the scanner reports with a broken size.' % (event['name'], event['count'], 's' if event['count'] != 1 else ''))
         elif kind == 'saved' and self.mode == 'capcopy': pass
@@ -1356,7 +1461,8 @@ class DeviceProjects(QFrame):
             self.way_b[1].set_state(T['ink3'], 'Receiver off')
             st = getattr(self, '_stage', None)
             if st and os.path.isdir(st) and not os.listdir(st) and '.wifi-incoming' in Path(st).parts: os.rmdir(st)   # nothing came: no empty folder left
-            if code or self.failed: self.status.setText('Wi-Fi receiver stopped.'); self.failed = True
+            if code or self.failed:
+                self.status.setText('Wi-Fi receiver stopped.' + (' What arrived is in Your projects.' if self.just_imported else '')); self.failed = True
         if getattr(self, '_restart_wifi', False) and mode == 'wifi':
             self._restart_wifi = False; self.code.setText(''); self.failed = False; self.run('wifi', ['--dest', self.library]); return
         self.progress.setRange(0,100); self.progress.hide(); self._buttons()
@@ -1409,6 +1515,7 @@ class DeviceProjects(QFrame):
         self.cancel(); self.status.setText('The scanner stopped responding. Check the connection and try again.')
 
     def dismiss(self):
+        if self.proc and self.mode == 'wifi': self.dismiss_when_done = True; self.cancel(); return   # stop the receiver, then go
         if self.proc: return
         self._preview_for = None; self._thumbs += 1      # stop the picture readers first: the scanner is let go faster
         if self.receipt and self.receipt.get('owned'):

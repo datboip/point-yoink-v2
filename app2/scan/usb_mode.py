@@ -43,7 +43,7 @@ def usb_mode(root="/sys/bus/usb/devices"):
 
 
 def scanner_model(root="/sys/bus/usb/devices"):
-    """'miraco', 'range' or None: the scanner on USB (a MIRACO first when both are plugged in)."""
+    """'miraco', 'range', 'inspire2' or None: the scanner on USB (a MIRACO first when both are plugged in)."""
     if os.environ.get("POINTYOINK_NO_DEVICE") == "1": return None
     try: names = os.listdir(root)
     except OSError: return None
@@ -57,6 +57,9 @@ def scanner_model(root="/sys/bus/usb/devices"):
         m = MODELS.get(p)
         if m == "miraco": return m
         found = m or found
+    if found == "range":                     # an INSPIRE 2 has the RANGE's USB id: told apart by its cameras
+        from app2.scan import inspire_device
+        if inspire_device.is_inspire(): return "inspire2"
     return found
 
 

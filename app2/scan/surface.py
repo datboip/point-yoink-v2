@@ -14,7 +14,7 @@ def preset(mode,name,model="miraco"):
     has its own 15 brightness steps (range_device.BRIGHTNESS), where the MIRACO's Sprayed gain of 1 is a quarter of the
     exposure and leaves sprayed parts patchy (2026-11-27), so a RANGE takes its step from RANGE_STEP."""
     value=dict(profiles(mode)['presets'][name])
-    if model=="range":value['gain']=RANGE_STEP[name]
+    if model in ("range","inspire2"):value['gain']=RANGE_STEP[name]      # the INSPIRE 2 takes the RANGE's steps
     return value
 
 RANGE_STEP=dict(Normal=3,Dark=5,Shiny=2,Sprayed=3)       # the user, live on a sprayed part 2026-11-28: 3 is good, 1 and 2 too dim even sprayed

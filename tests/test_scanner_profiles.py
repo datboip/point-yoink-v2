@@ -9,7 +9,7 @@ from app2.scan import profiles as P
 
 def test_the_two_profiles():
     m, r = P.MIRACO, P.RANGE
-    assert list(P.PROFILES) == ["miraco", "range"] and P.DEFAULT is m and P.get("miraco") is m and P.get("range") is r and P.get("pop3") is None and P.get(None) is None
+    assert list(P.PROFILES) == ["miraco", "range", "inspire2"] and P.DEFAULT is m and P.get("miraco") is m and P.get("range") is r and P.get("pop3") is None and P.get(None) is None
     assert (m.id, m.name, m.vendor, m.usb_modes, m.pc_product, m.usb_id) == ("miraco", "MIRACO", "2207", {"0017": "transfer", "0005": "pc"}, "0005", ("2207", "0005"))
     assert (m.node_rule, m.depth_node, m.color_node, m.node_names) == ("fixed", "/dev/video0", "/dev/video2", {})
     assert (m.depth_format, m.color_format, m.depth_mode) == (("Y16 ", 800, 1200), ("MJPG", 2000, 1500), ("Y16", "800x1200"))
@@ -20,6 +20,9 @@ def test_the_two_profiles():
     assert (r.depth_format, r.color_format, r.depth_mode) == (("Y16 ", 640, 800), ("MJPG", 1280, 800), ("Y16", "640x800"))
     assert (r.size, r.frame_bytes, r.color_size, r.header_pixels, r.split, r.source, r.turn, r.commands) == ((640, 400), 1024000, (1280, 800), 40, "split_range", "RangeSource", 1, "range_device")
     assert (r.calibration, r.calibration_size, r.section, r.auto_gain, r.near, r.far, r.gain, r.firmware_xu) == ("scanner", (640, 400), "scan_range", False, None, None, None, (4, 6))
+    i = P.INSPIRE2                                                            # shares the RANGE's USB id, lists no USB modes of its own
+    assert (i.id, i.name, i.usb_modes, i.usb_id, i.depth_mode, i.size, i.frame_bytes, i.split, i.source, i.commands, i.calibration_size, i.section) == (
+        "inspire2", "INSPIRE 2", {}, ("2207", "110c"), ("Y16", "640x1024"), (640, 512), 1310720, "split_inspire", "InspireSource", "inspire_device", (640, 512), "scan_inspire2")
     with pytest.raises(Exception): m.turn = 1                                 # a profile is not changed while the app runs
 
 
@@ -44,7 +47,7 @@ def test_a_profile_agrees_with_itself():
     for p in P.PROFILES.values():
         w, h = p.size; fw, fh = p.depth_format[1:]
         assert p.frame_bytes == fw * fh * 2 == w * h * 4 and p.calibration_size == p.size and p.color_format[1:] == p.color_size
-        assert p.pc_product in p.usb_modes and p.usb_modes[p.pc_product] == "pc" and p.section == P.section(p.id)
+        assert (p.pc_product in p.usb_modes and p.usb_modes[p.pc_product] == "pc" or not p.usb_modes and p.usb_id == P.RANGE.usb_id) and p.section == P.section(p.id)
         assert (p.node_rule == "fixed") == bool(p.depth_node) and (p.node_rule == "sysfs") == bool(p.node_names)
     products = [x for p in P.PROFILES.values() for x in p.usb_modes]; assert len(products) == len(set(products))     # one scanner per USB id
     sizes = [p.calibration_size for p in P.PROFILES.values()]; assert len(sizes) == len(set(sizes))                   # or an old project's scanner could not be told
@@ -72,7 +75,7 @@ def test_scanner_check_reads_the_profiles():
     from app2 import scanner_check as sc
     assert sc.MIRACO["vendor"] == P.MIRACO.vendor and sc.MIRACO["product_ids"][0] == P.MIRACO.pc_product
     assert (sc.MIRACO["depth_format"], sc.MIRACO["depth_size"]) == P.MIRACO.depth_mode and sc.MIRACO["depth_bytes"] == 2 * P.MIRACO.frame_bytes
-    assert sc.KNOWN_DEPTH == {p.usb_id: p.depth_mode for p in P.PROFILES.values()}
+    assert sc.KNOWN_DEPTH == {p.usb_id: p.depth_mode for p in P.PROFILES.values() if p.usb_modes}
     assert sc.FIRMWARE_XU == {p.vendor: p.firmware_xu for p in P.PROFILES.values()} and sc.RANGE_ID == P.RANGE.usb_id
 
 

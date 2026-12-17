@@ -24,7 +24,8 @@ MODELS_ONLY_MARK = ".pointyoink-models-only"     # left by Import when it copied
 
 def from_scanner(project):
     """True only when the import recorded it: the mark Import leaves on a models-only copy. A folder name is not proof."""
-    return bool(project) and os.path.isfile(os.path.join(project, MODELS_ONLY_MARK))
+    from scanner.adopt_device_scan import is_models_only
+    return bool(project) and is_models_only(project)                 # a mark is stale once the frames have arrived
 
 
 def side_label(index, name):
