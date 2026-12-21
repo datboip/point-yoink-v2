@@ -28,6 +28,8 @@ WORDS = dict(
            "Deep Clean removes more loose pieces. Or delete the bits yourself in Edit."),
     delete_off=("Delete {num}: {pct}% off", "The model changed after you made this delete. It took {removed} faces this time.",
                 "Look at the model. Keep it if it looks right, or turn it off and delete again in Edit."),
+    missing=("Side {n}: part missing", "{cm2} cm2 that side {n} scanned is not in the model. Thin walls can cancel out when sides are combined.",
+             "Look at the model there. If a wall is open, lower Blend width in Combine or pick Points, and build again."),
     left_out=("Side {n}: left out", "Only {agree}% of it matched the other sides. It may be placed wrong, or have extra bits left on it.",
               "This is side {n} with its bed cut. Try it in the model again, fix its bed, or keep it out."),
     # the answers: (action, words, look); "mark" and "fixbase" go to Cut base, the others tick the row
@@ -36,6 +38,7 @@ WORDS = dict(
                  nobase=[("mark", "Mark the bed", "go"), ("fine", "No bed here", "fine")],
                  loose=[("deepclean", "Use Deep Clean", "go"), ("editmodel", "Delete in Edit", "go"), ("fine", "Looks fine", "fine")],
                  delete_off=[("showdel", "Show me", "go"), ("deloff", "Turn it off", "go"), ("fine", "Looks fine", "fine")],
+                 missing=[("model", "Show me", "go"), ("fine", "Looks fine", "fine")],
                  left_out=[("use", "Use it again", "go"), ("fixbase", "Fix its bed", "go"), ("fine", "Keep it out", "fine")]),
     done=dict(deloff="Turned off", fine="Looks fine", kept="Kept out", deepclean="Rebuilding with Deep Clean", use="Back in", fixbase="Back in: mark its bed"),
     # the same thing back after an answer that should have fixed it: the hands-on tools (user, 2026-11-28)
@@ -52,13 +55,14 @@ WHY_REASON = {"plane crossed the part": ": the flat it found ran through the par
 
 
 LOOSE_MAIN = 0.95                                          # under this share in the biggest piece the model has loose bits worth a look
+MISSING_CM2, MISSING_PCT = 10.0, 3.0                       # a side's surface the combine lost: clean builds stay under 1.3 cm2
 
 
-def to_check(side_nodes, lineup_nodes, sides, auto_out=None, model_stats=None, deletes=None):
+def to_check(side_nodes, lineup_nodes, sides, auto_out=None, model_stats=None, deletes=None, missing=None):
     """[{key, kind, text, sub, ask, go, n, sid}] in side order. go: ("base", n) = Cut base on side n, ("raw", n) = Raw
     frames on side n (a left-out side is not built, so there is no cut to show). side_nodes / lineup_nodes: the
     snapshot's nodes of those groups; sides: [{id, n, active}]; auto_out: {side id: {n, agree}} of sides the one-press
-    build left out."""
+    build left out; missing: [{id, pct, cm2, patch_cm2}] of the combine (stats.side_missing)."""
     active = {s["n"] for s in sides or [] if s.get("active", True)}
     sid_of = {s["n"]: s.get("id") for s in sides or []}
     items = []
@@ -77,12 +81,19 @@ def to_check(side_nodes, lineup_nodes, sides, auto_out=None, model_stats=None, d
         elif src.startswith("uncut"):
             inner = src[src.find("(") + 1:src.rfind(")")] if "(" in src else ""
             add("uncut", x["n"], "base", reason=WHY_REASON.get(inner, (": " + inner) if inner else ""))
-        elif x in skipped and len(skipped) < len(cuts): add("nobase", x["n"], "base")      # no side has a base: a scan without one, nothing to check
+        # a side with no bed is only worth asking about when most sides had one; most sides without one is a scan made
+        # without a bed (in the hand, user 2026-12-15), and a stray flat spot on one side must not flag all the others
+        elif x in skipped and 2 * len(skipped) < len(cuts): add("nobase", x["n"], "base")
     # The line-up ignoring a side's base plane is not listed: on a side scanned lying on another face that plane is the
     # turntable under that face, so ignoring it is right and there is nothing to fix (user, 2026-11-28). The build log
     # still says it. Sides scanned hours apart are not listed either: the same part later is fine (Raw frames marks them).
     for v in (auto_out or {}).values():
         if v.get("n"): add("left_out", v["n"], "base", agree=int(round(float(v.get("agree") or 0))))
+    n_of = {s.get("id"): s["n"] for s in sides or [] if s.get("active", True)}
+    for m in missing or []:
+        n = n_of.get(m.get("id"))
+        if n is not None and float(m.get("patch_cm2") or 0) >= MISSING_CM2 and float(m.get("pct") or 0) >= MISSING_PCT:
+            add("missing", n, "model", cm2=int(round(float(m["patch_cm2"]))))
     items.sort(key=lambda i: i["n"])
     share = (model_stats or {}).get("biggest_share")
     if share is not None and float(share) < LOOSE_MAIN:          # the whole model, not a side: first in the list
@@ -285,7 +296,7 @@ class CheckList(QFrame):
         """Ticks the row (Mark the base leaves it open: it is done once the base is marked and built), tells the page,
         then opens the next open row."""
         if action in ("use", "fixbase", "mark", "manual", "edit", "deepclean", "editmodel"): self.tried[item["key"]] = action
-        if action not in ("mark", "manual", "edit", "editmodel", "showdel"):
+        if action not in ("mark", "manual", "edit", "editmodel", "showdel", "model"):
             self.done[item["key"]] = action; self._sig = None; self.set_items(self.all_items)
         self.act.emit(item, action)
         if action in ("fine", "use"):

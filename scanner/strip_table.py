@@ -54,7 +54,11 @@ if not a.plane and not support['verified']:
 h_all = V @ n + d
 from scanner.base_cut import removed, OUTLINE_FIELDS
 cut_plane={'n':n.tolist(),'d':float(-d),'margin':a.margin,'keep_above':True}
-if a.plane:cut_plane.update({k:pj[k] for k in OUTLINE_FIELDS if k in pj})
+if a.plane:
+    cut_plane.update({k:pj[k] for k in OUTLINE_FIELDS if k in pj})
+    from scanner.base_cut import grow_to_rim
+    grown=grow_to_rim(cut_plane,support)
+    if grown: print("STAGE rim_cut "+json.dumps({"dots_mm":pj.get('radius_mm'),"cut_mm":grown}),flush=True)
 elif support.get('verified'):
     from scanner.base_geometry import _context
     context=_context(V,C,n)
@@ -70,7 +74,7 @@ if len(far) > 10:
 # a found outline keeps everything beside the turntable (overhangs); a RANGE then kept the desk around it as a ring (sides 5 and
 # 6 of 2026-11-24: radius 199 and 208 mm, part hiding the rest). With the desk seen far below and nothing near under the top,
 # what lies over half way down to the desk goes too: an overhang cannot hang that low
-if not a.plane and 'centre' in cut_plane and desk >= 0.05 and near <= 0.03:
+if 'centre' in cut_plane and desk >= 0.05 and near <= 0.03:       # a plane found while scanning too: the desk is as far down (2026-12-19)
     cut_plane['outside_below_mm'] = round(-desk_mm / 2, 1)
 keep_v = ~removed(V,cut_plane)
 removed_share = float(np.mean(~keep_v))

@@ -184,7 +184,7 @@ def test_receiver_passes_real_current_file_and_arrival_events(monkeypatch,tmp_pa
             self.on_event('done',dict(projects=['Project10062026011852']))
         def stop(self):self._on=False
     monkeypatch.setitem(sys.modules,'wifi',NS(Receiver=Receiver));events=[]
-    receive_wifi(tmp_path,notify=lambda kind,**info:events.append((kind,info)))
+    receive_wifi(tmp_path,notify=lambda kind,**info:events.append((kind,info)),sessions=1)
     arrived=next(info for kind,info in events if kind=='received_file')
     progress=next(info for kind,info in events if kind=='progress')
     assert arrived['scan']=='10062026011852' and arrived['name']=='Project10062026011852'
@@ -250,3 +250,15 @@ def test_new_project_can_discard_the_open_one(tmp_path):
     assert MainWindow.ask_new_project(p) is None and closed==[]
     closed.clear(); p.ask_keep_or_discard=lambda title,text:'keep'; p._closing=False
     MainWindow.ask_new_project(p); assert closed==[dict(then='new')]
+
+def test_wifi_code_and_button_do_not_move_step_2(app,tmp_path):
+    """Wi-Fi on and off keep one button width, and the code sits beside the Step 2 title: the table never moves."""
+    from app2.qt.device_projects import DeviceProjects
+    p=DeviceProjects(library=str(tmp_path)); p.resize(1650,520); p.show()
+    try:
+        geo=lambda:(app.processEvents(),p.connect_b.width(),p.files.mapTo(p,p.files.rect().topLeft()).y(),p.way_b[1].width(),p.connect_b.mapTo(p,p.connect_b.rect().topLeft()).x())[1:]
+        usb=geo(); p.transport.setCurrentIndex(1); off=geo()
+        p.mode='wifi'; p.proc=object(); p.worker_event(dict(event='listening',code='8697',ip='192.168.2.82',stage=str(tmp_path))); p._buttons()
+        on=geo()
+        assert p.code_box.isVisible() and p.connect_b.text()=='Stop Wi-Fi receiver' and usb==off==on
+    finally: p.proc=None; p.close()

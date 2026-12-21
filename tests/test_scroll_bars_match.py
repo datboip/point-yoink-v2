@@ -125,7 +125,7 @@ def test_the_project_cards_are_as_wide_as_the_row_of_buttons_under_them(tmp_path
     bar = pop.findChild(QScrollArea).verticalScrollBar(); assert bar.isVisible()
     card = span(home.project_list.itemAt(0).widget()); row = home.project_buttons
     assert (span(row[0])[0], span(row[-1])[1]) == card, (span(row[0]), span(row[-1]), card)      # one row of three, as wide as the cards
-    assert len({b.mapTo(pop, QPoint(0, 0)).y() for b in row}) == 1 and [b.text() for b in row] == ["Open folder…", "Import from scanner…", "Save folder"]
+    assert len({b.mapTo(pop, QPoint(0, 0)).y() for b in row}) == 1 and [b.text() for b in row] == ["Browse…", "Import from scanner…", "Show workspace"]
     for width in (506, 460):                               # 460 = the narrowest the panel gets
         pop.resize(width, 790); app.processEvents()
         for b in row: assert b.fontMetrics().horizontalAdvance(b.text()) + 16 <= b.width(), (width, b.text(), b.width())      # nothing cut off

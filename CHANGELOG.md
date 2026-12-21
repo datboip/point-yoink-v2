@@ -2,6 +2,28 @@
 
 All notable changes to PointYoink.
 
+## 2.0.12
+
+- Live scanning works without an NVIDIA graphics card. It runs on the CPU, slower, and the hint line says so. Thanks to [ghost_iq_0](https://forum.revopoint3d.com/u/ghost_iq_0).
+- The live view needs v4l-utils: the .deb now installs it, and without it the Scan page says how to install it instead of waiting for frames. Thanks to [ghost_iq_0](https://forum.revopoint3d.com/u/ghost_iq_0).
+- Start timer: the arrow on the Start button starts the side after a 10 to 60 s countdown. Shift+Space starts one with the last time picked.
+- Before a side, the hint line says when the bed dots in view do not match the bed you picked, with Learn bed.
+- When the color camera cannot start (a USB port with no room left for it) or stops, the Scan page says so and what to do, instead of an empty view.
+- Changing Object (Up close or Distance scan) on a side that has frames keeps that side and starts a new one, instead of being locked.
+- To check says when part of a side is missing from the combined model (thin walls can cancel out), with Show me.
+- Classic builds of Distance scans no longer leave the turntable edge as rings.
+- Line-up keeps the earlier fit when adjusting all sides together would leave them further apart, and says so.
+- Scans made without a bed no longer fill To check, and Cut bed says it was skipped.
+- The time left keeps counting down after the frames are blended.
+- Orient: picking stops after Set bottom, and the hint says what comes next. Thanks to [ghost_iq_0](https://forum.revopoint3d.com/u/ghost_iq_0).
+- Projects: the folder that holds your projects is called the workspace (Open workspace, Show workspace), Browse... opens one project from anywhere, and the list is open at start.
+- Wi-Fi import: the receiver stays on between projects, each project lands as it finishes, and the side pictures no longer flash while frames arrive.
+- Import: naming a project that was already received renames it in your projects too.
+- Import: a scanner project with few sides shows bigger side pictures.
+- Project cards show where a project is kept and its size on their own line, so nothing is cut off.
+- A models-only copy that later gets its frames is a full project again.
+- Clearer words for what a build will remove, and an easier to read note on imported models.
+
 ## 2.0.11
 
 - MIRACO Plus scans import: Prepare reads their frames, and a Near+Far scan becomes two sides. Thanks to bernieke.

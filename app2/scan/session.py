@@ -163,6 +163,12 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         try: self.light_timer.idle_wait = 60.0 * __import__("app2.general_prefs", fromlist=["get"]).get("light_minutes")
         except Exception: pass   # True only while the light is on because the app turned it on for color
         self.scan_mode=getattr(cfg,"scan_mode","near");self._near_range=getattr(cfg,"near_range",(cfg.near,cfg.far));self._scan_depth=None
+        if getattr(source,"kind","")=="replay" and getattr(source,"plan",None):   # a replay is seen through the camera it was recorded with
+            try:
+                from app2.scan.scan_mode import read as _read_mode
+                recorded=_read_mode(source.plan[0][1]).get('mode')
+                if recorded in ('near','far'):self.scan_mode=recorded
+            except Exception:pass
         try:                                                  # each camera keeps its own Range (one shared pair mixed them up, 2026-12-01)
             from app2.scan.settings import load as _load
             self._mode_ranges={k:tuple(v) for k,v in (_load().get('mode_ranges') or {}).items() if k in ('near','far') and len(v)==2}
@@ -304,8 +310,13 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         if mode not in ('near','far'):raise ValueError('Choose Up close or Distance scan.')
         if self.recording or self.busy or self.building or self.bed.learning:return
         if getattr(self.cfg,'model','miraco')!='miraco' and mode!=self.scan_mode:return     # that scanner has one camera
-        if self.picked is not None and self.picked.frames:
-            self._log('Start a new side before changing the object setting.');return
+        if self.picked is not None and self.picked.frames and mode!=self.scan_mode:
+            # a side keeps one camera: keep it as it is and go on in a new side
+            side=self.picked;self._save(side);self.host.release();self.picked=None
+            self._set_scan_mode(mode)
+            if self.scan_mode==mode:
+                self._new_side();self._log('Side %d kept as it was. Side %d starts in %s.'%(self._no(side),self._no(self.picked),'Up close' if mode=='near' else 'Distance scan'))
+            self._emit_state(force=True);return
         if self.scan_mode=='near' and mode=='far':self._near_range=(self.near,self.far)
         if not hasattr(self,'_mode_ranges'):self._mode_ranges={}
         if mode!=self.scan_mode:
@@ -450,6 +461,19 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         self.mode_detector=Detector(bundles,getattr(self.bed,'bed',None))
         self.mode_notice='Checking which camera is in use...'
 
+    def _bed_mismatch_text(self,evidence):
+        """Bed dots in view on most checks, but none fit the picked bed: another bed is on the table (or another camera
+        learned it). Said before the first side instead of only in the log once every side scanned with a guessed table
+        (2026-12-18). None when few dots were seen, or there is no learned bed to compare with."""
+        from scanner.bed import HIT_MIN
+        bed=getattr(self.bed,'bed',None)
+        if bed is None or len(bed)<HIT_MIN or getattr(self.bed,'freehand',False):return None
+        seen=[max((r.get(m) or {}).get('dots',0) for m in r if m!='_signature') for r in evidence.get('frames') or []]
+        if not seen or sum(n>=HIT_MIN for n in seen)*2<len(seen):return None
+        name=self.bed.profile_name or 'you picked'
+        return ('%d bed dots in view, but none match the bed %s. If another bed is on the table, pick it in the Bed card, '
+                'or take the part off and press Learn bed.' % (int(np.median(seen)),name))
+
     def _check_camera_mode(self,fr):
         detector=getattr(self,'mode_detector',None)
         if detector is None:return
@@ -470,6 +494,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
             held=bool(confirmed and not mode and not scene_changed and not contrary)
             if not held:self.mode_evidence=evidence
             if mode:
+                if getattr(self,'build_msg',None) is not None and self.build_msg==getattr(self,'_bed_mismatch_said',None):self.build_msg=None
                 row=evidence['frames'][-1].get(mode,{})
                 count=row.get('inliers',0);rms=row.get('rms_mm');z=sig['distance']
                 detail=('%d dots, %.2f mm fit' % (count,rms)) if rms is not None else 'color circles agree'
@@ -487,7 +512,10 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
                 # both the confirmed notice and Start gate while logging this check.
                 pass
             elif state in ('uncertain','unavailable'):
-                self.mode_notice='Could not check the camera (no bed dots seen), so your Object setting is used. Learn bed to check it.'
+                mismatch=self._bed_mismatch_text(evidence)
+                self.mode_notice=mismatch or 'Could not check the camera (no bed dots seen), so your Object setting is used. Learn bed to check it.'
+                if mismatch and not self.recording and (self.build_msg is None or self.build_msg==getattr(self,'_bed_mismatch_said',None)):
+                    self.build_msg=self._bed_mismatch_said=mismatch      # said on the hint line too, before a side is scanned with it
                 if contrary and self.recording:self._pause(self.picked,'The camera looks different now. Make sure the bed dots are in view before you go on.')
             else:self.mode_notice='Checking which camera is in use...'
             if state!='checking' or mode:
@@ -794,7 +822,11 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         from app2.scan import timing; timing.mark('scene_start'); scene=self._measure_scene(fr); timing.mark('scene_end')
         previous_warning=self.stream_warning
         self.stream_warning=self.stream_health.add(fr.t,np.count_nonzero(fr.depth))
-        if self.stream_warning and not previous_warning:
+        color=getattr(self.source,'color_problem','')
+        if color and not self.stream_warning:
+            self.stream_warning=color
+            if previous_warning!=color:self._log(color)
+        elif self.stream_warning and not previous_warning:
             self._log('Stream check: '+__import__('json').dumps(self.stream_health.evidence,sort_keys=True))
         note=getattr(self.stream_health,'gap_note',None)
         if note and not note.get('logged'):
@@ -1498,7 +1530,11 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
                 from app2.scan.tracking import cuda_cache_release
                 del trk;cuda_cache_release()
         except Exception as error:print('warm gpu:',error,flush=True)
-        self._log('Ready to scan (GPU and helpers started in %.1f s).' % (time.monotonic()-start))
+        from app2.scan.tracking import has_cuda, CPU_NOTE
+        if has_cuda():self._log('Ready to scan (GPU and helpers started in %.1f s).' % (time.monotonic()-start))
+        else:
+            self._log('Ready to scan on the CPU (helpers started in %.1f s).' % (time.monotonic()-start))
+            if self.build_msg is None:self.build_msg=CPU_NOTE
 
     def _busy(self, msg, fn):
         self.busy = msg; self._emit_state(force=True)
@@ -1893,6 +1929,8 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
             self.cam_tried = time.monotonic(); self._log("reconnecting to the scanner")
             try: self.source.restart()
             except Exception as e: self._log("reconnect failed: %s" % e)
+        missing = getattr(self.source, "missing", "")
+        if missing and self.stream_warning != missing: self.stream_warning = missing; self._log(missing)
         self._emit_state(); self._emit_status()
 
     # ------------------------------------------------------------------ to the window

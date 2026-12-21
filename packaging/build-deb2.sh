@@ -81,7 +81,7 @@ Package: point-yoink
 Version: ${VER}
 Architecture: amd64
 Maintainer: datboip <datboip@users.noreply.github.com>
-Depends: python3 (>= 3.11), python3-venv, python3-tk, libgl1, libegl1, libxkbcommon-x11-0, libxcb-cursor0, libxcb-icccm4, libxcb-keysyms1
+Depends: python3 (>= 3.11), python3-venv, python3-tk, libgl1, libegl1, libxkbcommon-x11-0, libxcb-cursor0, libxcb-icccm4, libxcb-keysyms1, v4l-utils
 Recommends: systemd, jmtpfs, rsync, fuse3 | fuse, xdg-utils
 Conflicts: pointyoink
 Replaces: pointyoink

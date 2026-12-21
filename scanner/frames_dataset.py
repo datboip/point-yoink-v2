@@ -16,6 +16,17 @@ What the file is (worked out 2026-12-12 from four sample scans, checked against 
   does for .inf poses, so it is written to .inf as it is.
   bin[156] = which camera took the frame: 0 = Near (param/), 1 = Far (param1/).
 A scan with Near and Far frames is split into two sides, one per camera, since a side has one calibration.
+
+The newer layout (INSPIRE 2, firmware 5.3.59; FrameVersion 2, worked out 2026-12-16 from a sample scan, checked against
+its raw_preview.ply to 0.4 mm) keeps one table per kind of frame data, Frame_Attr_<kind>(id, version, data):
+  rgbd: <I width, <I height, <I n, 4 flag bytes, <f scale (0.1 = mm per step) + the same mask + n uint16 depths in
+  scale steps (then per-point extras, not needed here).
+  pose: 4 bytes + 4x4 float64 row major, mm, mapping camera points straight to the world (no y/z turn), so the .inf
+  gets F @ M @ F with F = diag(1,-1,-1,1): the right side for .inf, and the whole world turned over so up is +y, as on
+  a MIRACO (this world has y down, so models came out upside down).
+  rgb: <I, <I, <I length + the color photo as JPEG (1280x800), red and blue swapped.
+  points (laser scans): <I 4, <I n, <I 0, <I n*12+8 (the two words after it), <I, <I + n float32 xyz, mm, in the camera frame (the same frame
+  the pose maps), then per-point extras. A laser frame is a few thin lines, which a depth-image build drops, so these are not read yet.
 """
 import json
 import os
@@ -49,6 +60,10 @@ def _open(path, workdir):
     copy = Path(workdir) / "frames.sqlite"
     shutil.copyfile(path, copy)
     with open(copy, "r+b") as f: f.write(SQLITE)
+    wal = Path(str(path) + "-wal")              # frames the scanner's app had not folded into the file yet
+    if wal.is_file() and not wal.is_symlink():
+        shutil.copyfile(wal, str(copy) + "-wal")
+        return sqlite3.connect(str(copy))       # the copy, writable so SQLite can read its WAL; the original is untouched
     return sqlite3.connect("file:%s?mode=ro" % copy, uri=True)
 
 
@@ -68,6 +83,45 @@ def depth_image(data):
     z = np.where(good, z, 0.0) * SCALE
     img = np.zeros(w * h, np.uint16); img[bits] = np.clip(np.rint(z), 0, 65535).astype(np.uint16)
     return img.reshape(h, w)
+
+
+def depth_image_v2(data):
+    """Frame_Attr_rgbd.data -> (height, width) uint16 depth in 0.1 mm, 0 where there is none."""
+    if len(data) < 20: raise ValueError("short depth frame")
+    w, h, n = struct.unpack_from("<3I", data); scale = struct.unpack_from("<f", data, 16)[0]
+    mask_len = (w * h + 7) // 8
+    if not (16 <= w <= 8192 and 16 <= h <= 8192) or n > w * h: raise ValueError("bad depth frame size")
+    if not (0.001 <= scale <= 10) or len(data) < 20 + mask_len + 2 * n: raise ValueError("depth frame does not match its own size")
+    bits = np.unpackbits(np.frombuffer(data, np.uint8, mask_len, 20), bitorder="little")[: w * h].astype(bool)
+    if int(bits.sum()) != n: raise ValueError("depth mask does not match its point count")
+    z = np.frombuffer(data, "<u2", n, 20 + mask_len).astype(np.float64) * scale * SCALE
+    img = np.zeros(w * h, np.uint16); img[bits] = np.clip(np.rint(z), 0, 65535).astype(np.uint16)
+    return img.reshape(h, w)
+
+
+def _swap_red_blue(jpg):
+    """These photos are stored with red and blue swapped (an orange face comes out blue): swap them back."""
+    import cv2
+    img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+    if img is None: return None
+    ok, out = cv2.imencode(".jpg", img[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, 95])
+    return out.tobytes() if ok else None
+
+
+FLIP = np.diag([1.0, -1.0, -1.0, 1.0])
+
+
+def _frames_v2(con, have):
+    """(id, depth image, .inf pose, jpeg or None) for each frame of the newer layout."""
+    color = "Frame_Attr_rgb" in have
+    for fid, data, P in con.execute("select r.id, r.data, p.data from Frame_Attr_rgbd r join Frame_Attr_pose p on p.id = r.id order by r.id"):
+        if len(P) < 132: raise ValueError("short pose record")
+        M = FLIP @ np.frombuffer(P, "<f8", 16, 4).reshape(4, 4) @ FLIP      # the world turned so up is +y, as on a MIRACO
+        jpg = None
+        if color:
+            row = con.execute("select data from Frame_Attr_rgb where id = ?", (fid,)).fetchone()
+            if row and row[0] and row[0][12:14] == b"\xff\xd8": jpg = _swap_red_blue(row[0][12:])
+        yield fid, depth_image_v2(data), M, jpg
 
 
 def pose(info):
@@ -112,6 +166,8 @@ def unpack_side(side, log=print):
     try:
         con = _open(cache / NAME, work)
         have = {t for (t,) in con.execute("select name from sqlite_master where type='table'")}
+        if {"Frame_Attr_rgbd", "Frame_Attr_pose"} <= have: return _unpack_v2(side, con, have, work, log)
+        if "Frame_Attr_points" in have: raise ValueError("laser scans are not supported yet: scan in Full Field (FFHD) mode")
         if not {"FrameRGBD", "FrameInfo"} <= have: raise ValueError("frames file has no depth or pose table")
         colors = "FrameColor" in have
         cams = {}
@@ -161,6 +217,23 @@ def unpack_side(side, log=print):
         return dict(frames=n, sides=written, color=color)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _unpack_v2(side, con, have, work, log):
+    """The newer layout: one camera, the side's own param/."""
+    if not (side / "param" / "Pl.bin").is_file(): raise ValueError("calibration for the camera is missing")
+    staging = work / "frames"; staging.mkdir(); n = 0; color = False
+    for fid, img, M, jpg in _frames_v2(con, have):
+        name = "frame_000_%04d" % fid
+        (staging / (name + ".dph")).write_bytes(img.tobytes())
+        (staging / (name + ".inf")).write_bytes(inf_bytes(M))
+        if jpg: (staging / (name + ".img")).write_bytes(jpg); color = True
+        n += 1
+    con.close()
+    if not n: raise ValueError("frames file has no frames")
+    for f in sorted(staging.iterdir()): os.replace(f, side / "cache" / f.name)
+    log("unpacked %s: %d frames%s" % (side.name, n, " with color" if color else ""))
+    return dict(frames=n, sides=[str(side)], color=color)
 
 
 def unpack_project(project, log=print):

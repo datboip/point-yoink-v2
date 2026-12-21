@@ -31,9 +31,8 @@ def test_scope_probe_failure_means_no_scopes(monkeypatch):
     assert R.scopes_available() is False
 
 
-def test_live_scan_without_cuda_says_so(monkeypatch):
+def test_live_scan_without_cuda_runs_on_the_cpu(monkeypatch):
     o3c = pytest.importorskip("open3d.core")
     from app2.scan import tracking as T
     monkeypatch.setattr(o3c.cuda, "is_available", lambda: False)
-    with pytest.raises(RuntimeError, match="NVIDIA GPU"): T.cuda_device()
-    with pytest.raises(RuntimeError, match="NVIDIA GPU"): T.cuda_tracker(None, 400, 300)
+    assert not T.has_cuda() and str(T.cuda_device()) == "CPU:0" and "CPU" in T.CPU_NOTE

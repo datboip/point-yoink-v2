@@ -103,3 +103,48 @@ def test_a_side_with_a_linked_calibration_or_file_is_refused(tmp_path):
     side = make_side(tmp_path / "b")
     (side / "frameFlag.json").symlink_to(outside / "secret.txt")
     with pytest.raises(ValueError, match="frameFlag.json is a link"): FD.unpack_side(side, log=lambda *a: None)
+
+
+def make_side_v2(root, name="20261215233636", n=2, laser=False):
+    """The newer layout (INSPIRE 2): Frame_Attr_<kind> tables, uint16 depth with a scale, a pose with no y/z turn."""
+    import cv2
+    side = root / "data" / name; cache = side / "cache"; cache.mkdir(parents=True); (side / "param").mkdir()
+    (side / "param" / "Pl.bin").write_bytes(struct.pack("<HH9f", 1280, 1024, 1624.5, 0, 351.9, 0, 1624.5, 497.3, 0, 0, 1))
+    db = cache / "frames.dataset"; con = sqlite3.connect(db)
+    con.execute("CREATE TABLE FrameVersion (version INTEGER PRIMARY KEY)"); con.execute("INSERT INTO FrameVersion VALUES (2)")
+    kinds = ("info", "pose", "points") if laser else ("info", "pose", "rgb", "rgbd")
+    for k in kinds: con.execute("CREATE TABLE Frame_Attr_%s (id INTEGER PRIMARY KEY,version INT,data BLOB)" % k)
+    img = np.zeros((8, 8, 3), np.uint8); img[..., 2] = 255                 # stored: pure "red" in cv2's BGR = blue in the scene
+    jpg = cv2.imencode(".jpg", img)[1].tobytes()
+    for fid in range(n):
+        z = np.zeros((512, 640), np.uint16); z[100:110, 200:220] = 2500 + fid; mask = z.reshape(-1) > 0
+        vals = z.reshape(-1)[mask]
+        blob = struct.pack("<3I", 640, 512, int(mask.sum())) + b"\x01\x00\x04\x00" + struct.pack("<f", 0.1)
+        blob += np.packbits(mask, bitorder="little").tobytes() + vals.astype("<u2").tobytes() + bytes(3 * len(vals))
+        M = np.eye(4); M[0, 3] = 7.0
+        con.execute("INSERT INTO Frame_Attr_pose VALUES (?,1,?)", (fid, b"\x01\0\0\0" + struct.pack("<16d", *M.reshape(-1))))
+        if not laser:
+            con.execute("INSERT INTO Frame_Attr_rgbd VALUES (?,1,?)", (fid, blob))
+            con.execute("INSERT INTO Frame_Attr_rgb VALUES (?,1,?)", (fid, struct.pack("<3I", 1, 0, len(jpg)) + jpg))
+    con.commit(); con.close()
+    with open(db, "r+b") as f: f.write(FD.MAGIC)
+    return side
+
+
+def test_the_newer_layout_unpacks_with_its_depth_scale_pose_and_colors(tmp_path):
+    import cv2
+    side = make_side_v2(tmp_path)
+    r = FD.unpack_side(side, log=lambda *a: None)
+    assert r["frames"] == 2 and r["color"]
+    d = np.frombuffer((side / "cache" / "frame_000_0001.dph").read_bytes(), np.uint16).reshape(512, 640)
+    assert d[105, 210] == 2501 and d[0, 0] == 0                         # 0.1 mm steps, as stored with scale 0.1
+    M = np.array(struct.unpack_from("<16d", (side / "cache" / "frame_000_0000.inf").read_bytes(), 16)).reshape(4, 4)
+    assert np.allclose(M, np.eye(4) + np.array([[0, 0, 0, 7]] + [[0] * 4] * 3))   # F @ M @ F: .inf convention, world turned up
+    px = cv2.imdecode(np.frombuffer((side / "cache" / "frame_000_0000.img").read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+    assert px[4, 4, 0] > 200 and px[4, 4, 2] < 50                        # red and blue swapped back
+
+
+def test_a_laser_scan_in_the_newer_layout_is_refused_plainly(tmp_path):
+    side = make_side_v2(tmp_path, laser=True)
+    with pytest.raises(ValueError, match="laser"): FD.unpack_side(side, log=lambda *a: None)
+    assert not list((side / "cache").glob("frame_*"))

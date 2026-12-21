@@ -34,7 +34,7 @@ MSG = dict(busy_open="Wait for the current save or build to finish, then open th
            not_project="{name} is not a scan project (it has no data folder).",
            import_running="A transfer is running. Stop it or let it finish before leaving Import.",
            already_open="{name} is already open.")
-SCAN_KEYS = (("Space", "key_space"), ("N", "key_new"), ("Up", lambda p: p.key_step_side(-1)), ("Down", lambda p: p.key_step_side(1)),
+SCAN_KEYS = (("Space", "key_space"), ("Shift+Space", "key_timed"), ("N", "key_new"), ("Up", lambda p: p.key_step_side(-1)), ("Down", lambda p: p.key_step_side(1)),
              ("Del", "ask_delete"), ("H", "key_home"), ("R", "key_auto_range"), ("G", "key_auto_gain"), ("L", "key_led"),
              ("[", "key_gain_down"), ("]", "key_gain_up"), ("V", "key_view_color"), ("I", "key_ir_camera"))
 
@@ -106,7 +106,7 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.scan); self.stack.addWidget(self.build_slot); self.stack.addWidget(self.edit)
         self.placeholders = [PlaceholderPage(s) for s in STEPS[3:]]
         for p in self.placeholders: self.stack.addWidget(p)
-        self.workspace = WorkspaceHome(self.projects_dir)
+        self.workspace = WorkspaceHome(self.projects_dir); self.workspace.open_list_at_start = True
         cards = (self.build.vp.card, self.scan.build_card)      # one build, two cards (Build page, Scan step): minimized together, into the top bar's strip
         self._docked_from = cards[0]
         def docked(on, me):

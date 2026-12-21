@@ -3,7 +3,9 @@ from app2 import update_check as u
 
 
 def test_parse_and_compare():
-    assert u.parse('v2.0.4') == (2, 0, 4) and u.parse('2.0.10') == (2, 0, 10) and u.parse('2.0.4-pre') is None
+    assert u.parse('v2.0.4') == (2, 0, 4, 1, 0) and u.parse('2.0.10') == (2, 0, 10, 1, 0) and u.parse('2.0.4-pre') is None
+    assert u.compare('2.0.12-preview.2', 'v2.0.11') == 'current' and u.compare('2.0.12-preview.2', 'v2.0.12') == 'newer'
+    assert u.compare('2.0.12-preview.1', 'v2.0.12-preview.2') == 'newer'
     assert u.compare('2.0.3', 'v2.0.4') == 'newer'
     assert u.compare('2.0.9', 'v2.0.10') == 'newer'
     assert u.compare('2.0.4', 'v2.0.4') == 'current' and u.compare('2.1.0', 'v2.0.9') == 'current'

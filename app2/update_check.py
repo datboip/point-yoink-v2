@@ -10,9 +10,12 @@ PAGE = 'https://github.com/datboip/point-yoink-v2/releases/latest'
 
 
 def parse(text):
-    """'v2.0.4' or '2.0.4' as (2, 0, 4); None when it is not a plain release number."""
-    m = re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)', str(text).strip())
-    return tuple(int(x) for x in m.groups()) if m else None
+    """'v2.0.4' or '2.0.4' as (2, 0, 4, 1, 0); a preview '2.0.12-preview.2' as (2, 0, 12, 0, 2), so it sorts before the
+    2.0.12 release and after 2.0.11. None for anything else (a preview build said "Could not reach GitHub" before)."""
+    m = re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?', str(text).strip())
+    if not m: return None
+    a, b, c, pre = m.groups()
+    return (int(a), int(b), int(c), 0 if pre else 1, int(pre or 0))
 
 
 def latest(fetch=None):

@@ -35,7 +35,8 @@ class FusedTsdf(Method):
             backend.on_line(ln)
             j = _stage_json(ln, "integrate")
             if j:
-                ctx.progress(j.get("done", 0), j.get("total", 1), "frame %d of %d" % (j.get("done", 0), j.get("total", 1)))
+                # the frames are the first 90% of the step: what comes after them (the surface) must still move the countdown
+                ctx.progress(int(90 * j.get("done", 0) / max(1, j.get("total", 1))), 100, "frame %d of %d" % (j.get("done", 0), j.get("total", 1)))
                 ctx.legacy("frames", step="all", **j)
                 # the window's text box stayed empty for the whole step (user 2026-12-08: "still wish it would show something
                 # in the text like steps"): a line every 100 frames, and the phases before and after the frames below
@@ -46,7 +47,7 @@ class FusedTsdf(Method):
                 ctx.line(text)
                 if not seen_frames[0]: ctx.progress(0, 1, text)
             if _stage_json(ln, "integrate"): seen_frames[0] = True
-            if _stage_json(ln, "extract") is not None: ctx.line("Pulling the surface out of the grid")
+            if _stage_json(ln, "extract") is not None: ctx.line("Pulling the surface out of the grid"); ctx.progress(95, 100, "Pulling the surface out of the grid")
             j = _stage_json(ln, "done")
             if j: done.update(j)
         ctx.call(args, mem_gb=ctx.fuse_cap, gpu=True, on_line=on_line)

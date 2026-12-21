@@ -37,7 +37,7 @@ def test_scan_distance_dispatch_and_saved_state_do_not_change_frame_policy(app,t
         p.controls.scan_mode.setCurrentIndex(0)
         assert calls==['near']
         s.picked_has_frames=True;p.on_state(s)
-        assert not p.controls.scan_mode.isEnabled()
+        assert p.controls.scan_mode.isEnabled() and 'new side' in p.controls.scan_mode.toolTip()   # changing it starts a new side
     finally:p.close()
 
 
@@ -90,7 +90,7 @@ def test_wifi_row_reads_incoming_six_sides_and_received_bytes(app, tmp_path):
         it = p.files.topLevelItem(0); row = it.data(0, Qt.UserRole+1)
         assert row['path'] == str(project)
         assert it.text(2) == '6'
-        assert 'received' in it.text(3) and 'received' in it.text(5)
+        assert it.text(5) == '3 B' and it.text(10) == 'Receiving...'
         assert row['models'] == row['full'] == 3
         assert it.data(3,Qt.ItemDataRole.CheckStateRole) is None
         assert p.files.isColumnHidden(4) and p.files.isColumnHidden(6)
@@ -186,7 +186,7 @@ def test_wifi_empty_side_folder_count_and_malformed_index(app,tmp_path):
         p.worker_event(dict(event='received_file',stage=str(stage),name='ProjectSaved',scan=None,
                             relpath='ProjectSaved/ProjectSaved.revo',file_bytes=8))
         it=p.files.topLevelItem(0)
-        assert it.text(2)=='0' and 'received' in it.text(5)
+        assert it.text(2)=='0' and it.text(5)=='8 B' and it.text(10)=='Receiving...'
     finally:p.close()
 
 
@@ -264,3 +264,107 @@ def test_side_card_tag_names_the_bed_and_fits_its_words(app):
             assert c.base.text() == want
             assert c.base.minimumWidth() >= QFontMetrics(ui_font(11)).horizontalAdvance(want) + 18
     finally: c.close()
+
+
+def test_wifi_receiver_stays_on_and_shows_each_received_project(app, tmp_path, monkeypatch):
+    """Over Wi-Fi the code gives way to a Receiving card, each finished transfer lands in the library while the
+    receiver keeps listening, and nothing on the page offers to import or tick sides (user 2026-12-13)."""
+    from app2.qt import device_projects as M
+    monkeypatch.setattr(M, 'adopt_project', lambda p: dict(issues=[]))
+    lib = tmp_path/'library'; p = M.DeviceProjects(str(lib)); p.resize(1650, 700); p.show()
+    p.transport.setCurrentIndex(1); p.mode = 'wifi'; p.proc = object(); p._t0 = time.monotonic()
+    def share(tag, name):
+        stage = lib/'.wifi-incoming'/tag; f = stage/name/'data'/'side1'/'preview.png'; f.parent.mkdir(parents=True); f.write_bytes(b'png')
+        p.worker_event(dict(event='listening', code='8697', ip='192.168.2.82', stage=str(stage))); app.processEvents()
+        assert '8697' in p.code.text() and p.code_box.isVisible()
+        p.worker_event(dict(event='connected'))
+        p.worker_event(dict(event='received_file', stage=str(stage), name=name, scan='side1', relpath=name+'/data/side1/preview.png', file_bytes=3))
+        app.processEvents()
+        assert '8697' not in p.code.text() and 'Receiving' in p.code.text() and p.way_b[1].state.text().startswith('Receiving')
+        assert p._preview_for == name and p.selection.text().startswith(name + ' arriving')     # the one project opens while it comes in
+        p.worker_event(dict(event='done', stage=str(stage), projects=[name], incomplete=[]))
+    try:
+        share('a', 'ProjectOne'); share('b', 'ProjectTwo'); app.processEvents()
+        assert (lib/'ProjectOne'/'data').is_dir() and (lib/'ProjectTwo'/'data').is_dir()
+        rows = [p.files.topLevelItem(i) for i in range(p.files.topLevelItemCount())]
+        assert [r.data(0, Qt.UserRole) for r in rows] == ['ProjectTwo'] and not p.files.rootIsDecorated()   # one project, open, no arrow
+        assert all(r.text(10).startswith('Received ') for r in rows)
+        assert p._preview_for == 'ProjectTwo' and p.selection.text() == '2 received · before this one: ProjectOne'
+        assert p.files.columnWidth(10) >= p.files.fontMetrics().horizontalAdvance(rows[0].text(10)) + 30 and 'RECEIVED' in p.list_title.text()
+        assert not p.copy_b.isVisible() and not p.all_b.isVisible() and 'still on' in p.status.text()
+        p._show_previews('ProjectTwo', [('side1', b'', 'side1')])
+        assert not [c for c in p.files.findChildren(M.QCheckBox) if c.text() == 'Import this side']
+    finally: p.proc = None; p.close()
+
+
+def test_wifi_preview_does_not_flash_while_frames_arrive(app, tmp_path):
+    """Frames coming in must not reload the open pictures over and over (user 2026-12-15: "keeps flashing")."""
+    from app2.qt import device_projects as M
+    lib = tmp_path/'library'; p = M.DeviceProjects(str(lib)); p.resize(1650, 700); p.show()
+    p.transport.setCurrentIndex(1); p.mode = 'wifi'; p.proc = object()
+    stage = lib/'.wifi-incoming'/'a'; side = stage/'ProjectOne'/'data'/'side1'; side.mkdir(parents=True); (side/'preview.png').write_bytes(b'png')
+    loads = []; real = p._load_previews; p._load_previews = lambda *a, **k: (loads.append(k.get('quiet')), real(*a, **k))
+    try:
+        send = lambda rel: p.worker_event(dict(event='received_file', stage=str(stage), name='ProjectOne', scan='side1', relpath='ProjectOne/data/side1/'+rel, file_bytes=3))
+        send('preview.png'); app.processEvents(); p._received_preview_at = 0
+        for k in range(5): send('cache/frame_%03d.dph' % k); p._received_preview_at = 0
+        assert loads == [None]                                              # opened once, frames alone do not reload it
+        (stage/'ProjectOne'/'data'/'side2').mkdir(); send('../side2/preview.png'); assert loads[-1] is True   # a new side refreshes, quietly
+        shots = [('side1', b'png', 'x')]; p._preview_for = 'ProjectOne'; p._show_previews('ProjectOne', shots); box = p.files.itemWidget(p.files.topLevelItem(0).child(0), 0)
+        p._show_previews('ProjectOne', shots); assert p.files.itemWidget(p.files.topLevelItem(0).child(0), 0) is box   # same pictures: no rebuild
+    finally: p.proc = None; p.close()
+
+
+def test_usb_and_wifi_keep_the_list_the_same_size(app, tmp_path):
+    """Switching USB and Wi-Fi must not grow or shrink the list (user 2026-12-14: hiding Import changed the bottom row)."""
+    from app2.qt import theme
+    from app2.qt.device_projects import DeviceProjects
+    theme.install(app); p = DeviceProjects(str(tmp_path/'lib')); p.resize(1650, 900); p.show()
+    try:
+        geo = lambda: (app.processEvents(), p.files.geometry().height(), p.files.mapTo(p, p.files.rect().topLeft()).y())[1:]
+        usb = geo(); p.transport.setCurrentIndex(1); wifi = geo()
+        assert usb == wifi and 'send from the scanner' in p.selection.text()
+    finally: p.close()
+
+
+def test_back_to_usb_gives_the_models_column_its_room(app, tmp_path):
+    from app2.qt.device_projects import DeviceProjects
+    p = DeviceProjects(str(tmp_path/'lib')); p.resize(1650, 900); p.show()
+    try:
+        p.transport.setCurrentIndex(1); app.processEvents(); p.files.setColumnWidth(3, 30)   # however it got squeezed
+        p.transport.setCurrentIndex(0); app.processEvents()
+        assert p.files.columnWidth(3) >= p.files.header().fontMetrics().horizontalAdvance('Models') + 40
+    finally: p.close()
+
+
+def test_wifi_fills_a_models_only_copy_and_says_so(app, tmp_path, monkeypatch):
+    from app2.qt import device_projects as M
+    from app2.transfer.projects import MODELS_ONLY_MARK
+    from scanner.adopt_device_scan import is_models_only
+    monkeypatch.setattr(M, 'adopt_project', lambda p: dict(issues=[]))
+    lib = tmp_path/'library'; name = 'ProjectFill'
+    mine = lib/name; (mine/'data'/'side1').mkdir(parents=True); (mine/'data'/'side1'/'fuse_mesh.ply').write_bytes(b'mesh')
+    (mine/MODELS_ONLY_MARK).write_text('models only\n')
+    stage = lib/'.wifi-incoming'/'s'; cache = stage/name/'data'/'side1'/'cache'; cache.mkdir(parents=True)
+    (cache/'frame_000_0000.dph').write_bytes(b'raw'); (stage/name/'data'/'side1'/'fuse_mesh.ply').write_bytes(b'mesh')
+    for root in (mine, stage/name): (root/(name+'.revo')).write_text(json.dumps(dict(guid='same-scan', nodes=[dict(type=2, guid='side1')], model_mesh_count=1)))
+    p = M.DeviceProjects(str(lib)); p._t0 = time.monotonic()
+    try:
+        p._place_received(str(stage))
+        assert (mine/'data'/'side1'/'cache'/'frame_000_0000.dph').exists() and not (mine/MODELS_ONLY_MARK).exists()
+        assert not is_models_only(mine) and not (lib/(name+' (1)')).exists()
+        assert 'added to the models-only copy' in p.status.text()
+    finally: p.close()
+
+
+def test_show_in_your_projects_works_while_the_receiver_is_on(app, tmp_path):
+    from app2.qt.device_projects import DeviceProjects
+    p = DeviceProjects(str(tmp_path/'lib')); left = []
+    class Proc:
+        def terminate(self): p.dismiss_when_done = p.dismiss_when_done; p.proc = None; left.append('stopped')
+        def kill(self): pass
+    try:
+        p.transport.setCurrentIndex(1); p.mode = 'wifi'; p.proc = Proc(); p._buttons()
+        assert p.close_b.isEnabled()
+        p.dismiss(); assert left == ['stopped'] and p.dismiss_when_done
+    finally: p.proc = None; p.close()

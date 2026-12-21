@@ -1380,7 +1380,9 @@ class Engine:
             if os.path.exists(os.path.join(d, "preview.png")) and o.meta.get("post"): continue
             st = g.by_id[i]
             targets.append({"dir": d, "kind": o.kind, "files": o.files, "node": i, "label": "%s %s" % (i, st.method.name if st.method else ""),
-                            "sides_json": outs["lineup.adjust"].files["sides"] if i == "lineup.adjust" else None, "views": 6 if i == "lineup.adjust" else 1})
+                            "sides_json": outs["lineup.adjust"].files["sides"] if i == "lineup.adjust" else None, "views": 6 if i == "lineup.adjust" else 1,
+                            # the combine itself, before any edit: thin walls lost in it show as sides' surface it lacks
+                            "missing_from": outs["lineup.adjust"].files.get("sides") if i == "fused" and "lineup.adjust" in outs else None})
         if not targets: return
         r = self.job("preview:post_job", {"targets": targets, "project": self.p.root}, mem_gb=3)
         for t in targets:

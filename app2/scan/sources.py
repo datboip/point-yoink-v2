@@ -9,12 +9,18 @@ v4l2-ctl commands, the gain control, the fill LED) raises instead of running. Te
 swapped for a stand-in streamer (argv arguments), which is how LiveSource is tested without a scanner.
 A MIRACO setting (gain, fill LED) or stream command never goes to a camera that belongs to another scanner: the RANGE
 shows up at the same /dev/video0 and takes its settings differently."""
-import glob, json, os, queue, subprocess, sys, threading, time
+import glob, json, os, queue, shutil, subprocess, sys, threading, time
 import numpy as np
 from app2 import REPO
 from app2.scan import fmt
 from app2.scan import profiles
 from app2.scan import timing
+
+# the live view streams through v4l2-ctl (the v4l-utils package); without it no frame can come
+MISSING_V4L2 = "The program that reads the scanner's cameras is missing. Install it with: sudo apt install v4l-utils"
+COLOR_NO_ROOM = ("The color camera could not start: this USB port has no room left for it. Plug the scanner into another USB "
+                 "port, straight into the PC (not a hub), away from other USB devices such as drives. It reconnects by itself.")
+COLOR_STOPPED = "The color camera stopped. Unplug the scanner and plug it in again; it reconnects by itself."
 
 MIRACO, RANGE = profiles.MIRACO, profiles.RANGE     # nodes, formats and sizes come from the scanner profiles (profiles.py)
 W, H = MIRACO.size                  # 800x600, the MIRACO's depth picture (replays are checked against it too)
@@ -274,13 +280,28 @@ class LiveSource(FrameSource):
             self.device.stream_arrived()
             self.sink(self.split(bytes(fr), self.last_t, self.seq))
 
+    def _drain_err(self, p, tail):         # v4l2-ctl writes progress to stderr: read it all, keep the end for the reason
+        try:
+            for line in iter(lambda: p.stderr.read(4096), b""): tail[:] = (bytes(tail) + line)[-2048:]
+        except (OSError, ValueError): pass
+
+    def _color_ended(self, p, gen, tail):
+        """The color stream ended on its own while depth may go on: say why, so the view is not just left empty."""
+        if not self.running or self.gen != gen: return
+        try: p.wait(timeout=2)
+        except subprocess.TimeoutExpired: return
+        text = bytes(tail).decode("utf-8", "replace")
+        self.color_problem = COLOR_NO_ROOM if "No space left" in text else COLOR_STOPPED
+
     def _pump_rgb(self, p, gen):           # colour is only for looking at: keep the newest frame, drop the rest
-        out = p.stdout; buf = b""
+        out = p.stdout; buf = b""; tail = bytearray()
+        if getattr(p, "stderr", None) is not None:
+            threading.Thread(target=self._drain_err, args=(p, tail), name="colour-err", daemon=True).start()
         while self.running and self.gen == gen:
             # A pipe read(size) waits for the whole block, even when a complete
             # JPEG is already available. read1 consumes the available packet.
             chunk = getattr(out, 'read1', out.read)(262144)
-            if not chunk: return
+            if not chunk: self._color_ended(p, gen, tail); return
             buf += chunk
             while True:
                 a0 = buf.find(b"\xff\xd8")
@@ -289,7 +310,7 @@ class LiveSource(FrameSource):
                 if b0 < 0: buf = buf[a0:]; break
                 t_in = time.monotonic(); jpeg = buf[a0:b0 + 2]
                 timing.mark('color_in'); timing.save_color(jpeg, t_in)
-                self.color_arrived(jpeg,t_in); buf = buf[b0 + 2:]
+                self.color_arrived(jpeg,t_in); self.color_problem = ""; buf = buf[b0 + 2:]
 
     @staticmethod
     def _reap(p):                          # a v4l2-ctl stuck on a vanished device may ignore terminate
@@ -318,8 +339,11 @@ class LiveSource(FrameSource):
         if self.default_argv: self._find_cameras()
         self.device.stream_lost()
         self._stop_streams(wait=True); self.gen += 1; gen = self.gen
+        if self.depth_argv and self.depth_argv[0] == "v4l2-ctl" and shutil.which("v4l2-ctl") is None:
+            self.missing = MISSING_V4L2; self.dead = True; return           # nothing to stream with: say so, not "no frames"
+        self.missing = ""; self.color_problem = ""
         self.proc = subprocess.Popen(self.depth_argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
-        self.rgb = subprocess.Popen(self.colour_argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0) if self.colour_argv else None
+        self.rgb = subprocess.Popen(self.colour_argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0) if self.colour_argv else None
         self.last_t = time.monotonic(); self.dead = False; self.device.forget_gain()
         self.pumps = [threading.Thread(target=self._pump, args=(self.proc, gen), name="depth-pump", daemon=True)]
         if self.rgb is not None: self.pumps.append(threading.Thread(target=self._pump_rgb, args=(self.rgb, gen), name="colour-pump", daemon=True))

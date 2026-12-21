@@ -94,7 +94,11 @@ def test_session_mode_changes_and_geometry_are_real_backend_calls(tmp_path,monke
     s._set_scan_mode('far');assert s.scan_mode=='far' and s.far>350
     assert s.picked.scan_profile['sensor_mode_verified'] is False and events[-1][2]=='far'
     s._set_scan_mode('near');assert (s.near,s.far)==(120,350)
-    s.picked.frames=1;s._set_scan_mode('far');assert s.scan_mode=='near' and 'new side' in events[-1]
+    # a side with frames keeps its camera: the change keeps it and starts a new side in the other one
+    s._emit_state=lambda **k:None;s._save=lambda sd:events.append('saved');s._no=lambda sd:2 if sd is not None else None
+    s._new_side=lambda:setattr(s,'picked',NS(frames=0,folder=str(tmp_path/'side')))
+    s.picked.frames=1;s._set_scan_mode('far')
+    assert s.scan_mode=='far' and 'saved' in events and 'starts in Distance scan' in events[-1] and s.picked.frames==0
 
 
 def test_far_host_routes_seed_before_icp_while_near_is_unchanged():

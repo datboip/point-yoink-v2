@@ -73,12 +73,12 @@ class ViewModes(QWidget):
               'scan_guide_handheld':'Handheld: you will scan the rest by hand. You move the scanner around the part, so the suggested spots are places to hold it.'}
         for b,(_t,key) in zip(self.left_kind.buttons,self.left_kind.items):b.setToolTip(TIPS[key])
         self.left_kind.setToolTip('How you will scan what is left. Turntable: the scanner stays put and the part turns. Handheld: you move the scanner around the part.')
-        self.more=QToolButton(panel.area);self.more.setText('View ▾');self.more.setToolTip('Projection, marked pieces, and Home view settings');self.more.setFocusPolicy(Qt.FocusPolicy.StrongFocus)   # floats by Home view, bottom left
+        self.more=QToolButton(panel.area);self.more.setText('View ▾');self.more.setToolTip('Projection, what will be removed, and Home view settings');self.more.setFocusPolicy(Qt.FocusPolicy.StrongFocus)   # floats by Home view, bottom left
         self.popup=QFrame(self,Qt.WindowType.Popup);self.popup.setStyleSheet('QFrame {background:#20262e;color:#e7edf5;border:1px solid #46515e;}')
         form=QVBoxLayout(self.popup)
         self.projection=Choices();self.projection.addItem('Perspective','perspective');self.projection.addItem('Orthographic','orthographic');form.addWidget(self.projection)
         self.projection.activated.connect(lambda i:panel.set_projection_mode(self.projection.itemData(i)))
-        self.marked=QCheckBox('Show marked pieces only');form.addWidget(self.marked)
+        self.marked=QCheckBox('Show only what will be removed');form.addWidget(self.marked)
         self.marked.toggled.connect(lambda on:panel.gl and panel.main.view.set_marked_only(on))
         self.home_set=QPushButton('Set this view as Home view');self.home_reset=QPushButton('Reset Home view')
         self.home_set.clicked.connect(panel.home_set_clicked);self.home_reset.clicked.connect(panel.home_reset_clicked)

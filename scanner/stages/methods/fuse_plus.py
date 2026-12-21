@@ -74,7 +74,8 @@ class FusedPlus(Method):
             backend.on_line(ln)
             j = _stage_json(ln, "integrate")
             if j:
-                ctx.progress(j.get("done", 0), j.get("total", 1), "frame %d of %d" % (j.get("done", 0), j.get("total", 1)))
+                # the frames are the first 90% of the step: what comes after them (the surface) must still move the countdown
+                ctx.progress(int(90 * j.get("done", 0) / max(1, j.get("total", 1))), 100, "frame %d of %d" % (j.get("done", 0), j.get("total", 1)))
                 ctx.legacy("frames", step="all", **j)
             j = _stage_json(ln, "phase")                       # after the frames: the grid read-back, smoothing, marching cubes, sorting
             if j:
