@@ -685,7 +685,7 @@ class BuildViewPanel(QWidget):
                     action.setData('projection:' + mode); action.setCheckable(True)
                     action.triggered.connect(lambda _=False, value=mode: self.set_projection_mode(value))
                 self.colour_menu.addSeparator()
-                self._marked_action = self.colour_menu.addAction('Show marked pieces only')
+                self._marked_action = self.colour_menu.addAction('Show only what will be removed')
                 self._marked_action.setData('marked-only'); self._marked_action.setCheckable(True)
                 self._marked_action.triggered.connect(self.main.view.set_marked_only)
                 self.colour_menu.addSeparator()

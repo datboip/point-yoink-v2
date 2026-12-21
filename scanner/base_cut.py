@@ -35,3 +35,16 @@ def removed(points, plane):
     over = distance <= margin
     threshold = float(plane.get('outside_below_mm', 0))
     return bad & (over | ((height < -threshold) if threshold > 0 else False))
+
+
+def grow_to_rim(plane, support):
+    """Widen a round bed cut out to the turntable's measured rim. The bed's dots sit inside the turntable's edge, so a
+    cut out to the dots left the rim (and, on a wide Far view, the stand and desk under it) in every side: rings in a
+    Classic build (2026-12-19, MIRACO Far: dots 244 mm, rim 250 mm). Only a verified, round rim wider than a round
+    outline counts. Changes plane in place; returns the new radius, or None when nothing changed."""
+    if not support.get('verified') or not (support.get('rim_model') or {}).get('round'): return None
+    rim = float(support.get('radius_mm') or 0); now = float(plane.get('radius_mm') or 0)
+    if (plane.get('outline') or {}).get('shape', 'circle') != 'circle' or not 0 < now < rim: return None
+    grown = round(rim + float(support.get('band_mm') or 1.5), 2); plane['radius_mm'] = grown
+    if plane.get('outline'): plane['outline'] = dict(plane['outline'], radius=grown)
+    return grown

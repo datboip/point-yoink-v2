@@ -49,7 +49,8 @@ class ProjectPicker(QFrame):
         v = QVBoxLayout(self.sheet); v.setContentsMargins(20,20,20,20); v.setSpacing(12)
         title = QLabel('Open project'); title.setStyleSheet('font-size:20px;font-weight:600;'); title.setFixedHeight(30); v.addWidget(title)
         folder = QHBoxLayout(); self.folder = QLineEdit(str(root)); self.folder.setFixedHeight(36)
-        refresh = button('Load folder', 'act'); refresh.setFixedSize(116,36); folder.addWidget(self.folder,1); folder.addWidget(refresh); v.addLayout(folder)
+        self.folder.setToolTip('Your workspace: the folder that holds all your projects'); self.folder.setPlaceholderText('Workspace folder')
+        refresh = button('Open workspace', 'act'); refresh.setFixedSize(140,36); folder.addWidget(self.folder,1); folder.addWidget(refresh); v.addLayout(folder)
         refresh.clicked.connect(self.refresh); self.folder.returnPressed.connect(self.refresh)
         filters = QHBoxLayout(); self.search = QLineEdit(); self.search.setPlaceholderText('Search projects'); self.search.setFixedHeight(36)
         self.sort = QComboBox(); self.sort.addItems(['Newest first','Name']); self.sort.setFixedSize(150,36)
@@ -116,7 +117,7 @@ class ProjectPicker(QFrame):
             self.request_preview(row)
         unnamed = sum(r['unnamed'] for r in rows)
         note = (' · Name your scans to find them later' if unnamed else '')
-        self.status.setText(str(len(rows))+' projects'+note if rows else ('No matches.' if self.rows else 'No scan projects in this folder.'))
+        self.status.setText(str(len(rows))+' projects'+note if rows else ('No matches.' if self.rows else 'No projects in this workspace yet. Start a new scan, or type the folder your projects are in and press Open workspace.'))
 
     def edit_name(self, path):
         slot,name,label,rename,row = self.editors[path]

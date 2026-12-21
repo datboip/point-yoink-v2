@@ -961,6 +961,12 @@ class DeviceProjects(QFrame):
         if text: self.names[name] = text
         else: self.names.pop(name, None)
         save_names(self.names); self._relabel(item)
+        if text:                                   # already received: its library copy takes the name too, not only the next import
+            from app2.transfer.projects import library_folder
+            path = library_folder(self.library, name)
+            if path.is_dir() and not path.is_symlink():
+                try: rename_project(str(path), text); self.imported.emit(str(path))
+                except (OSError, ValueError): pass
 
     def _pick_side(self, name, side, on):
         got = self._side_picks.setdefault(name, set())

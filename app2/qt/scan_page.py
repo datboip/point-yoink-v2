@@ -244,6 +244,11 @@ class ScanPage(QWidget):
         self.status.log_btn.clicked.connect(self.toggle_log)
         self._range_timer = QTimer(self); self._range_timer.setSingleShot(True); self._range_timer.setInterval(60)
         self._range_timer.timeout.connect(self._send_range)
+        self._countdown = QTimer(self); self._countdown.setInterval(1000); self._countdown.timeout.connect(self._count_tick); self._count_left = 0
+        self.count_label = QLabel("", self); self.count_label.setAlignment(Qt.AlignmentFlag.AlignCenter); self.count_label.hide()
+        self.count_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.count_label.setStyleSheet("QLabel {color:#ffffff; background:#10141a; border:2px solid #5b9df0; border-radius:24px;}")
+        self.go.timed.connect(self.start_after)
         self._clock = QTimer(self); self._clock.setInterval(1000); self._clock.timeout.connect(self.sides.buildbox.tick); self._clock.timeout.connect(self._show_build_card); self._clock.start()
 
     def _cmd(self, name, *a):
@@ -337,8 +342,8 @@ class ScanPage(QWidget):
         mode.setEnabled(not (s.recording or s.busy or s.building or s.learning))
         distance = self.controls.scan_mode
         distance.blockSignals(True); distance.setCurrentIndex(max(0, distance.findData(getattr(s, "scan_mode", "near")))); distance.blockSignals(False)
-        distance.setEnabled(mode.isEnabled() and not getattr(s, "picked_has_frames", False))
-        distance.setToolTip("Start a new side before changing the object setting." if getattr(s, "picked_has_frames", False) else
+        distance.setEnabled(mode.isEnabled())
+        distance.setToolTip("This side keeps its camera: changing it starts a new side." if getattr(s, "picked_has_frames", False) else
                             "Each object choice needs its matching calibration. The camera check compares the stream.")
         source=getattr(s,'calibration_source',None) or {}
         c=self.controls
@@ -464,7 +469,9 @@ class ScanPage(QWidget):
         if s is None or b is None: return
         text, kind, enabled = b["go"]
         waiting = b.get("go_action")!="switch_camera_match" and enabled and not s.recording and s.source_kind != "replay" and (not self.streamed or s.cam == "gone")
+        if getattr(self, "_count_left", 0): self.go.timer_b.hide(); return      # the countdown owns the button until it ends
         self.go.set_action(text, kind, enabled and not waiting)
+        self.go.timer_b.setVisible(bool(enabled and not waiting and self._timed_ok()))
         self.go.setToolTip((self.NO_SCANNER_TIP if waiting else b.get("hint",""))+'\nShortcut: Space')
 
     def _color_tile(self, v, kind, prefs, sample=True):
@@ -802,7 +809,47 @@ class ScanPage(QWidget):
         if self.btns and self.btns["go"][2]:
             if self.btns.get('go_action')=='open_camera_setup':                # the steps and Choose calibration files
                 c=self.controls;c.calibration_setup.setChecked(True);c.calibration_tools.show();c.calibration_tools.raise_();c.calibration_tools.activateWindow();return
+            if self._countdown.isActive(): self._count_stop(); return             # pressed again: cancel, nothing starts
             self._cmd(self.btns.get('go_action','toggle_scan'))
+
+    def _timed_ok(self):
+        return (self.btns is not None and self.btns["go"][2] and self.btns.get('go_action','toggle_scan') == 'toggle_scan'
+                and self.state is not None and not self.state.recording and not self.state.learning)
+
+    def key_timed(self):
+        """Shift+Space: a countdown with the last time picked from the arrow; pressed again during one, it cancels."""
+        if self._countdown.isActive(): self._count_stop(); return
+        from app2 import general_prefs
+        self.start_after(general_prefs.get("start_timer"), remember=False)
+
+    def start_after(self, secs, remember=True):
+        """Picked from the Start button's arrow: count down, then start the side (Start or Space cancels)."""
+        if not self._timed_ok() or secs <= 0: return
+        if remember:
+            from app2 import general_prefs
+            try: general_prefs.save(start_timer=int(secs))
+            except OSError: pass
+        self._count_left = int(secs); self._countdown.start(); self._count_show()
+
+    def _count_show(self):
+        """The big number over the model, and the button saying what a press does now."""
+        n = self._count_left; self.count_label.setTextFormat(Qt.TextFormat.RichText)
+        self.count_label.setText('<div style="font-size:96px; font-weight:700;">%d</div><div style="font-size:15px; color:#c9d2dc;">Start or Space cancels</div>' % n)
+        m = self.model.geometry(); w, h = 240, 220
+        self.count_label.setGeometry(m.x() + (m.width() - w) // 2, m.y() + (m.height() - h) // 2, w, h)
+        self.count_label.show(); self.count_label.raise_()
+        self.go.set_action("Starting in %d s" % n, "pause", True); self.go.timer_b.hide()
+
+    def _count_tick(self):
+        self._count_left -= 1
+        if self._count_left > 0:
+            if self._count_left <= 3: QApplication.beep()
+            self._count_show(); return
+        self._count_stop()
+        if self.state is not None and not self.state.recording and self.btns and self.btns["go"][2]: self._cmd('toggle_scan')
+
+    def _count_stop(self):
+        self._countdown.stop(); self._count_left = 0; self.count_label.hide(); self._apply_go()
 
 
     def key_back(self, n):
@@ -978,6 +1025,10 @@ class ScanPage(QWidget):
         bar.setGeometry(m.x()+GAP,m.bottom()-h-GAP,m.width()-2*GAP,h);bar.show();bar.raise_()
         toast=getattr(self.window(),'toast',None)
         if toast is not None and toast.isVisible():toast.place()   # a toast shown before the bar must move above it
+
+    def hideEvent(self, e):
+        if self._countdown.isActive(): self._count_stop()            # leaving the Scan page never starts a side behind your back
+        super().hideEvent(e)
 
     def resizeEvent(self, e):
         super().resizeEvent(e); self.place_banner(); self.place_rewind()

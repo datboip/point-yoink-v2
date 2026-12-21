@@ -43,3 +43,30 @@ def points_stats(d):
     out["one_side_share"] = round(float((cnt == 1).mean()), 4)
     out["weak_share"] = round(float(((cnt <= 1) | (d["NF"] < 5)).mean()), 4)
     return out
+
+
+MISS_MM = 2.5           # a side's surface this far from the model is not in it (clean builds: under 1.3 cm2 in one patch)
+
+
+def side_missing(V, sides, gap_mm=MISS_MM):
+    """What each side scanned that the combined model lacks: [{id, pct, cm2, patch_cm2}], one per side. sides: [(id, V placed,
+    F)] (preview.placed_sides). A thin wall seen from both faces can cancel out when the sides are combined (2026-12-02:
+    the center web of a three-arm bracket; a thin tray's inside, 2026-11-28); a missing patch is then one big piece."""
+    from scipy.spatial import cKDTree
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    if not len(V): return []
+    tree = cKDTree(V); out = []
+    for sid, SV, SF in sides:
+        if not len(SF): continue
+        dist, _ = tree.query(SV, workers=4, distance_upper_bound=gap_mm * 2)
+        fm = (dist > gap_mm)[SF].all(1)
+        a = 0.5 * np.linalg.norm(np.cross(SV[SF[:, 1]] - SV[SF[:, 0]], SV[SF[:, 2]] - SV[SF[:, 0]]), axis=1)
+        mf = SF[fm]; patch = 0.0
+        if len(mf):
+            n = len(SV); A = coo_matrix((np.ones(len(mf) * 2), (np.r_[mf[:, 0], mf[:, 1]], np.r_[mf[:, 1], mf[:, 2]])), shape=(n, n))
+            _, lab = connected_components(A, directed=False); patch = float(np.bincount(lab[mf[:, 0]], weights=a[fm]).max())
+        tot = float(a.sum()) or 1.0
+        out.append({"id": str(sid), "pct": round(100 * float(a[fm].sum()) / tot, 1), "cm2": round(float(a[fm].sum()) / 100, 1),
+                    "patch_cm2": round(patch / 100, 1)})
+    return out

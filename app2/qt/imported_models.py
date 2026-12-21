@@ -96,7 +96,7 @@ class ImportedModelsPage(QWidget):
         left = QFrame(); left.setProperty("role", "panel"); left.setFixedWidth(248); self.left = left
         lv = QVBoxLayout(left); lv.setContentsMargins(12, 12, 12, 12); lv.setSpacing(8)
         self.title = QLabel(""); self.title.setFont(ui_font(16, QFont.Weight.DemiBold)); self.title.setWordWrap(True); lv.addWidget(self.title)
-        self.note = QLabel(""); self.note.setWordWrap(True); self.note.setProperty("role", "hint"); lv.addWidget(self.note)
+        self.note = QLabel(""); self.note.setWordWrap(True); lv.addWidget(self.note)          # plain text color: the gray hint color was hard to read here (2.0.12)
         self.facts = QLabel(""); self.facts.setWordWrap(True); lv.addWidget(self.facts)
         self.why = QLabel(""); self.why.setWordWrap(True); self.why.setProperty("role", "hint"); lv.addWidget(self.why)
         self.sides_head = QLabel(""); self.sides_head.setFont(ui_font(13, QFont.Weight.DemiBold)); lv.addWidget(self.sides_head)

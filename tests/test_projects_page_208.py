@@ -189,7 +189,8 @@ def test_close_project_in_the_shell_leaves_nothing_open_so_it_can_be_deleted(tmp
     win = MainWindow(make, gl=False, projects_dir=str(tmp_path)); win.show()
     try:
         assert pump(lambda: win.state is not None)
-        win.show_workspace(); home = win.workspace; home.projects_dropdown.click(); app.processEvents()
+        win.show_workspace(); home = win.workspace; app.processEvents()
+        if not home.projects_popover.isVisible(): home.projects_dropdown.click(); app.processEvents()   # it opens by itself at start now
         card = _frames(home, 'WorkspaceProjectCard')[0]
         assert 'Open now' in _texts(card)
         _named(card, 'WorkspaceProjectClose')[0].click()

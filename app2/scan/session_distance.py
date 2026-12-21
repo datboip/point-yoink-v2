@@ -47,6 +47,9 @@ class DistanceSession:
         future.add_done_callback(lambda f:self._post(self._distance_ready,sd,payload,f))
     def _distance_ready(self,sd,payload,future):
         self._distance_jobs.pop(sd,None);pending=self._distance_pending.get(sd)
+        import os
+        if sd not in getattr(getattr(self,'project',None),'sides',[sd]) or not os.path.isdir(sd.folder):
+            self._distance_pending.pop(sd,None);return                # the side was deleted while this ran: nothing to color
         try:levels=future.result()
         except Exception as error:self._log('Capture distance evidence: '+str(error));return
         if self._stop or getattr(self,'_distance_closing',False):return

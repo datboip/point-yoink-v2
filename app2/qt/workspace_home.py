@@ -251,7 +251,7 @@ class WorkspaceHome(QWidget):
         self.continue_b = QPushButton("Go to Build"); self.continue_b.setObjectName("WorkspacePrimary"); self.continue_b.setFixedHeight(50)
         self.continue_b.setVisible(False); actions.addWidget(self.continue_b)
         self.new = QPushButton("New scan"); self.new.setObjectName("WorkspacePrimary"); self.new.setFixedHeight(50)
-        self.open = QPushButton("Open project"); self.open.setObjectName("WorkspaceSecondary"); self.open.setFixedHeight(50)
+        self.open = QPushButton("Your projects"); self.open.setObjectName("WorkspaceSecondary"); self.open.setFixedHeight(50)
         actions.addWidget(self.new); actions.addWidget(self.open); sv.addLayout(actions)
         note = QLabel("Build and edit become available after you capture or open a scan.")
         note.setWordWrap(True); note.setProperty("role", "hint"); sv.addWidget(note); self.start_note = note
@@ -296,14 +296,25 @@ class WorkspaceHome(QWidget):
         self._deleted.connect(self._on_deleted); self._deleting = set()
         # One row, not three full-width buttons stacked (2026-12-03: "those 3 buttons on the bottom are huge af maybe can make
         # them like 2 lines or even 1"). Short words on the buttons, the whole sentence in each tip.
-        browse = QPushButton('Open folder…'); browse.setToolTip('Open a project from any folder on this computer'); browse.clicked.connect(self.browse_project_folder)
+        browse = QPushButton('Browse…'); browse.setToolTip('Open one project from any folder on this computer (it does not change your workspace)'); browse.clicked.connect(self.browse_project_folder)
         import_b = QPushButton('Import from scanner…'); import_b.setToolTip('Copy scans off the scanner'); import_b.clicked.connect(lambda: self._popover_action(self.import_requested))
-        folder = QPushButton('Save folder'); folder.setToolTip('Show the folder your projects are saved in'); folder.clicked.connect(lambda: self._popover_action(self.folder_requested))
+        folder = QPushButton('Show workspace'); folder.setToolTip('Show your workspace: the folder your projects are saved in'); folder.clicked.connect(lambda: self._popover_action(self.folder_requested))
         foot = QHBoxLayout(); foot.setContentsMargins(0, 0, 17, 0); foot.setSpacing(6)
         for b in (browse, import_b, folder): foot.addWidget(b)          # each as wide as its words need, the rest shared: the long middle one is not cut off in a narrow window
         self.project_buttons = (browse, import_b, folder); pv.addLayout(foot)
         self.projects_popover = popover; self.projects_popover.hide()
         self.set_current_step(None)
+
+    def showEvent(self, event):
+        """The first time Home shows with no project open, the project list is already open (a tester, 2026-12-18:
+        "the project list on the left probably should be expanded when the program opens")."""
+        super().showEvent(event)
+        if getattr(self, '_list_opened_once', False) or not getattr(self, 'open_list_at_start', False): return
+        self._list_opened_once = True
+        if getattr(self, '_active_project', None) or self.projects_popover.isVisible(): return
+        try: has = bool(project_rows(self.projects_dir)) if self.projects_dir else False
+        except (OSError, ValueError): has = False
+        if has: self.toggle_projects_popover()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -476,9 +487,12 @@ class WorkspaceHome(QWidget):
             # the two small lines shorten with "..." instead of holding the card wider than the list: a wide card pushed Open under the scroll bar
             folder_l = ElidedLabel(first); folder_l.setProperty('role','hint'); folder_l.setFont(ui_font(11)); cv.addWidget(folder_l)
             made = project_scanner(row['path'])
-            detail = ElidedLabel(); detail.setProperty('base', (made + ' · ' if made else '') + f'{row["sides"]} ' + ('side' if row['sides'] == 1 else 'sides') + (' · Models only' if row.get('models_only') else '') + (' · Color' if row.get('color') else '') + (' · ' + BACKUP_WORDS[row.get('backup', 'unknown')][0] if BACKUP_WORDS[row.get('backup', 'unknown')][0] else ''))
-            self._size_labels[row['path']] = detail; self._show_size(row['path'])
+            # what the scan is on one line, where it is kept and its size on the next, so neither ends in "..."
+            detail = ElidedLabel((made + ' · ' if made else '') + f'{row["sides"]} ' + ('side' if row['sides'] == 1 else 'sides') + (' · Models only' if row.get('models_only') else '') + (' · Color' if row.get('color') else ''))
             detail.setProperty('role','hint'); detail.setFont(ui_font(11)); cv.addWidget(detail)
+            kept = ElidedLabel(); kept.setProperty('base', BACKUP_WORDS[row.get('backup', 'unknown')][0] or '')
+            self._size_labels[row['path']] = kept; self._show_size(row['path'])
+            kept.setProperty('role','hint'); kept.setFont(ui_font(11)); cv.addWidget(kept)
             actions = QVBoxLayout(); actions.setSpacing(5)
             # the open project's main button says where it takes you: "Open" beside "Open now" read like two opens ("weird", 2026-12-10)
             open_b = QPushButton('Go to' if active else 'Open'); open_b.setObjectName('WorkspaceProjectOpen'); open_b.setFixedSize(76, 28)   # a set width: the words get the rest

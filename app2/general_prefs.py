@@ -13,7 +13,8 @@ settings. Each has a default here, so a missing file means the shipped behavior.
 import json, os
 from pathlib import Path
 
-DEFAULTS = dict(default_look="shaded", light_minutes=5, timelapse_watermark=True, open_last=False, update_notice=True, update_checked=0, update_seen="", import_sort=[9, False])
+DEFAULTS = dict(default_look="shaded", light_minutes=5, timelapse_watermark=True, open_last=False, update_notice=True, update_checked=0, update_seen="", import_sort=[9, False],
+                start_timer=10)          # the last countdown picked from the Start button's arrow; Shift+Space uses it
 
 
 def _path():
@@ -30,6 +31,7 @@ def load():
         if k in DEFAULTS and isinstance(v, type(DEFAULTS[k])): out[k] = v
     if out["default_look"] not in ("shaded", "scan_color"): out["default_look"] = "shaded"
     out["light_minutes"] = max(1, min(60, int(out["light_minutes"])))
+    if out["start_timer"] not in (10, 15, 20, 30, 45, 60): out["start_timer"] = 10
     return out
 
 

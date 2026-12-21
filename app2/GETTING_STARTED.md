@@ -1,6 +1,6 @@
 # Your first model
 
-The ribbon reads **Projects, Import, Scan, Build, Edit, Export**. Build, Edit and Export stay greyed out until a project is open. You can go back to any step. No scanner yet? **Import** a project scanned on the MIRACO and build it here.
+The ribbon reads **Projects, Import, Scan, Build, Edit, Export**. Build, Edit and Export stay grayed out until a project is open. You can go back to any step. No scanner yet? **Import** a project scanned on the MIRACO and build it here.
 
 The app works with the MIRACO and the RANGE. Steps that are different for the RANGE say so.
 
@@ -20,7 +20,7 @@ Another scanner, or not sure yours is seen? **Help → Test a scanner** checks w
 
 ## 2. Open or name a project
 
-**Projects** in the top bar lists your projects with a picture, side count and size. **Open** opens one. The open project is marked **Open now** and has a **Close** button. The trash icon at the card's left edge deletes a project, after asking; close the open one first. Under the list, **Open folder...** opens a project from anywhere, **Import from scanner...** copies scans off the scanner and **Save folder** shows where projects are kept.
+**Projects** in the top bar lists your projects with a picture, side count and size. **Open** opens one. The open project is marked **Open now** and has a **Close** button. The trash icon at the card's left edge deletes a project, after asking; close the open one first. Under the list, **Browse...** opens one project from any folder, **Import from scanner...** copies scans off the scanner and **Show workspace** shows the workspace, the folder your projects are kept in.
 
 **File → New scan** starts a new one. With a project open it asks whether to save it, discard it (the folder is deleted) or cancel. Name the new one in the header and press Enter. The name is for the app, the folder keeps its scan number.
 
@@ -30,12 +30,14 @@ Another scanner, or not sure yours is seen? **Help → Test a scanner** checks w
 
 1. Plug in USB and pick **PC mode** on the scanner. The RANGE has no screen: plug it in and it shows up by itself.
 2. **Learn bed.** With table dots, take the part off and let the empty table make a full turn. **Learn a new bed...** in the Bed card's list asks the bed's name and how many dots it has, so the result can say whether it found them all. The last entry, **Freehand (no bed)**, scans with no bed at all: nothing is cut and the part or the scanner can move freely.
-3. **Place the part** in the middle of the bed. Hold the scanner so the distance bar reads **Best**. Keep **Range** and **IR gain** on Auto to start. With the RANGE, pick the **Surface** that matches the part (Normal, Dark, Shiny or Sprayed) and stay about 430 to 530 mm away; the line under the view says when there is almost no depth. Use one scanner on a part at a time: two disturb each other.
-4. **Start side.** Turn the part or move the scanner slowly. **Pause** stops adding frames and saves in the background, so **Continue** is there at once. **Back 30 / 10 / 5 / 1** drops the last frames if tracking went wrong.
+3. **Place the part** in the middle of the bed. Hold the scanner so the distance bar reads **Best**. Keep **Range** and **IR gain** on Auto to start. With the RANGE, pick the **Surface** that matches the part (Normal, Dark, Shiny or Sprayed) and stay about 430 to 530 mm away; the line under the view says when there is almost no depth. Use one scanner on a part at a time: two disturb each other. If the bed dots in view do not match the bed you picked, the hint line says so before you start: pick the right bed or press **Learn bed**.
+4. **Start side.** Turn the part or move the scanner slowly. The arrow on the Start button starts the side after a 10 to 60 s countdown, so you have time to get in place; **Shift+Space** repeats the last time picked. **Pause** stops adding frames and saves in the background, so **Continue** is there at once. **Back 30 / 10 / 5 / 1** drops the last frames if tracking went wrong.
 5. **Flip the part** and click **+ New side.** Keep some of the same shape in view so the sides can line up.
 6. **Build combined model** when the sides cover the part. On a long first build the app asks whether to build every side or only the first one, and says about how long each takes.
 
 **Touch up** scans a built model again only where it needs it: red is a hole, purple is rough. Aim at them until they turn green, or at any area you want better.
+
+No NVIDIA graphics card? Scanning runs on the CPU instead. It works the same, only slower, so move the scanner slowly.
 
 **Fill LED** is the scanner's light. After five minutes the app asks whether you still need it.
 
@@ -46,6 +48,8 @@ The **SCANNER** tile at the top right opens the scanner window. **Status** shows
 **Build combined model** uses the current settings. **YOLO Yoink** picks a recipe first: **Classic** for everyday, **Sharp** for fine detail from many sides, **Quick Peek** for a fast look, **Detail** or **Deep Clean** for a smooth new surface, **Print** for a small closed model.
 
 The stages: **Side** builds each view and cuts the table under it, **Line-up** fits the views together, **Fused** joins them, **Meshed** makes the surface, **Coverage** shows in red where to scan more.
+
+**To check** lists what is worth a look after a build, with **Show me** to go there. One row says when part of a side is missing from the combined model: thin walls can cancel out when sides are combined. Lower **Blend width** in Combine or pick **Points**, and build again.
 
 If a build fails, a card says what happened in plain words. **Copy details** copies the log with your folder names taken out, and **Send report** opens pointyoink.com/send.html in your browser. Nothing is sent from the app.
 

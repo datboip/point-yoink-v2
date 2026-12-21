@@ -10,7 +10,7 @@ import hashlib, json, os
 import numpy as np
 
 from . import plyio
-from .stats import mesh_stats, points_stats
+from .stats import mesh_stats, points_stats, side_missing
 from .keys import jload, jdump
 
 DIRS = ([0, -0.4, -1], [0, 0.4, 1], [1, -0.5, 0], [-1, 0.3, 0.2], [0, -1, -0.1], [0, 1, 0.1])
@@ -198,6 +198,9 @@ def post_job(job):
                 if kind is None: continue
                 data = plyio.load_points(path) if kind == "points" else plyio.read_mesh(path)
                 st = points_stats(data) if kind == "points" else mesh_stats(data[0], data[1])
+                if kind == "mesh" and t.get("missing_from"):          # a combined mesh: what each side scanned that it lacks
+                    try: st["missing"] = side_missing(data[0], placed_sides(t["missing_from"], job["project"]))
+                    except Exception as e: print("missing check failed: %r" % e, flush=True)
                 render_any(kind, data, None, 1, header_of(t["label"], kind, data)).save(os.path.join(d, "preview.png"))
             jdump(st, os.path.join(d, "post.json"))
         except Exception as e:

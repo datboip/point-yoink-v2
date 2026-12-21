@@ -157,3 +157,12 @@ def test_auto_is_deep_clean_on_a_miraco_far_project_too():
     assert auto_for('auto', None, 'miraco-far') == (RANGE_AUTO, None)
     assert auto_for('auto', None, 'miraco') == ('auto', None)
     assert auto_for('today', None, 'miraco-far') == ('today', None)
+
+
+def test_mostly_no_bed_is_a_scan_without_one_and_one_flat_spot_flags_nothing():
+    """A hand-held scan where one side found a flat spot: the sides without a bed are not asked about (user 2026-12-15)."""
+    nodes = [P(n, "no bed in view", base_cut_skipped=True) for n in (1, 2, 3)] + [P(4, "plate top")]
+    assert to_check(nodes, [], SIDES) == []
+    # most sides with a bed: the one without is still worth a look
+    nodes = [P(1, "no bed in view", base_cut_skipped=True)] + [P(n, "plate top") for n in (2, 3, 4)]
+    assert [i["text"] for i in to_check(nodes, [], SIDES)] == ["Side 1: no bed found"]

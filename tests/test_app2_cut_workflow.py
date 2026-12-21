@@ -228,3 +228,10 @@ def test_flip_side_keeps_the_other_side_of_the_marked_plane():
     a = np.asarray(B.BuildStepPage._spots_plane(probe)["n"]); probe._spot_flipped = {"s"}
     assert np.allclose(np.asarray(B.BuildStepPage._spots_plane(probe)["n"]), -a)
     assert B.W.SPOTS["flip"] == "Flip side"
+
+
+def test_mostly_no_bed_says_skipped_quietly():
+    skipped = {"source": "no base in view", "base_cut_skipped": True}
+    nodes = [dict(node(s, "fresh"), stats=dict(skipped)) for s in "abc"] + [node("d", "fresh")]
+    text, state, kind, _ = BaseProbe(nodes, {"side.platter@d"})._base_state()
+    assert text == "No bed on 3 of 4 sides: skipped there, cut on 1" and state == "" and kind is None

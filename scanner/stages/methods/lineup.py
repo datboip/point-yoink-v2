@@ -196,6 +196,16 @@ MED_RE = re.compile(r"median of pair medians ([\d.naninf]+) -> ([\d.naninf]+) mm
 MOVED_RE = re.compile(r"side (\d+) moved ([\d.]+) mm / ([\d.]+) deg")
 
 
+def refine_worse(ag, rel=0.05, floor=0.02):
+    """True when the refine left the sides further apart than before: the median gap grew by more than 5% and more
+    than 0.02 mm, or came out unmeasurable (a 2026-12-17 review found the refined fit was always taken)."""
+    if not ag: return False
+    b, a = ag.get("before"), ag.get("after")
+    if b is None or b != b: return False                      # nothing to compare against
+    if a is None or a != a: return True
+    return a - b > max(floor, rel * b)
+
+
 class _Refine(Method):
     node = "lineup.refine"; version = 1; produces = "transforms"; mem_gb = 5; argv_params = True
     scripts = ("refine_sides.py",); modules = ("methods/lineup.py",); libs = ("open3d", "scipy")
@@ -229,9 +239,16 @@ class RefinePoseGraph(_Refine):
                 if 0 <= k < len(order): mv[order[k]] = [float(mm.group(2)), float(mm.group(3))]
             if mv: st["moved"] = mv
         except Exception: pass
+        warn = []
+        if refine_worse(st.get("agreement")):                 # the refine made the sides agree less: keep where they were
+            ag = st["agreement"]; T = {s: pl["T"][s] for s in order}; st.pop("moved", None)
+            st["agreement"] = {"before": ag["before"], "after": ag["before"], "tried": ag["after"]}; st["kept_earlier"] = True
+            warn.append("Adjusting all sides together made the fit worse (%.2f mm apart instead of %.2f), so the earlier "
+                        "fit was kept." % (ag["after"], ag["before"]))
+            ctx.line("refine made it worse (%.3f -> %.3f mm): kept the fit from before" % (ag["before"], ag["after"]))
         _dump({"frame": "model", "base": pl["base"], "order": order, "T": T, "agreement": st.get("agreement"), "moved": st.get("moved")},
               os.path.join(ctx.out_dir, "transforms.json"))
-        return {"outputs": {"transforms": "transforms.json"}, "stats": st}
+        return {"outputs": {"transforms": "transforms.json"}, "stats": st, "warn": warn}
 
     def summary(self, p):
         return "%d rounds, voxel %s mm" % (p["rounds"], PR.fmt(p["voxel"]))

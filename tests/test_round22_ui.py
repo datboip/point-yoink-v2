@@ -37,7 +37,7 @@ def test_scan_distance_dispatch_and_saved_state_do_not_change_frame_policy(app,t
         p.controls.scan_mode.setCurrentIndex(0)
         assert calls==['near']
         s.picked_has_frames=True;p.on_state(s)
-        assert not p.controls.scan_mode.isEnabled()
+        assert p.controls.scan_mode.isEnabled() and 'new side' in p.controls.scan_mode.toolTip()   # changing it starts a new side
     finally:p.close()
 
 

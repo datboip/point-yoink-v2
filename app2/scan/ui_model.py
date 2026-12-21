@@ -189,7 +189,10 @@ def status_view(s, last, side_stats, fps, base_text, auto_msg, quiet=0.0, gone_t
         banner = ("warn", ("No frames from the scanner for %d s. Side %d is paused and will reconnect by itself." % (quiet, no))
                   if no is not None else "No frames from the scanner for %d s. It reconnects by itself." % quiet,
                   "Check the USB cable. A RANGE can take a minute to come back." if "RANGE" in str(s.source_label)     # it has no PC mode
-                  else "Check the USB cable and that the scanner is still in PC mode.")
+                  else "Check the USB cable and that the scanner is still in PC mode." if "PC mode" in str(s.source_label)
+                  else "Check the USB cable.")
+        if "v4l-utils" in (getattr(s, "stream_warning", "") or ""):
+            banner = ("warn", "The scanner is connected, but its cameras can't be read yet.", s.stream_warning)
     elif s.cam == "gone":
         kind, pill = "gone", "Scanner disconnected"; banner = ("lost", gone_text, "")
     elif s.cam == "replay_end":
@@ -210,7 +213,8 @@ def status_view(s, last, side_stats, fps, base_text, auto_msg, quiet=0.0, gone_t
     else: kind, pill, note = "lost", "Side %d scanning" % no, "Lost: turn back to where it was green"
     if s.recording and getattr(s,'lost_display',False) and last and last['ok']:
         kind,note='lost','Tracking is settling'
-    if getattr(s,'stream_warning',None) and banner is None:banner=('warn',s.stream_warning,'If this keeps happening, pause, then restart the scanner.')
+    if getattr(s,'stream_warning',None) and banner is None:
+        banner=('warn',s.stream_warning,'') if s.stream_warning.startswith('The color camera') else ('warn',s.stream_warning,'If this keeps happening, pause, then restart the scanner.')
     stats = []
     if side_stats is not None:
         stats.append(("{} frames", str(side_stats[0]), None))

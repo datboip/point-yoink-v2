@@ -153,6 +153,11 @@ ASK_FIRST_BUILD_S = 180        # a whole build shorter than this starts right aw
 RIGHT_AIR = 4; RIGHT_EDGE = 4; RIGHT_GUTTER = 14 + RIGHT_AIR
 
 
+ORIENT_PICK = "Click the face that sits on the bed. Pick three or more spots on that face."
+ORIENT_DONE = ("Bottom set. Now turn the model to face you and press Use this view as Front. "
+               "To pick the bottom again, press Reset orientation.")
+
+
 class BuildStepPage(QWidget):
     timelapse_requested = Signal()
     coverage_result = Signal(object)
@@ -862,8 +867,10 @@ class BuildStepPage(QWidget):
         if self.prog is not None: return                       # a build is running: the list waits for what it finds
         model = (s.node(s.final("meshed")) or s.node("meshed") or {})
         stats = (model.get("stats") or model.get("last_stats") or {}) if model.get("status") in DONE_STATES else None
+        fused = s.node("fused") or {}                           # the combine before edits: what it lost from each side
+        missing = (fused.get("stats") or fused.get("last_stats") or {}).get("missing") if fused.get("status") in DONE_STATES else None
         self.check.set_items(to_check(self._nodes("side"), self._nodes("lineup"), s.sides, self._auto_out_load() if self.host_root else None, stats,
-                                      self._deletes_off()))
+                                      self._deletes_off(), missing))
         if self._announce_check and not self.want_built:
             self._announce_check = False; n = len(self.check.items)
             if n: self.notice(CHECK_WORDS["built_one"] if n == 1 else CHECK_WORDS["built"].format(n=n), secs=40, action=self._check_first)
@@ -940,6 +947,7 @@ class BuildStepPage(QWidget):
         same, then Cut base on that side, built by that run; mark: Cut base on that side; fine: nothing to do."""
         if action == "deepclean": self.do_onetap("revo-device"); return              # the whole model: Deep Clean and build again
         if action == "editmodel": self.show_built(); self.edit_requested.emit(); return
+        if action == "model": self.show_built(); return                              # a part missing: the model, to look
         if action == "fine" and item.get("kind") == "delete_off": self._delete_ok(item); return
         if action == "showdel": self._check_go(item["go"]); QTimer.singleShot(300, self, lambda: self._show_delete(item)); return
         if action == "deloff": self._op_call("toggle_op", item["tok"], item["oid"]); return
@@ -1918,7 +1926,7 @@ class BuildStepPage(QWidget):
 
     def _build_orient_ui(self):
         body = self.panel["meshed"].bodies["Orient"]; box = QWidget(); v = QVBoxLayout(box); v.setContentsMargins(0, 4, 0, 0); v.setSpacing(6)
-        info = QLabel("Click the face that sits on the bed. Pick three or more spots on that face."); info.setWordWrap(True); info.setProperty("role", "hint"); v.addWidget(info)
+        info = self.orient_info = QLabel(ORIENT_PICK); info.setWordWrap(True); info.setProperty("role", "hint"); v.addWidget(info)
         self.orient_count = QLabel(""); self.orient_count.setFont(ui_font(13, QFont.Weight.DemiBold)); v.addWidget(self.orient_count)
         self.orient_list = QWidget(); QVBoxLayout(self.orient_list).setContentsMargins(0, 0, 0, 0); self.orient_list.layout().setSpacing(3); v.addWidget(self.orient_list)
         row = QHBoxLayout(); row.setSpacing(6)
@@ -1967,7 +1975,8 @@ class BuildStepPage(QWidget):
         v = self.vp.view; key, it = self._orient_item()
         if key is None: return
         M = self._orient_matrix(key); v.set_item_model(key, M); self._orient_before()
-        n = len(self._orient_spots); on = self._orient_on()
+        n = len(self._orient_spots); on = self._orient_on() and not getattr(self, "_orient_paused", False)     # Set bottom ends picking
+        if hasattr(self, "orient_info"): self.orient_info.setText(ORIENT_DONE if getattr(self, "_orient_paused", False) else ORIENT_PICK)
         self.orient_count.setText(W.ORIENT["count"].format(n=n, s="" if n == 1 else "s"))
         self._fill_spot_list(self.orient_list, self._orient_spots, self._orient_remove)
         self.orient_undo.setEnabled(n > 0); self.orient_clear.setEnabled(n > 0); self.orient_bottom.setEnabled(n >= 3)
@@ -2000,7 +2009,8 @@ class BuildStepPage(QWidget):
         V = it["V"] if it["kind"] == "mesh" else it["P"]
         R = bottom_rotation(pts, V[::max(1, len(V) // 50000)])
         if R is None: self.notice(W.ORIENT["flat"]); return
-        M0 = self._orient_matrix(key); self._orient_save(R); self._orient_spots = []; self._orient_view(); self._orient_follow(key, M0)
+        M0 = self._orient_matrix(key); self._orient_save(R); self._orient_spots = []; self._orient_paused = True
+        self._orient_view(); self._orient_follow(key, M0)
         self.notice(W.ORIENT["saved_bottom"].format(n=len(pts)))
 
     def _orient_set_front(self):
@@ -2023,7 +2033,7 @@ class BuildStepPage(QWidget):
         v.camera_moved.emit(); v.update()
 
     def _orient_reset(self):
-        self._orient_save(None); self._orient_spots = []; self._orient_view(); self.notice(W.ORIENT["cleared"])
+        self._orient_save(None); self._orient_spots = []; self._orient_paused = False; self._orient_view(); self.notice(W.ORIENT["cleared"])
 
     ROW_TABS = {s["id"]: (s["stage"], s["tab"]) for s in W.STAGES if s.get("tab")}          # a rail row -> (stage, its tab)
 
@@ -2045,7 +2055,7 @@ class BuildStepPage(QWidget):
         if sid in ("side", "fused", "meshed"):
             first = next(k for k, (st, _t) in self.ROW_TABS.items() if st == sid); self._pick_stage(first); return
         if sid == "orient":
-            self.show_stage("meshed"); self._rail_orient = True; self.stages.set_current("orient"); self._orient_view()
+            self.show_stage("meshed"); self._rail_orient = True; self._orient_paused = False; self.stages.set_current("orient"); self._orient_view()
             self.scroll.ensureWidgetVisible(self.panel["meshed"].bodies["Orient"], 0, 40); return
         self.show_stage(sid)
 
@@ -2075,6 +2085,9 @@ class BuildStepPage(QWidget):
         if not pl: return "", "", None, None
         no_base=[n for n in pl if (n.get("stats") or {}).get("base_cut_skipped")]
         if len(no_base)==len(pl):return "No bed in view: nothing to cut","",None,None
+        if 2*len(no_base)>=len(pl):                       # mostly no bed (a scan made in the hand): skipped, said quietly, nothing to check
+            got=sum(1 for n in pl if n not in no_base and (n.get("stats") or {}).get("source")!="failed" and self.snap.out(n["id"],"plane"))
+            return "No bed on %d of %d sides: skipped there%s"%(len(no_base),len(pl),", cut on %d"%got if got else ""),"",None,None
         pl=[n for n in pl if n not in no_base]
         enabled=[n for n in pl if n.get("method")!="none"]
         built = [n for n in enabled if n.get("status") in ("fresh", "adopted", "done", "cached", "warn", "check")

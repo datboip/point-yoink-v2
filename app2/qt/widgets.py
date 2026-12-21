@@ -8,7 +8,7 @@ from pathlib import Path
 from app2 import REPO
 from app2.version import APP_TITLE
 import numpy as np
-from PySide6.QtCore import Qt, QRectF, QPointF, Signal, QSize, QEvent, QTimer
+from PySide6.QtCore import Qt, QRectF, QPointF, Signal, QSize, QEvent, QTimer, QPoint
 from PySide6.QtGui import QPainter, QPainterPath, QPen, QImage, QColor, QFont, QFontMetrics, QPixmap, QPolygonF
 from PySide6.QtWidgets import (QWidget, QFrame, QLabel, QPushButton, QHBoxLayout, QVBoxLayout, QGridLayout, QScrollArea,
                                QProgressBar, QPlainTextEdit, QSizePolicy, QLineEdit, QComboBox, QCheckBox, QTabBar, QStackedWidget, QToolButton)
@@ -575,6 +575,8 @@ class DistanceBar(QWidget):
 
 class BigButton(QPushButton):
     """The primary button: Start / Continue / Pause, with its key on it. kind: primary (green) or pause (amber)."""
+    timed = Signal(int)                                   # a start after this many seconds, picked from the arrow
+    TIMER_W = 50
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setCursor(Qt.CursorShape.PointingHandCursor); self.setMinimumHeight(52); self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -583,9 +585,38 @@ class BigButton(QPushButton):
         self.key = QLabel("Space"); self.key.setProperty("role", "keycap"); self.key.setFont(ui_font(11, QFont.Weight.DemiBold))
         for w in (self.title, self.key): w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         lay.addWidget(self.title, 1); lay.addWidget(self.key, 0, Qt.AlignmentFlag.AlignVCenter)
+        # a timed start (user 2026-12-17): the arrow at the right edge lists 10 to 60 s; picking one starts the countdown
+        from PySide6.QtWidgets import QToolButton, QMenu
+        self.timer_b = QToolButton(self); self.timer_b.setText("\u25be"); self.timer_b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.timer_b.setCursor(Qt.CursorShape.PointingHandCursor); self.timer_b.setToolTip("Start after a countdown. Shift+Space starts one with the last time picked here.")
+        self.timer_b.setFont(ui_font(16, QFont.Weight.Bold)); self.timer_b.setFixedWidth(self.TIMER_W)
+        # the arrow is a full-height end of the button (a darker band of the same color), not a small square in it
+        self.timer_menu = menu = QMenu(self.timer_b)
+        menu.setWindowFlags(menu.windowFlags() | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint)
+        menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground); menu.setFont(ui_font(13, QFont.Weight.Bold))
+        for secs in (10, 15, 20, 30, 45, 60):
+            menu.addAction("Start in %d s" % secs).triggered.connect(lambda _=False, s=secs: self.timed.emit(s))
+        self.timer_b.clicked.connect(self.show_timer_menu); self.timer_b.installEventFilter(self); self.timer_b.hide()
         self.setProperty("kind", None); self.set_action("", "primary", False)
 
     def text_now(self): return self.title.text()
+
+    def eventFilter(self, obj, ev):
+        if obj is self.timer_b and ev.type() in (QEvent.Type.Show, QEvent.Type.Hide): self._place_timer()
+        return super().eventFilter(obj, ev)
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev); self._place_timer()
+
+    def _place_timer(self):
+        shown = not self.timer_b.isHidden()
+        self.timer_b.setGeometry(self.width() - self.TIMER_W, 0, self.TIMER_W, self.height())
+        self.layout().setContentsMargins(20, 0, 14 + (self.TIMER_W if shown else 0), 0)
+
+    def show_timer_menu(self):
+        """The times open just above the arrow, lined up with the button's right edge."""
+        m = self.timer_menu; m.ensurePolished(); size = m.sizeHint()
+        m.popup(self.mapToGlobal(QPoint(self.width() - size.width(), -size.height() - 6)))
 
     def set_action(self, text, kind, enabled=True):
         changed = self.property("kind") != kind or self.isEnabled() != bool(enabled)
@@ -597,6 +628,15 @@ class BigButton(QPushButton):
             # labels of enabled buttons (Qt ignores the ancestor's state there)
             ink = T["on_color"] if enabled else T["ink2"]
             self.title.setStyleSheet("color: %s;" % ink); self.key.setStyleSheet("color: %s;" % ink)
+            self.timer_b.setStyleSheet(
+                "QToolButton {color:%s; border:none; border-left:1px solid rgba(0,0,0,45); background:rgba(0,0,0,30);"
+                " border-top-right-radius:10px; border-bottom-right-radius:10px;}"
+                " QToolButton:hover {background:rgba(0,0,0,60);} QToolButton:pressed {background:rgba(0,0,0,85);}" % ink)
+            fill, hi = (T["warn"], T["warn_hi"]) if kind == "pause" else (T["kept"], T["kept_hi"])
+            self.timer_menu.setStyleSheet(
+                "QMenu {background:%s; border:none; border-radius:10px; padding:6px;}"
+                " QMenu::item {color:%s; padding:8px 22px 8px 14px; border-radius:7px;}"
+                " QMenu::item:selected {background:rgba(0,0,0,45);}" % (fill, T["on_color"]))
 
 
 class ControlRow(QWidget):
@@ -1589,7 +1629,7 @@ class Toast(QFrame):
 
 class KeysSheet(QFrame):
     """The ? sheet: every key of the Scan step in one place."""
-    KEYS = [("Space", "Start, pause or continue the picked side"), ("N", "New side"), ("Up / Down", "Pick the side above or below"),
+    KEYS = [("Space", "Start, pause or continue the picked side"), ("Shift+Space", "Start after a countdown (the last time picked from the Start arrow)"), ("N", "New side"), ("Up / Down", "Pick the side above or below"),
             ("Del", "Delete the picked side"), ("H", "Home view (or double-click the model)"), ("R", "Auto range on or off"),
             ("G", "Auto gain on or off"), ("L", "Fill light on or off"), ("Ctrl+B", "Build combined model"), ("Ctrl+1 to 3", "Scan, Build or Edit"),
             ("F11", "Full screen"), ("Ctrl+Q", "Finish: save every side and close"), ("?", "This sheet (Esc closes it)")]

@@ -9,7 +9,7 @@
 
 **A full app for 3D scanners on Linux: scan, build the model on your own PC, clean it up and export it for printing.**
 
-PointYoink takes you from the scanner to a printable file. Scan live with the scanner plugged in, or pull projects you scanned on the scanner over USB or Wi-Fi. Then build, line up sides, cut the bed off, edit, and export to STL, OBJ, PLY or 3MF. Your scans stay on your computer. The scanner's files are only copied, never changed. Today it works with the Revopoint MIRACO and the Revopoint RANGE; more scanners can follow.
+PointYoink takes you from scanner to finished 3D model on your own PC. Scan live with the scanner plugged in, or bring in projects you already made on the scanner over USB or Wi-Fi. Then build the model, clean it up, and export it as STL, OBJ, PLY or 3MF for printing, CAD or anything else that takes a mesh. Your scans stay on your computer. The scanner's files are only copied, never changed. Today it works with the Revopoint MIRACO and the Revopoint RANGE; more scanners can follow.
 
 The website is [pointyoink.com](https://pointyoink.com).
 
@@ -38,10 +38,10 @@ More scanners can be added if I get hold of them to test.
 | System | 64-bit Linux, Python 3.11 or newer | Ubuntu 24.04, Python 3.12 |
 | Memory | 16 GB RAM (8 GB can run out on bigger scans) | 64 GB |
 | Graphics | Any OpenGL 3.3 card for the 3D views | NVIDIA RTX 3080, 10 GB |
-| Live scanning | An NVIDIA GPU with CUDA | RTX 3080 (CUDA), MIRACO Pro in PC mode, RANGE over USB |
+| Live scanning | Any 64-bit CPU; an NVIDIA GPU with CUDA is faster | RTX 3080 (CUDA), MIRACO Pro in PC mode, RANGE over USB |
 | Disk | About 2.5 GB for the app's parts, plus about 1 GB per scanned side (a 12-side project with every recipe built took 22 GB) | NVMe SSD, 1.8 TB |
 
-Without an NVIDIA card you can still import projects from the scanner, build, edit and export. Building runs on the CPU and takes longer. Live scanning in PC mode needs CUDA.
+Without an NVIDIA card everything still works: live scanning, importing, building, editing and exporting. Scanning and building run on the CPU and take longer, so move the scanner slowly while scanning.
 
 PointYoink runs each build step under a RAM and CPU limit through systemd, so a big build cannot freeze your desktop. On a system without a systemd user session, builds still run, without those limits, and the app says so.
 
@@ -59,6 +59,8 @@ The `.deb` itself is only about 2 MB: the big parts are **downloaded on the firs
 
 Open **PointYoink** from your application menu, or run `point-yoink`. The first launch opens a setup window that lists each part 2.0 runs on (the Qt window, the Open3D 3D engine, the PyMeshLab mesh tools, OpenCV for the cameras), how big it is and why it is needed. Pick the NVIDIA or the CPU build of the engine, and it downloads them into a private folder (`~/.local/share/pointyoink` unless you press Change folder). Nothing big is installed system-wide. Run `point-yoink --setup` later to add or change parts.
 
+The live camera views need `v4l-utils`. The `.deb` installs it; from source, it is in the `apt install` line below.
+
 ### From source
 
 ```bash
@@ -74,7 +76,7 @@ No NVIDIA card: replace `open3d` with `open3d-cpu` in `packaging/requirements.tx
 
 ## What it does
 
-The ribbon across the top reads **Projects, Import, Scan, Build, Edit, Export**. Projects, Import and Scan work with nothing open. **Build, Edit and Export stay greyed out until a project is open**, so start by opening a saved project, importing one from the scanner, or scanning a new one. At the top right, the **SCANNER, CPU, GPU and RAM** tiles show live use, and the **Advanced** button opens the app's settings. **Help → Getting started** in the app walks through it step by step, and the same guide is in [app2/GETTING_STARTED.md](app2/GETTING_STARTED.md).
+The ribbon across the top reads **Projects, Import, Scan, Build, Edit, Export**. Projects, Import and Scan work with nothing open. **Build, Edit and Export stay grayed out until a project is open**, so start by opening a saved project, importing one from the scanner, or scanning a new one. At the top right, the **SCANNER, CPU, GPU and RAM** tiles show live use, and the **Advanced** button opens the app's settings. **Help → Getting started** in the app walks through it step by step, and the same guide is in [app2/GETTING_STARTED.md](app2/GETTING_STARTED.md).
 
 ### Projects
 
@@ -99,6 +101,8 @@ Click the **SCANNER** tile at the top right for the scanner window. Its **Use an
 ### Import
 
 Already scanned on the scanner? Open **Import** and choose **USB File Transfer** or **Wi-Fi Share to PC** (type the code the app shows into the scanner). Each project shows its scans with their settings and a preview, and arrives with its raw frames, so it can be rebuilt here.
+
+![The Import page: the scanner's projects with their sizes, one opened to show its sides](docs/img/v2/import.png)
 
 ### Build
 
@@ -190,7 +194,10 @@ Elsewhere: the app's downloaded parts are in `~/.local/share/pointyoink` (or the
 - **Scanner not found for live scanning:** pick PC mode on the scanner's screen, then use a USB cable that carries data (some only charge).
 - **Scanner not found for USB import:** tap File Transfer on the scanner. If the prompt does not appear, unplug, wait about ten seconds, and plug in again.
 - **Wi-Fi import never starts:** the scanner and the PC must be on the same network.
-- **"Live scanning needs an NVIDIA GPU":** this PC has no CUDA. Import and building still work.
+- **MIRACO will not join Wi-Fi (shows "!"):** check the date, time and time zone on the scanner. When they are wrong, it may not connect.
+- **Live view stays black or shows 0 frames:** install `v4l-utils` (`sudo apt install v4l-utils`), then unplug and plug the scanner back in.
+- **Use a USB 3 port:** plug the scanner straight into a USB 3 port (often blue) with a data cable. On USB 2 or a hub, frames drop or never arrive.
+- **"No NVIDIA GPU found, so scanning runs on the CPU":** this PC has no CUDA. Scanning still works, slower: move the scanner slowly.
 - **A build stops with an out-of-memory note:** click the RAM tile and lower the limit, or close other heavy apps.
 - **The app does not open:** run `point-yoink` in a terminal and read what it prints. If it stops at a missing part, run `point-yoink --setup` to repair or add parts. Then report it with the last lines.
 - **The Motion tab says it could not find the scanner:** the scanner and the PC must be on the same Wi-Fi. Type the address shown in the scanner's Wi-Fi settings into the Motion tab and press Connect. The app remembers it.
@@ -216,6 +223,12 @@ If PointYoink helped you and you have a second, a star on the [GitHub page](http
 GNU Affero General Public License v3.0 or later. See [LICENSE](LICENSE). You can use, change and share it; if you distribute it, or run a changed version as a service, you must share your source under the same license.
 
 Questions about licensing: [@datboip on X](https://x.com/datboip).
+
+## Thanks
+
+Testing and reports make PointYoink better, and you do not need to write code to help. Thank you to:
+
+- [ghost_iq_0](https://forum.revopoint3d.com/u/ghost_iq_0) (Revopoint forum): testing and information
 
 ## Credits
 

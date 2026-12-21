@@ -52,7 +52,7 @@ def compare(depth,ir,bundles,model=None,jpeg=None):
         result[mode]=dict(bed_fit=hit is not None,inliers=int(hit.inliers) if hit else 0,
                           rms_mm=float(hit.rms) if hit else None,plane=dict(normal=hit.n.tolist(),offset_mm=float(hit.off),center=hit.centre.tolist(),radius_mm=float(model.radius_mm),outline=model.outline.to_json(),x_axis=hit.x_axis.tolist()) if hit else None,color=color,
                           valid_pixels=int(len(z)),median_depth_mm=float(np.median(z)) if len(z) else None,
-                          dot_radius_px=float(np.median(dots[:,2])) if len(dots) else None,
+                          dot_radius_px=float(np.median(dots[:,2])) if len(dots) else None,dots=int(len(dots)),
                           calibration_sha256=selected['source']['calibration_sha256'])
     return result
 
