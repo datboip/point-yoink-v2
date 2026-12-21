@@ -522,7 +522,8 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
                 self._mode_checked_at=now;self._mode_background=False
                 if not confirmed and not mode:self._mode_signature=sig
                 prefix='Camera check held. ' if held else self.mode_notice+' '
-                self._log(prefix+'Evidence: '+__import__('json').dumps(evidence,sort_keys=True))
+                if prefix!=getattr(self,'_mode_logged',None):           # the full evidence once per new answer, not every check
+                    self._mode_logged=prefix;self._log(prefix+'Evidence: '+__import__('json').dumps(evidence,sort_keys=True))
             if self.picked is not None and not held:
                 from app2.scan.scan_mode import write
                 self.picked.scan_profile['camera_detection']=self.mode_evidence;write(self.picked.folder,self.picked.scan_profile)
