@@ -72,7 +72,7 @@ class NullBed:
     def camera_geo(self, side, recording): return None
     def dots(self, side, recording): return None
     def base_text(self, side, recording): return "bed: Auto (no bed learned)"
-    def card_base(self, side): return "auto"                              # "bed" or "auto"
+    def card_base(self, side): return "auto"                              # "bed", "looking" or "auto"
     def summary(self): return None                                       # the bed as a BedInfo, or None
     def profiles(self): return ()                                        # the bed profiles' names
     profile_name = None                                                  # the picked profile's name, or None

@@ -1020,7 +1020,7 @@ class SideCard(QFrame):
         if base:
             # the tag names the bed it used, and is never narrower than its words (they touched the border, user 2026-12-07)
             name = str(c.get("bed_name") or "").strip(); name = name if len(name) <= 18 else name[:17].rstrip() + "\u2026"
-            self.base.setText(("bed: " + name if name else "bed: from its dots") if base == "bed" else "bed: Auto")
+            self.base.setText(("bed: " + name if name else "bed: from its dots") if base == "bed" else "bed: looking for it" if base == "looking" else "bed: Auto")
             self.base.setMinimumWidth(QFontMetrics(ui_font(11)).horizontalAdvance(self.base.text()) + 22)
             role = "badge-bed" if base == "bed" else "badge-auto"
             if self.base.property("role") != role: self.base.setProperty("role", role); repolish(self.base)
@@ -1442,6 +1442,7 @@ class StatusLine(QFrame):
     def set_view(self, v, show_auto=False):
         stats = list(v.stats) + ([("{}", v.auto_msg[:1].upper() + v.auto_msg[1:], None)] if (show_auto and v.auto_msg) else [])
         note = getattr(v, "note", "") or ""
+        if note and (v.hint or "").startswith(note): note = ""    # the hint opens with the same words: it gets the room
         key = (v.kind, v.pill, note, tuple(stats), v.hint)
         if key == self._shown: return
         self._shown = key

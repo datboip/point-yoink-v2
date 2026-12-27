@@ -67,6 +67,9 @@ class FramingSession:
 
         self.framing_view['range_test']=getattr(self,'_range_sweep',None) is not None
         if self.framing_view['finding_bed']:self.framing_view['hint']='Finding the bed';self.framing_view['rect']=None
+        if getattr(getattr(self,'no_depth',None),'state',''):       # nothing to find a bed or a part in
+            from app2.scan.no_depth import SHORT
+            self.framing_view['hint']=SHORT;self.framing_view['rect']=None
         rows=getattr(self,'mode_evidence',{}).get('frames') or []
         matched=rows[-1].get(self.scan_mode,{}) if rows else {}
         dots=matched.get('inliers') if matched.get('bed_fit') else None

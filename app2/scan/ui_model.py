@@ -9,13 +9,15 @@ class ScanState:
     """A copy of the session's state for the window (made on the worker thread, never changed after).
     picked: the picked side's number (1-based) or None. cam: None, "noframes", "gone" or "replay_end".
     cal: (fx, fy, cx, cy) of the depth camera, for the 3D view's field of view. bed: the bed hook's BedInfo or None.
+    no_depth: '' or, while the scanner's pictures arrive with no depth in them, "restarting" (its start is being sent
+    again) or "stays" (see no_depth.py).
     rewind_room: frames Back may still take from the picked side; rewound: frames taken back since the pause (Forward
     can bring them back); forward_n: how many the next Forward brings back."""
     __slots__ = ("outside_below_mm","bed_lift_mm","live_build","live_detail","live_pass","live_undo","light_during_scans","surface_name","surface_hint","overlay","range_test","calibration_missing","framing","scene_setup","range_undo","led_requested", "led_status", "stream_warning", "range_guide", "lost_display", "mode_notice", "mode_evidence", "calibration_error", "calibration_source", "far_calibration_path", "light_remaining", "capture_mode", "scan_mode", "range_limits", "recording", "busy", "building", "learning", "learn_status", "learn_map", "bed_available", "bed_size", "bed_provisional",
                  "bed", "bed_profiles", "bed_profile", "picked", "picked_has_frames", "n_sides", "any_frames", "model_exists", "build_msg", "cam", "slow",
                  "near", "far", "gain", "auto_range", "auto_gain", "led", "has_led", "project", "source_kind",
                  "source_label", "cal", "model_view", "build_engine", "below_bed", "remove_base", "save_color", "picked_touch",
-                 "rewind_room", "rewound", "forward_n")
+                 "rewind_room", "rewound", "forward_n", "no_depth")
 
     def __init__(self, **kw):
         for k in self.__slots__: setattr(self, k, kw.get(k))
@@ -117,6 +119,9 @@ def buttons(s):
         burst = s.capture_mode == "burst"
         b["go"] = (("Cancel burst" if burst else "Cancel single shot") if s.recording else ("Capture a burst" if burst else "Capture a shot"), "pause" if s.recording else "primary", True)
         hint = ("Hold still. Takes a burst of tracked frames, then pauses." if burst else "Hold still. Takes several tracked frames (more on each press), then pauses.") if s.recording else hint
+    if getattr(s,'no_depth',None) and not s.cam and not (s.busy or s.building):
+        from app2.scan import no_depth
+        hint = no_depth.hint(s.no_depth)                  # nothing can be scanned or found without depth: say that first
     if getattr(s,'calibration_error',None) and not s.recording and not s.learning:
         mode=(getattr(s,'mode_evidence',None) or {}).get('mode')
         if mode in ('near','far') and mode!=getattr(s,'scan_mode','near') and not locked:
@@ -213,6 +218,9 @@ def status_view(s, last, side_stats, fps, base_text, auto_msg, quiet=0.0, gone_t
     else: kind, pill, note = "lost", "Side %d scanning" % no, "Lost: turn back to where it was green"
     if s.recording and getattr(s,'lost_display',False) and last and last['ok']:
         kind,note='lost','Tracking is settling'
+    if getattr(s,'no_depth',None) and s.recording and kind == "lost":
+        from app2.scan import no_depth
+        note = no_depth.SHORT                             # not "turn back": there is no depth to find the part in
     if getattr(s,'stream_warning',None) and banner is None:
         banner=('warn',s.stream_warning,'') if s.stream_warning.startswith('The color camera') else ('warn',s.stream_warning,'If this keeps happening, pause, then restart the scanner.')
     stats = []

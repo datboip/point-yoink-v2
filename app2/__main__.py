@@ -281,6 +281,8 @@ def main(argv=None):
     app = QApplication(sys.argv[:1]); app.setApplicationName("PointYoink"); app.setApplicationVersion(VERSION)
     app.setDesktopFileName("point-yoink")                       # the menu entry (and its icon) the window belongs to
     theme.install(app)
+    from app2.qt import edge_fade
+    edge_fade.install(app)                             # soft top/bottom edges on scrolling lists
     splash = None
     if plat != "offscreen":                            # the splash: up before the slow imports below
         from app2.qt.splash import Splash

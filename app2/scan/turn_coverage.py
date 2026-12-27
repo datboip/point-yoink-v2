@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Kept views around a learned bed, rebuilt from retained poses after Back/Forward."""
-import hashlib
 import json
 from pathlib import Path
 import numpy as np
@@ -45,20 +44,36 @@ def _distance(side, stamp, M, bed, cal):
     return value
 
 
+def _phase(M, B, x0):
+    """How far a kept pose has turned about the bed from the first kept frame (x0: the bed's x direction as that frame
+    saw it), in degrees; None when the two directions cannot be compared."""
+    from track import F
+    R = (np.asarray(M) @ F)[:3, :3]
+    n, x = R.T @ B[:3, 2], R.T @ B[:3, 0]
+    # Camera tilt does not count as a table turn. Project onto the current
+    # bed plane before comparing directions.
+    ref = x0 - n * (x0 @ n)
+    norm = np.linalg.norm(ref)
+    if norm <= np.finfo(float).eps:
+        return None
+    ref /= norm
+    return np.degrees(np.arctan2(n @ np.cross(ref, x), ref @ x))
+
+
 def snapshot(side):
     """No interpolation across skipped/lost frames. A sector needs a kept pose.
 
     The existing bed matcher's independent-view angle sets slice width. A ring
     means angular capture coverage, not proof that every surface was scanned.
+
+    The ring is asked for several times a second while a side records, so each kept frame's turn and distance level
+    stay with the side (side._turn_frames) and a call works out only the frames that are new or changed: a turn is
+    kept under the frame's own pose, the bed and the first kept pose; a level under the frame's distance and the bands
+    it is read against. Frames taken back (Back, a lost frame) drop out with the call that no longer lists them.
     """
     from scanner.bed import HINT_APART_DEG
     from track import F
     bed = _bed(side)
-    token = hashlib.sha256(json.dumps(dict(bed=bed, mode=getattr(side,"scan_profile",{}).get("mode"),stamps=getattr(side,"stamps",[]),
-        poses=[(a, b, np.asarray(M).tolist()) for a, b, M in getattr(side,"entries",[])]), sort_keys=True).encode()).hexdigest()
-    cached = getattr(side, '_turn_coverage_cache', None)
-    if cached is not None and cached[0] == token:
-        return cached[1]
     count = int(np.ceil(360 / HINT_APART_DEG))
     levels = np.full(count, -1, int)
     counts = np.zeros(count, int)
@@ -68,46 +83,51 @@ def snapshot(side):
     if bed.get('state') != 'found' or bed.get('B_scan') is None or bed.get('n') is None:
         return out
     stamps = {s['frame']: s for s in side.stamps if s.get('ok')}
-    kept = [(a, b, M) for a, b, M in side.entries if fmt.frame_name(a, b) in stamps]
+    kept = [(fmt.frame_name(a, b), M) for a, b, M in side.entries]
+    kept = [k for k in kept if k[0] in stamps]
     if not kept:
         return out
     from fuse import read_calib
     try:cal = read_calib(str(Path(side.folder) / 'param/Pl.bin'))
     except (OSError,ValueError):cal=None
     B = np.asarray(bed['B_scan'], float)
+    first = np.asarray(kept[0][1])
+    x0 = (first @ F)[:3, :3].T @ B[:3, 0]
+    key = (B.tobytes(), first.tobytes())                      # every turn is measured against these two
+    known_key, old_turns, old_levels = getattr(side, '_turn_frames', None) or (None, {}, {})
+    if known_key != key: old_turns = {}
+    turns = {}; frame_levels = {}
     phases = []
-    first = None
     accepted = []
-    for a, b, M in kept:
-        R = (np.asarray(M) @ F)[:3, :3]
-        n, x = R.T @ B[:3, 2], R.T @ B[:3, 0]
-        if first is None:
-            first = (n.copy(), x.copy())
-        # Camera tilt does not count as a table turn. Project onto the current
-        # bed plane before comparing directions.
-        ref = first[1] - n * (first[1] @ n)
-        norm = np.linalg.norm(ref)
-        if norm <= np.finfo(float).eps:
+    for name, M in kept:
+        pose = np.asarray(M).tobytes(); turn = old_turns.get(name)
+        if turn is None or turn[0] != pose:
+            turn = (pose, _phase(M, B, x0))
+        turns[name] = turn
+        if turn[1] is None:
             continue
-        ref /= norm
-        phase = np.degrees(np.arctan2(n @ np.cross(ref, x), ref @ x))
-        phases.append(phase)
-        accepted.append((a, b, M))
+        phases.append(turn[1])
+        accepted.append((name, M))
     if phases:
         angles = np.degrees(np.unwrap(np.radians(phases)))
-        for angle, (a, b, M) in zip(angles, accepted):
-            stamp = stamps[fmt.frame_name(a, b)]
-            mode=stamp.get('scan_mode') or getattr(side,'scan_profile',{}).get('mode')
-            profile=dict(distance_bands=stamp['capture_bands']) if stamp.get('capture_bands') else measured_profile(mode) if mode in ('near','far') else None
+        slots = np.floor((angles % 360) / out['slice_deg']).tolist()
+        side_mode = getattr(side,'scan_profile',{}).get('mode')
+        for slot, (name, M) in zip(slots, accepted):
+            stamp = stamps[name]
+            mode=stamp.get('scan_mode') or side_mode;bands=stamp.get('capture_bands')
+            profile=dict(distance_bands=bands) if bands else measured_profile(mode) if mode in ('near','far') else None
             z=_distance(side,stamp,M,bed,cal) if profile is not None else None
-            level=-2 if z is None else int(distance_levels(np.asarray([z]),profile)[0])
-            i=int(np.floor((angle % 360)/out['slice_deg'])) % count
+            read_against=bands if bands else profile;known=old_levels.get(name)
+            if known is None or known[0] is not read_against or known[1]!=z:
+                known=(read_against,z,-2 if z is None else int(distance_levels(np.asarray([z]),profile)[0]))
+            frame_levels[name]=known;level=known[2]
+            i=int(slot) % count
             if counts[i]==0:levels[i]=level
             elif level>=0:levels[i]=max(levels[i],level)
             counts[i]+=1
         out.update(levels=levels.tolist(), counts=counts.tolist(), degrees=float(abs(angles[-1] - angles[0])),
                    frames=int(counts.sum()), note='Gaps need kept frames; color is the best distance band reached')
-    side._turn_coverage_cache = (token, out)
+    side._turn_frames = (key, turns, frame_levels)
     return out
 
 

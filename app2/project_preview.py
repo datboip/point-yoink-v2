@@ -17,6 +17,35 @@ RENDERED = 'gray-3'          # drawn here from the model, plain shaded, the same
 CHOSEN = 'chosen'            # View > Use this view as the project picture: the user's own pick stays
 VIEW = 'view-2'              # a grab of the Build view in a plain look: only for a model too big to draw here
 RENDER_LIMIT = 256 * 1024 ** 2
+CARD_FACES = 40000           # the card draws at most this many triangles
+
+
+def thin_mesh(path, max_faces=CARD_FACES):
+    """Every Nth triangle of a binary PLY, read straight from the file (memory-mapped): (V float32 (k,3), F (m,3)) with
+    only the vertices those triangles use, or None for a file this can't read (ASCII, mixed polygons, no faces). A model
+    too big to load whole still gets a card picture this way."""
+    import numpy as np
+    from scanner.stages import plyio
+    try:
+        fmt, els, off = plyio.read_header(path)
+        if fmt not in ('binary_little_endian', 'binary_big_endian') or [e[0] for e in els] != ['vertex', 'face']: return None
+        end = '<' if fmt == 'binary_little_endian' else '>'
+        (_, nv, vprops), (_, nf, fprops) = els
+        if not nf or any(len(p) != 2 for p in vprops) or len(fprops) != 1 or len(fprops[0]) != 4: return None
+        vdt = np.dtype([(p[0], end + p[1]) for p in vprops])
+        rec = np.dtype([('c', end + fprops[0][2]), ('i', end + fprops[0][3], (3,))])
+        if os.path.getsize(path) != off + nv * vdt.itemsize + nf * rec.itemsize: return None     # not all triangles
+        V = np.memmap(path, vdt, 'r', offset=off, shape=(nv,))
+        Fm = np.memmap(path, rec, 'r', offset=off + nv * vdt.itemsize, shape=(nf,))
+        pick = Fm[::max(1, (nf + max_faces - 1) // max_faces)]
+        if not (pick['c'] == 3).all(): return None
+        F = pick['i'].astype(np.int64)
+        if not len(F) or F.max() >= nv: return None
+        used, F = np.unique(F, return_inverse=True)
+        Vs = V[used]; P = np.stack([Vs['x'], Vs['y'], Vs['z']], 1).astype(np.float32)
+        return P, F.reshape(-1, 3)
+    except (OSError, ValueError, KeyError, IndexError):
+        return None
 
 
 def preview_tag(path):
@@ -155,23 +184,27 @@ def preview_bytes(row, force=False):
         if force: raise ValueError('Build a model to generate its preview.')
         return None
     from app2.builder.view_data import estimate_bytes, load_file
-    if estimate_bytes(row['model']) > RENDER_LIMIT:
-        if force: raise ValueError('Open the model in Build to save its preview.')
-        if tag == VIEW:                                     # too big to draw here: the plain-look grab Build saved is its picture
-            try:
-                with Image.open(cache) as source:
-                    source.thumbnail((560, 320)); data = io.BytesIO(); source.convert('RGB').save(data, format='PNG'); return data.getvalue()
-            except (OSError, ValueError): pass
-        return None
     import numpy as np
     import shade
-    model = load_file(row['model'])
+    if estimate_bytes(row['model']) > RENDER_LIMIT:
+        thin = thin_mesh(row['model'], CARD_FACES)          # a big model: only the triangles the card draws, read from the file
+        if thin is None:
+            if force: raise ValueError('Open the model in Build to save its preview.')
+            if tag == VIEW:                                 # unreadable this way: the plain-look grab Build saved is its picture
+                try:
+                    with Image.open(cache) as source:
+                        source.thumbnail((560, 320)); data = io.BytesIO(); source.convert('RGB').save(data, format='PNG'); return data.getvalue()
+                except (OSError, ValueError): pass
+            return None
+        model = dict(kind='mesh', V=thin[0], F=thin[1])
+    else:
+        model = load_file(row['model'])
     if model['kind'] != 'mesh' or not len(model['V']) or not len(model['F']):
         return None
     vertices = model['V'].astype(np.float64)
     vertices -= (vertices.min(0) + vertices.max(0)) / 2
     vertices *= .85 / max(float(np.abs(vertices).max()), 1e-9)
-    faces = model['F'][::max(1, (len(model['F']) + 39999) // 40000)]
+    faces = model['F'][::max(1, (len(model['F']) + CARD_FACES - 1) // CARD_FACES)]
     # Plain gray for every project, a colored scan too: a black part drawn in its own color was a dark smudge on the dark card
     # (2026-12-03: "does this have color or something"). The Build page still shows the color.
     image = shade.render(vertices, faces, size=(560, 320), grid=False, gizmo=False)

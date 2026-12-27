@@ -72,3 +72,19 @@ def test_only_well_known_sites_stay_and_never_with_a_query():
     s = Scrubber(CTX)
     assert s.scrub("see https://github.com/datboip/point-yoink-v2/issues?x=1#top now") == "see https://github.com/datboip/point-yoink-v2/issues now"
     assert s.scrub("sent to https://internal.corp.example/path?a=b ok") == "sent to <url> ok"
+
+
+def test_sides_are_numbered_inside_their_project(tmp_path):
+    """A project's only side reads side-1 as in the app, not the Nth side the report mentions (tester report, 2026-12)."""
+    lib = tmp_path / "Scans"; (lib / "ProjectLive12222026110000" / "data" / "12222026110100").mkdir(parents=True)
+    for sid in ("12222026113000", "12222026112000"):
+        (lib / "ProjectLive12222026112000" / "data" / sid).mkdir(parents=True)
+    text = ("saved side 12222026110100: 310 frames\n"
+            "  side 1: 310 frames -> %s/ProjectLive12222026110000/data/12222026110100\n"
+            "saved side 12222026113000: 166 frames\n"
+            "  side 2: 166 frames -> %s/ProjectLive12222026112000/data/12222026113000\n"
+            "matched side 09282026222119 alone\n" % (lib, lib))
+    out = Scrubber({"roots": [str(lib)], "home": "/nohome", "user": "nobody1", "host": "nohost1"}).scrub(text)
+    assert "saved side side-1: 310" in out and "Project-A/data/side-1" in out
+    assert "saved side side-2: 166" in out and "Project-B/data/side-2" in out      # its 2nd side by scan time (dir on disk)
+    assert "other-side-1" in out and "09282026222119" not in out

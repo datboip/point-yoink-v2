@@ -3,7 +3,7 @@
 (the session hands in the model picture when a side is saved). Owned by the session's worker thread."""
 import glob, os, shutil, time
 from app2.scan import fmt
-from table_plane import SidePlane
+from app2.scan.side_plane import SidePlane
 
 
 class Side:

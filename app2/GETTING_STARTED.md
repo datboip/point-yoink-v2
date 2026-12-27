@@ -61,7 +61,9 @@ Each tool tab shows what it will change before **Apply**: **Fill holes** outline
 
 Along the bottom of the view: **Look** has two buttons. **Shaded** flips to **Scan color**, **Flat facets** flips to **Points**. **Overlay** colors the model by **What is left** to scan, **Frame support** or **Capture distance**. **Home view** and **View** sit above the corner cube. Click a face of the cube to look straight at that side. While scanning, a dragged view keeps riding along with the scanner from your angle; Home view snaps back to the scanner's own view.
 
-**View → Perspective** or **Orthographic**. **Set this view as Front** or **Top** saves the direction with the project without rotating the mesh. The sides you name are used everywhere: **Home view** looks from above the front right corner (Top, Right and Front on the cube), and exports come out standing that way. **Orient for export** in Meshed sets it by the face that sits on the bed.
+**View → Perspective** or **Orthographic**. **Set this view as Front** or **Top** saves the direction with the project without rotating the mesh. The sides you name are used everywhere: **Home view** looks from above the front right corner (Top, Right and Front on the cube), and exports come out standing that way. Right-click the corner cube for the same two choices.
+
+The first time a built model is shown, the app asks **Which way is up?** **Looks right** keeps the bed as the bottom and where the scanner started as the front. **Change it** opens a small card in the view: turn the model until you are looking at its front and press **Set as Front**, look down on it and press **Set as Top**, then **Done**. **Orient for export** in Meshed is the precise way: click three spots on the face that sits on the bed.
 
 ## 6. Edit the shape
 

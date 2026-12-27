@@ -9,12 +9,14 @@ settings. Each has a default here, so a missing file means the shipped behavior.
   update_notice       bool                      look for a newer release once a day at start and say so (on by default)
   update_checked      int                       when it last looked (Unix time)
   update_seen         str                       the newest release it already told the user about (no repeats)
-  import_sort         list [column, ascending]  the Import list's sort, as last clicked (default Scanned, newest first)"""
+  import_sort         list [column, ascending]  the Import list's sort, as last clicked (default Scanned, newest first)
+  orientation_prompt  bool                      ask "Which way is up?" the first time a project's model is shown (on by default;
+                                                its "Don't ask again" box turns it off for every project)"""
 import json, os
 from pathlib import Path
 
 DEFAULTS = dict(default_look="shaded", light_minutes=5, timelapse_watermark=True, open_last=False, update_notice=True, update_checked=0, update_seen="", import_sort=[9, False],
-                start_timer=10)          # the last countdown picked from the Start button's arrow; Shift+Space uses it
+                start_timer=10, orientation_prompt=True)          # the last countdown picked from the Start button's arrow; Shift+Space uses it
 
 
 def _path():

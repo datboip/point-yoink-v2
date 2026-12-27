@@ -178,6 +178,22 @@ ORIENT = dict(
     flat="Those spots are almost in a line. Pick some further apart.",
     nomodel="Build the model first, then orient it.",
     saved_bottom="Bottom set from {n} spots.", saved_front="Front set to this view.", cleared="Orientation reset.",
+    easy="The quick way: turn the model, then right-click the cube in the corner and pick Set this view as Front or Top.",
+)
+
+# The first time a project's model is shown: is it the right way up? Change it opens the small panel in the view.
+ORIENT_ASK = dict(
+    title="Which way is up?",
+    text="The model is shown the way it was scanned: the bed is the bottom, and where the scanner started is the front. "
+         "If that looks right, you are done.",
+    ok="Looks right", change="Change it", never="Don't ask again",
+)
+ORIENT_EASY = dict(
+    text="Turn the model until you are looking at its front, then press Set as Front. For the top, look down on it and press Set as Top.",
+    later="Any time later: right-click the cube in the corner while the finished model is shown.",
+    front="Set as Front", top="Set as Top", done="Done",
+    set_front="Front set. Exports come out this way.", set_top="Top set. Exports come out this way.",
+    set_both="Front and Top set. Exports come out this way.",     # only when both hold: one view cannot give both
 )
 
 PANELS = {
@@ -620,10 +636,10 @@ ONETAP = dict(
     preset_label="Preset",
     presets=[("today", "Classic Yoink", "Standard blend at 0.4 mm, 300 frames a side, drops loose pieces under 3%."),
              ("revo", "Detail Yoink", "Points blend at 0.4 mm, loose pieces 1%, merge overlaps 0.21 mm, smooth 10 x2, Watertight quality 6."),
-             ("revo-device", "Deep Clean", "Loose pieces 15%, smooth 10 x10, quality 7. Removes more loose bits and softens the surface."),
+             ("revo-device", "Deep Clean", "Points blend at 0.25 mm, loose pieces 15%, smooth 10 x10, quality 7. Removes more loose bits and keeps fine detail."),
              ("plus", "Sharp Yoink", "Plus blend for a sharp surface and more detail."),
              ("quick", "Quick Peek", "Standard blend at 0.8 mm, 100 frames a side. A fast look while scanning."),
-             ("print", "Print Yoink", "Plus blend at 0.4 mm, then Finish for print: one smooth, closed model of 250k triangles, about 12.5 MB as STL.")],
+             ("print", "Print Yoink", "Points blend at 0.25 mm, then Finish for print: one smooth, closed model of 250k triangles, about 12.5 MB as STL.")],
     # any other PR.PRESETS name gets a chip with its note as the hint (the plus preset, once it lands)
     built="Already built: nothing to run.",
     cancel="Cancel", ok="Yoink it",
@@ -638,17 +654,17 @@ RECIPE = dict(
         "today": "Keeps fine detail and true depth, like raised text",
         "quick": "Fast check, low detail, can leave holes",
         "revo": "Very smooth new surface, fine text softens",
-        "revo-device": "Like Detail with more cleanup, biggest file",
+        "revo-device": "Finest detail, most cleanup, biggest file",
         "plus": "Closest to the scanner's own model, smooth on many sides",
         "print": "Small closed file ready to slice, fine text softens",
     },
     card_sub={                    # the card's second line (short: two cards share a row)
         "today": "Fine detail, true depth", "quick": "Fast check, low detail", "revo": "Very smooth, text softens",
-        "revo-device": "Smoothest, most cleanup", "plus": "Closest to the scanner", "print": "Small, closed, ready to slice",
+        "revo-device": "Finest detail, most cleanup", "plus": "Closest to the scanner", "print": "Small, closed, ready to slice",
     },
     card_facts={                  # the third line: a measured fact (12-side test scan)
         "today": "About 50 MB, noisy on many sides", "quick": "About 11 MB, very fast",
-        "revo": "About 120 MB, slower", "revo-device": "About 155 MB, slower",
+        "revo": "About 120 MB, slower", "revo-device": "Largest file, slowest",
         "plus": "About 45 MB, best on many sides", "print": "About 5 MB, fully closed",
     },
     all_options="All options and cards...",

@@ -31,7 +31,24 @@ def rot_deg(R):
 
 def clean_frame(d, cal, grid, jump_mm=3.0, grazing=80.0, depth_scale=0.1, cosang_out=None):
     """Same per-frame filter as fuse.py: drop depth jumps (edges, flying pixels) and surfaces seen edge-on.
-    cosang_out: a list to receive |cos(view angle)| per pixel, for a second, stricter cut without recomputing it."""
+    cosang_out: a list to receive |cos(view angle)| per pixel, for a second, stricter cut without recomputing it.
+
+    The filter runs on the rows and columns that hold depth and two more on each side: it looks one pixel around each
+    pixel, and outside them both results are 0 whatever it does. Its shifts wrap round the picture's edge; cut out,
+    they wrap round the block's edge, where the spare rows (or columns) of the far side are as empty as what lay past
+    the picture's edge. Depth at both ends of an axis leaves no spare ones, and that axis is then whole anyway. A block
+    of nearly the whole picture is not cut out."""
+    H, W = d.shape; rows = np.flatnonzero(d.any(1)); cols = np.flatnonzero(d.any(0))
+    r0, r1, c0, c1 = (max(rows[0] - 2, 0), min(rows[-1] + 3, H), max(cols[0] - 2, 0), min(cols[-1] + 3, W)) if len(rows) else (0, H, 0, W)
+    if (r1 - r0) * (c1 - c0) > 0.8 * H * W: return _clean_block(d, cal, grid, jump_mm, grazing, depth_scale, cosang_out)
+    part = (slice(r0, r1), slice(c0, c1)); angle = None if cosang_out is None else []
+    block = _clean_block(d[part], cal, (grid[0][part], grid[1][part]), jump_mm, grazing, depth_scale, angle)
+    out = np.zeros_like(d); out[part] = block
+    if angle is not None: cosang = np.zeros(d.shape, angle[0].dtype); cosang[part] = angle[0]; cosang_out.append(cosang)
+    return out
+
+def _clean_block(d, cal, grid, jump_mm, grazing, depth_scale, cosang_out):
+    """clean_frame's filter on a picture, or on a block of one with the matching block of the pixel grid."""
     fx, fy, cx, cy = cal
     z = d.astype(np.float32) * depth_scale; valid = z > 0
     jump = np.zeros_like(valid)

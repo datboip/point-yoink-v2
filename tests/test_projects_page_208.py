@@ -154,7 +154,8 @@ def test_the_view_grab_is_only_for_the_users_pick_or_a_model_too_big_to_draw(tmp
     os.utime(cache, ns=(time.time_ns() + 10**9,) * 2)
     assert preview_bytes(project_rows(tmp_path)[0])                        # its only picture
     Image.new('RGB', (560, 320), (40, 200, 60)).save(cache); os.utime(cache, ns=(time.time_ns() + 10**9,) * 2)
-    assert preview_bytes(project_rows(tmp_path)[0]) is None                # an untagged old grab is not shown, even then
+    raw = preview_bytes(project_rows(tmp_path)[0])                       # an untagged old grab is not shown, even then:
+    assert raw and _saturation(raw) < 40                                   # the card draws the model from a thinned read
 
 
 def test_close_project_in_the_shell_leaves_nothing_open_so_it_can_be_deleted(tmp_path):

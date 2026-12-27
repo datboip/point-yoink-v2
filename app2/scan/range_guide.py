@@ -26,20 +26,24 @@ def foreground_guess(depth):
     return np.isin(labels,ids) if len(ids) else None
 
 
+def _middle(shape):
+    """The central one-standard-deviation region of the image's pixel coordinates, as (rows, columns) slices. The rows
+    and the columns are tested on their own, so no picture of coordinates is built for every frame."""
+    h,w=shape;ry,rx=h/np.sqrt(12),w/np.sqrt(12)
+    rows=np.flatnonzero(np.abs(np.arange(h)-(h-1)/2)<=ry);cols=np.flatnonzero(np.abs(np.arange(w)-(w-1)/2)<=rx)
+    if not len(rows) or not len(cols):return slice(0,0),slice(0,0)
+    return slice(int(rows[0]),int(rows[-1])+1),slice(int(cols[0]),int(cols[-1])+1)
+
+
 def center_distance(depth):
-    h,w=depth.shape
-    # The central one-standard-deviation region of the image's pixel coordinates.
-    ry,rx=h/np.sqrt(12),w/np.sqrt(12)
-    v,u=np.indices(depth.shape)
-    keep=(depth>0)&(np.abs(u-(w-1)/2)<=rx)&(np.abs(v-(h-1)/2)<=ry)
-    return float(np.median(depth[keep]))*.1 if keep.any() else None
+    block=depth[_middle(depth.shape)];values=block[block>0]
+    return float(np.median(values))*.1 if values.size else None
 
 
 def center_fill(depth):
     """Share of the picture's middle that has depth, 0 to 1: how much the distance number can be trusted."""
-    h,w=depth.shape;ry,rx=h/np.sqrt(12),w/np.sqrt(12);v,u=np.indices(depth.shape)
-    middle=(np.abs(u-(w-1)/2)<=rx)&(np.abs(v-(h-1)/2)<=ry)
-    return float((depth[middle]>0).mean()) if middle.any() else 0.
+    block=depth[_middle(depth.shape)]
+    return float((block>0).mean()) if block.size else 0.
 
 
 THIN_FILL=.02          # under 2% of the middle with depth: the number is a guess from stray dots

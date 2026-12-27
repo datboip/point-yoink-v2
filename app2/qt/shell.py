@@ -1155,6 +1155,9 @@ class MainWindow(QMainWindow):
 
     def _save_view_orientation(self, basis):
         from app2.view_orientation import save_orientation, load_orientation
+        cube = self.sender()
+        if cube is not None and any(pane.view is not None and pane.view.nav_cube is cube for pane in (self.build.vp.main, self.build.vp.before)):
+            basis = self.build.cube_sides_set(basis)       # on a model with a saved orientation the export turns with it
         if self._orientation_project:
             try: save_orientation(self._orientation_project, basis)
             except (OSError, ValueError) as exc:

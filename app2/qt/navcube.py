@@ -56,7 +56,7 @@ class NavCube(QWidget):
         self.bottom_inset = bottom_inset; self._last_rotation = None
         self.setFixedSize(SIZE, SIZE); self.setMouseTracking(True); self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground); self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setToolTip("Click a face to look at that side. Drag to turn. Right-click: set Front or Top, Perspective or Orthographic.")
+        self.setToolTip("Click a face to look from that side. Drag to turn. Right-click to set Front or Top.")
         view._cube = self; view.installEventFilter(self); self._place()
 
     def set_bottom_inset(self, pixels):

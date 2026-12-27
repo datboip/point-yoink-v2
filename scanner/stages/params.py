@@ -539,7 +539,10 @@ def capture_hints(recipe, node, method, params, hints, with_params=None):
         elif len(rest) == 2 and rest[0] == method: specs, saved, name = METHOD_PARAMS.get((node, method), []), mp, rest[1]
         else: continue
         spec = next((p for p in specs if p.name == name), None)
-        if spec is None or name in saved or params.get(name) != spec.default: continue
+        if spec is None: continue
+        preset_set = PRESETS.get(recipe.get("preset"), {}).get("set", {})
+        from_preset = path in preset_set and preset_set[path] != spec.default and saved.get(name) == preset_set[path] == params.get(name)
+        if not from_preset and (name in saved or params.get(name) != spec.default): continue   # the scanner's own number beats a preset's, never the user's
         try: params[name] = spec.coerce(value)
         except (TypeError, ValueError): continue
         used.append(path)
@@ -566,9 +569,9 @@ PRESETS = {
              "set": {"fused.points.min_sides": 2, "side.platter.method": "plate", "fused.method": "points", "fused.point_distance": 0.4, "fused.points.step": 2, "fused.frames_per_side": 300,
                      "meshed.method": "auto", "meshed.poisson.quality": 6, "meshed.poisson.trim": 0.5, "meshed.poisson.taubin": 3},
              "reset_nodes": ["fused", "meshed"]},
-    "revo-device": {"note": "Revo's own numbers wherever a mapping exists (for A/B, not a default): points 0.4, isolation 15 %, overlap 0.21, smooth 10 x10, Poisson Q7",
-                    "set": {"fused.points.min_sides": 2, "side.platter.method": "plate", "fused.method": "points", "fused.point_distance": 0.4, "fused.frames_per_side": 300,
-                            "meshed.method": "auto", "meshed.poisson.quality": 7},
+    "revo-device": {"note": "Deep Clean: points 0.25 mm, isolation 15 %, overlap 0.21, smooth 10 x10, Poisson Q7, one light smoothing pass (0.4 mm + 3 passes lost about 0.2 mm of detail)",
+                    "set": {"fused.points.min_sides": 2, "side.platter.method": "plate", "fused.method": "points", "fused.point_distance": 0.25, "fused.frames_per_side": 300,
+                            "meshed.method": "auto", "meshed.poisson.quality": 7, "meshed.poisson.taubin": 1},
                     "reset_nodes": ["fused", "meshed"],
                     "ops": {"fused.points": [{"tool": "isolation", "params": {"rate": 15.0}},
                                              {"tool": "overlap", "params": {"distance": 0.21}},
@@ -578,7 +581,7 @@ PRESETS = {
              "reset_nodes": ["fused", "meshed"]},
     "print": {"note": "Deep Clean points, then Finish for print at the triangle target",
               "set": {"side.platter.method": "plate", "fused.method": "points", "fused.points.min_sides": 2,
-                      "fused.point_distance": 0.4, "fused.frames_per_side": 300, "meshed.method": "auto", "meshed.poisson.quality": 7},
+                      "fused.point_distance": 0.25, "fused.frames_per_side": 300, "meshed.method": "auto", "meshed.poisson.quality": 7, "meshed.poisson.taubin": 1},
               "reset_nodes": ["fused", "meshed"],
               "ops": {"fused.points": [{"tool": "isolation", "params": {"rate": 15.0}},
                                        {"tool": "overlap", "params": {"distance": 0.21}},

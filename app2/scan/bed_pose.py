@@ -40,6 +40,15 @@ class BedPoseGuide:
         self.last_hit=None;self.used_ir=0;self.used_color=0
         from app2.scan.bed_resume import Reference
         self.accepted_reference=Reference();self.step_hit=None;self.reference_samples=0
+        self._flat=None             # this frame's flat_scene answer: (depth, hit, bed, cal, answer)
+
+    def flat(self,d,cal,hit,model):
+        """flat_scene, worked out once a frame: step asks it and, when step gives no hint, before_step asks again for
+        the same picture, hit and bed. step forgets the answer when the next frame starts."""
+        kept=self._flat
+        if kept is not None and kept[0] is d and kept[1] is hit and kept[2] is model and kept[3]==tuple(cal):return kept[4]
+        answer=flat_scene(d,cal,hit,model);self._flat=(d,hit,model,tuple(cal),answer)
+        return answer
 
     def accepted(self,result):
         if self.reference is not None:return
@@ -60,7 +69,7 @@ class BedPoseGuide:
         import time
         from app2.scan.preview import RGB_CAL,decoded
         from app2.scan.color_bed import solve_pose,depth_pose
-        self.step_hit=None
+        self.step_hit=None;self._flat=None
         sb=side.bed.sb;model=sb.bed
         if not bed.has_dots(model) or sb.hints_off(side.ps):return False
         hit=bed.find_bed(d,ir,adapter.cal,model,prior=sb.prior_for(side.ps))
@@ -84,7 +93,7 @@ class BedPoseGuide:
                 tracker.resume_hint(pose(self.reference,self.correction@color['B_cam']))
                 self.used_color+=1
                 return True
-        if hit is not None and flat_scene(d,adapter.cal,hit,model):
+        if hit is not None and self.flat(d,adapter.cal,hit,model):
             if self.reference is None:
                 self.reference=sb.B_scan()
                 if self.reference is None:
@@ -103,7 +112,7 @@ class BedPoseGuide:
                 reference=self.reference if self.reference is not None else sb.B_scan()
                 if reference is not None:
                     T=pose(reference,self.correction@color['B_cam'])
-                    if self.last_hit is not None and flat_scene(d,adapter.cal,self.last_hit,model):tracker.marker_hint(T,color)
+                    if self.last_hit is not None and self.flat(d,adapter.cal,self.last_hit,model):tracker.marker_hint(T,color)
                     else:tracker.hint(T,guard_mm=bed.HINT_GUARD_MM,guard_deg=bed.HINT_GUARD_DEG)
                     self.used_color+=1
                     return True

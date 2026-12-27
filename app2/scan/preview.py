@@ -32,6 +32,9 @@ TURNS = profiles.turns()   # {"range": 1}: quarter turns clockwise that show a s
 GUIDE_POINTS = ("near", "far", "outline", "center", "part_center", "depth_outline", "box", "aim", "dots_xy", "missing_xy", "left_fov", "right_fov")
 
 
+QUARTER_TURNS = {1: cv2.ROTATE_90_CLOCKWISE, 2: cv2.ROTATE_180, 3: cv2.ROTATE_90_COUNTERCLOCKWISE}   # np.rot90(a, -k) for a picture, in one pass
+
+
 def turn_points(points, size, k):
     """Picture positions after k quarter turns clockwise. size: the picture's (width, height) before the turn."""
     p = np.asarray(points, float); w, h = size
@@ -56,7 +59,9 @@ class Upright:
         def make(a):
             if aspect and abs(aspect - a.shape[1] / a.shape[0]) > .01:
                 a = cv2.resize(a, (a.shape[1], round(a.shape[1] / aspect)), interpolation=cv2.INTER_AREA)
-            return np.ascontiguousarray(np.rot90(a, -self.k)) if self.k else a
+            if not self.k: return a
+            if a.dtype == np.uint8 and (a.ndim == 2 or (a.ndim == 3 and a.shape[2] in (3, 4))): return cv2.rotate(a, QUARTER_TURNS[self.k])
+            return np.ascontiguousarray(np.rot90(a, -self.k))
         return self.once(name, a, make)
 
     def guides(self, name, data):
@@ -289,6 +294,25 @@ CUT_DIM = np.array([40, 60, 90], np.uint16)             # what Cut below bed too
 DEPTH_TINT = ([6, 10, 6], [0, 70, 0])   # IR pixels with depth: x/10 per channel, plus this
 
 
+def _depth_tint(x): return (x.astype(np.uint16) * DEPTH_TINT[0] // 10 + DEPTH_TINT[1]).clip(0, 255).astype(np.uint8)
+def _platter_tint(x): return (x.astype(np.uint16) // 2 + np.array([80, 0, 110], np.uint16)).clip(0, 255).astype(np.uint8)
+
+
+def _tint_table(tint):
+    """A tint's answer for each of the 256 values a channel can hold, as cv2.LUT takes it."""
+    return np.ascontiguousarray(tint(np.arange(256, dtype=np.uint8)[:, None].repeat(3, 1)).reshape(256, 1, 3))
+
+
+DEPTH_TABLE, PLATTER_TABLE = _tint_table(_depth_tint), _tint_table(_platter_tint)
+
+
+def _paint(ir, mask, tint, table):
+    """tint the pixels of ir under mask. A tint works on each channel's value alone, so an 8-bit picture reads it from
+    the tint's table and copies it in under the mask, instead of pulling the pixels out, widening them and putting them back."""
+    if ir.dtype == np.uint8: cv2.copyTo(cv2.LUT(ir, table), mask.view(np.uint8), ir)
+    else: ir[mask] = tint(ir[mask])
+
+
 def ir_view(d, irl, cal, lost_now, geo, dots, cut=None, aim=True, outside_below_mm=None):
     """IR with the range cut tinted (green, red while lost), the platter the build will cut in violet with its rim as a
     dashed ring, what Cut below bed took (cut: flat pixel indices) dimmed, the table dots circled (green = matched to
@@ -298,8 +322,7 @@ def ir_view(d, irl, cal, lost_now, geo, dots, cut=None, aim=True, outside_below_
     if cut is not None and len(cut):
         f = ir.reshape(-1, 3); f[cut] = (f[cut].astype(np.uint16) // 3 + CUT_DIM // 3).astype(np.uint8)
     keep = d > 0
-    tint = DEPTH_TINT
-    ir[keep] = (ir[keep].astype(np.uint16) * tint[0] // 10 + tint[1]).clip(0, 255).astype(np.uint8)
+    _paint(ir, keep, _depth_tint, DEPTH_TABLE)
     if geo is not None:
         # Only pixels with depth at or under it are tinted, and the platter's rim is drawn as a ring. (Filling the whole
         # disc where there is no depth also painted every part of the part that gave no depth: seen live.)
@@ -317,7 +340,7 @@ def ir_view(d, irl, cal, lost_now, geo, dots, cut=None, aim=True, outside_below_
             threshold=OUTSIDE_BELOW_MM if outside_below_mm is None else outside_below_mm
             low = (P @ np.asarray(nc, np.float64) + oc < -threshold) if threshold>0 else np.zeros(len(P),bool)
             on[v[~(over | low)], u[~(over | low)]] = False
-        ir[on] = (ir[on].astype(np.uint16) // 2 + np.array([80, 0, 110], np.uint16)).clip(0, 255).astype(np.uint8)
+        _paint(ir, on, _platter_tint, PLATTER_TABLE)
         if cen is not None and rad_ is not None:                          # the platter's centre, camera frame
             if hasattr(rad_, "ring"):                                      # a rectangle, or a circle off the spin centre
                 ring = rad_.ring(nc, cen, 120); ring = np.vstack([ring, ring[:1]])
@@ -362,13 +385,36 @@ def decoded(jpeg):
     return image if key is jpeg else decode_colour(jpeg)
 
 
+def jpeg_size(jpeg):
+    """(width, height) from a JPEG's frame header, without decoding it; None when no frame header is found."""
+    b = bytes(jpeg[:65536]) if not isinstance(jpeg, bytes) else jpeg; i = 2; n = len(b)
+    if b[:2] != b"\xff\xd8": return None
+    while i + 9 < n:
+        if b[i] != 0xFF: return None
+        m = b[i + 1]
+        if m == 0xFF: i += 1                                              # fill bytes before a marker
+        elif m in (0x01, 0xD8) or 0xD0 <= m <= 0xD7: i += 2               # markers without a length
+        elif 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC): return (b[i + 7] << 8) | b[i + 8], (b[i + 5] << 8) | b[i + 6]
+        else: i += 2 + ((b[i + 2] << 8) | b[i + 3])
+    return None
+
+
+def half_too_small(size):
+    """Whether a JPEG of this (width, height), decoded at half size, is under the view's W x H whichever way up the
+    decoder hands it over (it may turn a picture by its orientation tag). False when the size is not known."""
+    if size is None: return False
+    w, h = (size[0] + 1) // 2, (size[1] + 1) // 2
+    return (w < W or h < H) and (h < W or w < H)
+
+
 def decode_colour(jpeg):
     """The color camera's JPEG resized to the calibrated 800x600 view. The JPEG decoder scales by powers of two while
     decoding, never below the view size (2000x1500 decodes at 1000x750, about 6x faster than full size)."""
     # OpenCV decodes at half size straight from the JPEG and lets go of the GIL while it works (PIL held it, and
     # the window thread starved color to about 11 of the camera's 24 frames a second)
-    raw = np.frombuffer(jpeg, np.uint8)
-    im = cv2.imdecode(raw, cv2.IMREAD_REDUCED_COLOR_2)
+    raw = np.frombuffer(jpeg, np.uint8); im = None
+    # a picture whose half size is under the view (a RANGE's 1280x800) would be decoded at half size only to be thrown away
+    if not half_too_small(jpeg_size(jpeg)): im = cv2.imdecode(raw, cv2.IMREAD_REDUCED_COLOR_2)
     if im is None or im.shape[1] < W or im.shape[0] < H: im = cv2.imdecode(raw, cv2.IMREAD_COLOR)
     if im is None: raise ValueError("color frame is not a JPEG")
     return cv2.cvtColor(cv2.resize(im, (W, H), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)

@@ -41,7 +41,8 @@ class BedCut:
         rx = (np.arange(self.w, dtype=np.float64) - cx) / fx; ry = (np.arange(self.h, dtype=np.float64) - cy) / fy
         self.RX = np.tile(rx, self.h).astype(np.float32); self.RY = np.repeat(ry, self.w).astype(np.float32)   # flat
         self.R2 = (self.RX * self.RX + self.RY * self.RY + 1.0).astype(np.float32)                             # |ray|^2
-        self._geo = None; self._pre = None
+        self._geo = None; self._pre = None      # the platter the whole-picture limits were made for, and those limits
+        self._seen = None                       # the platter the last frame asked for when it was not that one
 
     @staticmethod
     def _sd(P, nc, cen, rad):
@@ -50,12 +51,18 @@ class BedCut:
         q = P - cen; qn = q @ nc
         return np.sqrt(np.maximum((q * q).sum(1) - qn * qn, 0)) - float(rad)
 
-    def _prepare(self, nc, oc, cen, rad):
-        g = (nc, oc, cen, _size_key(rad), self.outside_below_mm)
-        if self._geo is not None and all(np.array_equal(a, b) if (a is not None and b is not None) else a is b
-                                         for a, b in zip(self._geo[:3], g[:3])) and self._geo[3:] == g[3:]:
-            return self._pre
-        dn = (self.RX * nc[0] + self.RY * nc[1] + nc[2]).astype(np.float32)          # n . ray
+    @staticmethod
+    def _same(a, b):
+        """Whether two platters (n, off, centre, size key, outside_below_mm) are the same one."""
+        return a is not None and all(np.array_equal(x, y) if (x is not None and y is not None) else x is y
+                                     for x, y in zip(a[:3], b[:3])) and a[3:] == b[3:]
+
+    def _limits(self, at, nc, oc, cen, rad):
+        """For the pixels at (flat indices, or slice(None) for the whole picture): the depths past which a pixel's point
+        lies under -BELOW_MM and under -OUTSIDE_BELOW_MM, and whether its ray meets the platter plane well inside the
+        outline or well outside it (None, None without an outline)."""
+        RX = self.RX[at]; RY = self.RY[at]
+        dn = (RX * nc[0] + RY * nc[1] + nc[2]).astype(np.float32)                    # n . ray
         den = dn * np.float32(self.scale)                                            # per depth unit
         def limit(h):                                   # depth unit past which a pixel's point lies under height h
             with np.errstate(divide="ignore", invalid="ignore"):
@@ -70,27 +77,44 @@ class BedCut:
             # inside (outside) the grown outline are inside (outside) for the whole band; the rest get exact maths
             with np.errstate(divide="ignore", invalid="ignore"):
                 t = np.where(dn < 0, -oc / dn, np.nan)
-                X = np.stack([t * self.RX, t * self.RY, t], 1).astype(np.float64)
+                X = np.stack([t * RX, t * RY, t], 1).astype(np.float64)
                 sd = np.full(len(t), np.inf); ok = np.isfinite(t)
                 sd[ok] = self._sd(X[ok], nc, cen, rad)
                 band_depth=max(BELOW_MM,self.outside_below_mm) if self.outside_below_mm else BELOW_MM
-                slack = band_depth * np.sqrt(np.maximum(self.R2 - dn * dn, 0)) / np.abs(dn) + 1.0
+                slack = band_depth * np.sqrt(np.maximum(self.R2[at] - dn * dn, 0)) / np.abs(dn) + 1.0
             in_f = (sd + slack < RIM_MM) & (dn < 0)
             out_f = ~((sd - slack <= RIM_MM) & (dn < 0))
-        self._geo = (nc.copy(), oc, None if cen is None else cen.copy(), _size_key(rad), self.outside_below_mm)
-        self._pre = (lim_below, lim_far, in_f, out_f)
+        return lim_below, lim_far, in_f, out_f
+
+    def _prepare(self, nc, oc, cen, rad):
+        """The whole picture's limits for this platter, kept until another platter is asked for."""
+        g = (nc, oc, cen, _size_key(rad), self.outside_below_mm)
+        if self._same(self._geo, g): return self._pre
+        self._pre = self._limits(slice(None), nc, oc, cen, rad)
+        self._geo = (nc.copy(), oc, None if cen is None else cen.copy(), g[3], g[4])
         return self._pre
 
     def cut(self, d, geo):
         """Flat indices (into d.ravel()) of the pixels to zero, sorted. geo: (n, off, centre or None, size or None) in
         the camera frame. Nothing is cut when the platter is not well below the camera (a wrong platter never eats the
-        part)."""
+        part).
+
+        A platter that stays put (a turntable in front of a still scanner) gets its limits as whole-picture tables,
+        kept from frame to frame. A platter carried by tracking is another one every frame, and tables for it would
+        be thrown away by the next: its limits are worked out for the pixels that hold depth only (nothing else can
+        be cut). A platter counts as staying put from the second frame running that asks for it."""
         nc, oc, cen, rad = geo
         nc = np.asarray(nc, np.float64); oc = float(oc)
         cen = None if (cen is None or rad is None) else np.asarray(cen, np.float64)
         if d.shape != (self.h, self.w) or oc <= 20.0 or not np.isfinite(nc).all(): return np.zeros(0, np.intp)
-        lim_below, lim_far, in_f, out_f = self._prepare(nc, oc, cen, None if cen is None else rad)
-        flat = d.reshape(-1)
+        rad = None if cen is None else rad
+        g = (nc, oc, cen, _size_key(rad), self.outside_below_mm)
+        flat = d.reshape(-1); at = None
+        if self._same(self._geo, g) or self._same(self._seen, g): lim_below, lim_far, in_f, out_f = self._prepare(nc, oc, cen, rad)
+        else:
+            self._seen = (nc.copy(), oc, None if cen is None else cen.copy(), g[3], g[4])
+            at = np.flatnonzero(flat); flat = flat[at]
+            lim_below, lim_far, in_f, out_f = self._limits(at, nc, oc, cen, rad)
         cut = flat > lim_below                                               # under the platter's plane
         if cen is not None:
             far = flat > lim_far                                             # far under it: the table, the floor
@@ -98,10 +122,12 @@ class BedCut:
             cut = far | (cut & in_f)
             bi = np.flatnonzero(band)
             if len(bi):
+                rays = bi if at is None else at[bi]
                 z = flat[bi].astype(np.float64) * self.scale
-                P = np.stack([z * self.RX[bi], z * self.RY[bi], z], 1)
+                P = np.stack([z * self.RX[rays], z * self.RY[rays], z], 1)
                 cut[bi[self._sd(P, nc, cen, rad) < RIM_MM]] = True
-        return np.flatnonzero(cut)
+        cut = np.flatnonzero(cut)
+        return cut if at is None else at[cut]
 
     def apply(self, d, geo):
         """Zero the pixels below the bed in d (in place). Returns their flat indices."""

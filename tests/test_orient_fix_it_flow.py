@@ -1,17 +1,17 @@
-"""After a build, "Fix it" opens Orient ready to pick spots on the model (a tester had to press Reset orientation
-first), and once Set bottom is pressed picking stops, so a stray click no longer starts a new set (2026-12-18)."""
+"""The Orient row opens Orient ready to pick spots on the model (a tester had to press Reset orientation first), and
+once Set bottom is pressed picking stops, so a stray click no longer starts a new set. The first-open question no
+longer leads here: its Change it opens the quick card (tests/test_orient_easy_way.py)."""
 import numpy as np
 from PySide6.QtWidgets import QApplication
 from test_app2_mesh_edit_flow import workspace  # noqa: F401  (the fixture)
 
 
-def test_fix_it_arms_picking_and_set_bottom_ends_it(workspace):
+def test_orient_row_arms_picking_and_set_bottom_ends_it(workspace):
     page, engine, _ = workspace
-    page.host_root = engine.p.root; page._orientation_prompt_ready = True
-    page._maybe_prompt_orientation()
-    next(b for b in page._orientation_prompt.buttons() if b.text() == 'Fix it').click(); QApplication.processEvents()
+    page.host_root = engine.p.root
+    page._pick_stage('orient'); QApplication.processEvents()
     v = page.vp.view
-    print("tool after Fix it:", v.tool, page._orient_on())
+    print("tool after the Orient row:", v.tool, page._orient_on())
     assert page._orient_on() and v.tool == "pairpick"
     for p in ([-5, -5, -2], [5, -5, -2], [0, 5, -2]): page._orient_add(np.array(p, float))
     page._orient_set_bottom(); QApplication.processEvents()

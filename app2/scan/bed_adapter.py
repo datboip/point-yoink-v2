@@ -299,8 +299,7 @@ class ScannerBed:
                 tracker.marker_required=True
                 return
             if st.pose_guide.last_hit is not None:
-                from app2.scan.bed_pose import flat_scene
-                if flat_scene(d,self.cal,st.pose_guide.last_hit,st.sb.bed):
+                if st.pose_guide.flat(d,self.cal,st.pose_guide.last_hit,st.sb.bed):   # step has just asked this of the same frame
                     tracker.marker_required=True
                     return
         needed = (side.ps > 0 and side.idx == 0) or (last is not None and not last["ok"])
@@ -435,9 +434,17 @@ class ScannerBed:
         if sb is None or sb.bed is None: return "bed: Auto (no bed learned)"
         if sb.found: return "bed: found (%d dots)" % sb.dots_matched
         if sb.state.startswith("vetoed"): return "bed: Auto (bed disagreed)"
-        return "bed: looking for it" if (recording and side.idx - sb.look_from(side.ps) <= bedlib.POOL_TO) else "bed: Auto"
+        if recording and side.idx - sb.look_from(side.ps) <= bedlib.POOL_TO: return "bed: looking for it"
+        # past the first frames the learned bed is no longer searched for: "Auto" only once Auto has placed a bed of its
+        # own on this side (the plane it found in the side's frames); until then none is placed, and the status says so
+        table = getattr(side, "table", None)
+        return "bed: Auto" if (table is not None and table.cached_plane() is not None) else "bed: looking for it"
 
-    def card_base(self, side): return "bed" if self.found(side) else "auto"
+    def card_base(self, side):
+        """The side card's bed tag: "bed" (found), "looking" (a learned bed not found, and Auto has placed none of its
+        own on this side yet: what the status line calls looking for it) or "auto"."""
+        if self.found(side): return "bed"
+        return "looking" if self.base_text(side, False) == "bed: looking for it" else "auto"
 
     # ------------------------------------------------------------------ saving
     def _write_platter(self, side, tp):

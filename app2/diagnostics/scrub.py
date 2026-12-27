@@ -21,6 +21,7 @@ MAC_CISCO = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{4}\.){2}[0-9A-Fa-f]{4}(?
 OTHER_HOME = re.compile(r"(?:/home/|/Users/|[A-Za-z]:\\Users\\)[^/\\\s:'\"]+")
 PROJECT_NAME = re.compile(r"Project(?:Live)?(?:Merged-)?[0-9][0-9-]{5,}")
 SIDE_ID = re.compile(r"(?<!\d)\d{14}(?!\d)")
+SIDE_IN_PROJECT = re.compile(r"([^/\\\s\"'<>]+)[/\\]data[/\\](\d{14})(?!\d)")    # <project folder>/data/<side id>
 WIFI_CODE = re.compile(r"(?i)(\b(?:Wi[- ]?Fi|WLAN|share|pair(?:ing)?|scanner)\b(?:\s+\w+){0,2}\s+code\s*[:=#]?\s*)(\d{4,8})\b")
 WIFI_CODE_KEY = re.compile(r"(?i)(\b(?:wifi|share|pairing)[_-]?code\b[\"']?\s*[:=]\s*[\"']?)(\d{4,8})\b")
 SERIAL = re.compile(r"(?i)(\b(?:serial(?:\s+number)?|iSerial|sn|s/n)\b\s*[:=#]?\s*)([A-Za-z0-9._-]{6,})")
@@ -55,6 +56,34 @@ class Scrubber:
         self.projects = [p for p in c.get("projects", []) if p]
         self.extra = [e for e in c.get("extra", []) if e]
         self.alias = {}                                            # literal -> alias, stable inside this report
+        self.side_no = {}                                          # side id -> its number inside its project
+
+    def _side_numbers(self, text):
+        """Side ids that the text (or the library on disk) ties to a project -> that side's number inside its project, so a
+        project's only side reads side-1 as in the app, not the eighth side the report happened to mention. Sides are
+        counted in scan order (the id is MMDDYYYYHHMMSS)."""
+        by_project = {}
+        for proj, sid in SIDE_IN_PROJECT.findall(text): by_project.setdefault(proj, set()).add(sid)
+        for proj in list(by_project):
+            for root in self.roots:                                # all of the project's sides, when its folder is there
+                try: names = os.listdir(os.path.join(root, proj, "data"))
+                except OSError: continue
+                by_project[proj].update(n for n in names if re.fullmatch(r"\d{14}", n)); break
+        when = lambda sid: (sid[4:8], sid[0:4], sid[8:])
+        out = {}
+        for sids in by_project.values():
+            for i, sid in enumerate(sorted(sids, key=when)): out.setdefault(sid, i + 1)
+        return out
+
+    def _side(self, sid):
+        n = self.side_no.get(sid)
+        if n is not None: return "side-%d" % n
+        # a side the text does not tie to a project: counted on its own, named apart when per-project numbers are in use
+        a = self.alias.get(("side", sid))
+        if a is None:
+            k = sum(1 for key in self.alias if key[0] == "side")
+            a = self.alias[("side", sid)] = ("other-side-%d" if self.side_no else "side-%d") % (k + 1)
+        return a
 
     def _next(self, kind, key):
         a = self.alias.get((kind, key))
@@ -65,6 +94,7 @@ class Scrubber:
 
     def scrub(self, text):
         t = str(text)
+        self.side_no = self._side_numbers(t)
         # 1. things the app knows: longest first so a project path goes before the folder around it
         for p in sorted(set(self.projects), key=len, reverse=True):
             alias = self._next("project", os.path.basename(p.rstrip("/\\")))
@@ -76,7 +106,7 @@ class Scrubber:
             t = re.sub(re.escape(lit), "<hidden>", t, flags=re.I)
         # 2. patterns
         t = PROJECT_NAME.sub(lambda m: self._next("project", m.group(0)), t)
-        t = SIDE_ID.sub(lambda m: self._next("side", m.group(0)), t)
+        t = SIDE_ID.sub(lambda m: self._side(m.group(0)), t)
         t = URL.sub(_url_alias, t)
         t = SCP_URL.sub("<url>", t)
         t = LABELED_TOKEN.sub(lambda m: m.group(0) if m.group(2).lower() in EMPTY_VALUES

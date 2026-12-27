@@ -229,6 +229,7 @@ Questions about licensing: [@datboip on X](https://x.com/datboip).
 Testing and reports make PointYoink better, and you do not need to write code to help. Thank you to:
 
 - [ghost_iq_0](https://forum.revopoint3d.com/u/ghost_iq_0) (Revopoint forum): testing and information
+- [bernieke](https://github.com/bernieke) (GitHub): reports and sample scans that led to MIRACO Plus import and color scan fixes
 
 ## Credits
 

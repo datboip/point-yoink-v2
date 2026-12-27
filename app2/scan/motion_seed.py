@@ -179,8 +179,9 @@ class TurntableOrbit:
         self.poses.append(np.asarray(T).copy())
         # The existing table detector also needs at least eight observed frames.
         if len(self.poses)<8:return
-        first=self.poses[0];deltas=[T@np.linalg.inv(first) for T in self.poses]
-        vectors=np.array([Rotation.from_matrix(D[:3,:3]).as_rotvec() for D in deltas])
+        # the window's poses as one stack: the same sums as pose by pose, without forty passes through numpy and scipy
+        first=self.poses[0];deltas=np.stack(self.poses)@np.linalg.inv(first)
+        vectors=Rotation.from_matrix(deltas[:,:3,:3]).as_rotvec()
         _,_,axes=np.linalg.svd(vectors,full_matrices=False);axis=axes[0]
         angles=vectors@axis
         from table_plane import SidePlane
@@ -189,10 +190,9 @@ class TurntableOrbit:
         if np.ptp(angles)<np.radians(min_arc):return
         transverse=vectors-angles[:,None]*axis
         if np.max(np.linalg.norm(transverse,axis=1))>np.radians(AGREE_DEG):return
-        rotations=Rotation.from_rotvec(angles[:,None]*axis).as_matrix()
-        A=np.concatenate([np.eye(3)-R for R in rotations]);b=np.concatenate([D[:3,3] for D in deltas])
-        center=np.linalg.lstsq(A,b,rcond=None)[0]
-        errors=np.array([(np.eye(3)-R)@center-D[:3,3] for R,D in zip(rotations,deltas)])
+        A=np.eye(3)-Rotation.from_rotvec(angles[:,None]*axis).as_matrix();moves=deltas[:,:3,3]
+        center=np.linalg.lstsq(A.reshape(-1,3),moves.reshape(-1),rcond=None)[0]
+        errors=A@center-moves
         if np.max(np.linalg.norm(errors,axis=1))>self.tolerance:return
         if np.linalg.norm(np.cross(axis,center))<self.tolerance:return
         self.model=dict(first=first,axis=axis,center=center,residual_mm=float(np.max(np.linalg.norm(errors,axis=1))*1000),frames=len(self.poses))

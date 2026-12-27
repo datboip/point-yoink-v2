@@ -21,6 +21,7 @@ come from the page (this widget never takes focus). Arrays are handed over and n
 the GPU in paintGL, where the context is current. No MSAA: the depth buffer is read back for visible-only selection."""
 import time
 import numpy as np
+from app2.qt import view_cursors as VC
 from PySide6.QtCore import Qt, Signal, QPointF, QRectF, QTimer
 from PySide6.QtGui import QPainter, QPainterPath, QPen, QColor, QImage, QPolygonF
 from PySide6.QtWidgets import QWidget
@@ -713,10 +714,10 @@ class EditView(QOpenGLWidget):
         g = self.gizmo
         if g is not None and g.get("adrag") is not None:
             g["mm"] = g["adrag"].moved((e.position().x(), e.position().y()), bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier))
-            g["pos"] = e.position(); self.arrow_move.emit(g["adrag"].k, g["mm"], False); self.overlay.update(); return
+            g["pos"] = e.position(); VC.show_drag(self, False); self.arrow_move.emit(g["adrag"].k, g["mm"], False); self.overlay.update(); return
         if g is not None and g.get("drag") is not None:
             g["deg"] = g["drag"].angle((e.position().x(), e.position().y()), bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier))
-            g["pos"] = e.position(); self.ring_turn.emit(g["drag"].k, g["deg"], False); self.overlay.update(); return
+            g["pos"] = e.position(); VC.show_drag(self, True); self.ring_turn.emit(g["drag"].k, g["deg"], False); self.overlay.update(); return
         if g is not None and self._drag is None:
             ka = self._arrow_at(e.position()); k = None if ka is not None else self._ring_at(e.position())
             if ka != g.get("ahover") or k != g.get("hover"): g["ahover"] = ka; g["hover"] = k; self.overlay.update()
@@ -732,12 +733,14 @@ class EditView(QOpenGLWidget):
             else: self._stroke.append(e.position())
             self.overlay.update(); return
         turn = self._btn == (Qt.MouseButton.RightButton if self._armed() else Qt.MouseButton.LeftButton)
+        VC.show_drag(self, turn)                            # the pointer says turn or move
         if turn: self.cam.orbit(d.x(), d.y())
         else:
             w, h = self._px(); r = self.devicePixelRatioF(); self.cam.pan(d.x() * r, d.y() * r, h, w / h)
         self.camera_moved.emit(); self.update()
 
     def mouseReleaseEvent(self, e):
+        VC.end_drag(self)
         g = self.gizmo
         if g is not None and g.get("adrag") is not None:
             k, mm = g["adrag"].k, g.get("mm", 0.0); g.update(adrag=None, mm=0.0, pos=None); self.overlay.update()

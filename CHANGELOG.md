@@ -2,6 +2,23 @@
 
 All notable changes to PointYoink.
 
+## 2.0.13-preview.3
+
+- Orient: the first time a built model is shown, the app asks "Which way is up?". Looks right keeps it as it is. Change it opens a small card: turn the model, then press Set as Front or Set as Top. Both turn the export too, and a checkbox stops the question for good.
+- Orient: marking points works. The pick tool stays on once the model is drawn again and comes back when Compare is closed.
+- Scanning is faster: a frame takes about a third less time on a MIRACO and a quarter less on a RANGE, and long sides no longer slow down as they grow.
+- A Range set by hand stays as set. With Auto range off, Start no longer widens it, and a picture with no depth no longer opens it to 1000 mm.
+- When the scanner's pictures arrive with no depth in them, the hint line says so and what to do. An INSPIRE 2 is sent its start settings again, up to three times.
+- The bed status no longer says Auto while the bed is still being looked for.
+- Auto range measures in the middle of the picture on every scanner. On an INSPIRE 2 and a RANGE it measured off-center.
+- Deep Clean keeps finer detail (points 0.25 mm, quality 7, one light smoothing pass), and Print matches it.
+- Project cards show a picture of a big model too, instead of "Too big to preview".
+- Scrolling lists fade at the top and bottom edges instead of cutting off flat.
+- 3D views: the pointer shows a turning arrow while you turn the model and a closed hand while you move it.
+- Replay plays each side at the size it was recorded at.
+
+Thanks to [ghost_iq_0](https://forum.revopoint3d.com/u/ghost_iq_0) for testing and information that led to the Range, no-depth and bed status fixes.
+
 ## 2.0.12
 
 - Live scanning works without an NVIDIA graphics card. It runs on the CPU, slower, and the hint line says so.
@@ -28,7 +45,7 @@ Thanks to [ghost_iq_0](https://forum.revopoint3d.com/u/ghost_iq_0) for testing a
 
 ## 2.0.11
 
-- MIRACO Plus scans import: Prepare reads their frames, and a Near+Far scan becomes two sides. Thanks to bernieke.
+- MIRACO Plus scans import: Prepare reads their frames, and a Near+Far scan becomes two sides. Thanks to [bernieke](https://github.com/bernieke).
 - Scan color shows the scanner's photo texture when the scan has one, so printed text and small detail stay sharp.
 - Test a scanner keeps your answers when the scanner drops off USB or the window closes. Thanks to [ghost_iq_0](https://forum.revopoint3d.com/u/ghost_iq_0).
 - Prepare refuses a scan folder that contains links.
@@ -40,8 +57,8 @@ Thanks to [ghost_iq_0](https://forum.revopoint3d.com/u/ghost_iq_0) for testing a
 - Import leaves out empty sides (scan starts with no frames) and says how many.
 - The Import list starts sorted by date scanned, newest first, and remembers the sort you pick.
 - The Import list no longer jumps while the scanner is read.
-- Imported folders lose the "project" the MIRACO puts in front of a typed name ("projectjudo trophy" is now "judo trophy"). Thanks to bernieke.
-- Scanner models with color open in color, and Projects cards and the model panel say when a scan has color. Thanks to bernieke.
+- Imported folders lose the "project" the MIRACO puts in front of a typed name ("projectjudo trophy" is now "judo trophy"). Thanks to [bernieke](https://github.com/bernieke).
+- Scanner models with color open in color, and Projects cards and the model panel say when a scan has color. Thanks to [bernieke](https://github.com/bernieke).
 - Export as OBJ includes the scanner's photo texture when the scan has one.
 - Scans whose frames this version can't read say so, instead of opening an empty Build.
 - Export... is now More formats...

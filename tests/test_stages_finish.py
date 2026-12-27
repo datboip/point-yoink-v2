@@ -70,7 +70,7 @@ class F1Registered(unittest.TestCase):
     def test_print_preset(self):
         r = PR.apply_preset({}, "print")
         self.assertEqual(PR.method_of(r, "fused"), "points")
-        self.assertEqual(PR.resolve(r, "fused", "points")["point_distance"], 0.4)
+        self.assertEqual(PR.resolve(r, "fused", "points")["point_distance"], 0.25)
         self.assertEqual(PR.resolve(r, "fused", "points")["frames_per_side"], 300)
         self.assertEqual([o["tool"] for o in r["ops"]["meshed"]], ["finish"])
         self.assertEqual([o["tool"] for o in r["ops"]["fused.points"]], ["isolation", "overlap", "smooth"])

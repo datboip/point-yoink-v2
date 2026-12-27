@@ -152,7 +152,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         # scans, 2026-11-15); a dot look every 0.3 s pulled each fit about 1 mm toward the dots' pose and the live
         # model shook in a 4-frame rhythm, with a refused fit every 4th frame (2026-11-28)
         if getattr(cfg, "model", "miraco") in ("range", "inspire2"): self.bed.hint_rest_s = None
-        self._skipped = 0; self._skipped_said = 0.
+        self._skipped = 0; self._skipped_said = 0.; self._misfits = 0
         self._cmds = queue.Queue(); self._frames = deque(); self._flock = threading.Lock(); self._wake = threading.Event()
         self._arrivals = deque(maxlen=64); self._stop = False; self._closed_sent = False; self.closed = threading.Event()
         # scan state: written by the worker thread only
@@ -191,6 +191,10 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         self._holding = False; self._dropped = 0; self._dropped_said = 0.0; self._then = None; self.home_seq = 0
         from app2.scan.stream_health import StreamHealth
         self.stream_health=StreamHealth(self._arrivals.maxlen);self.stream_warning="";self.range_guide=None;self.lost_display_until=0.
+        from app2.scan.no_depth import NoDepth
+        # frames that arrive with no depth in them: a live scanner only (a replay plays what was saved)
+        self.no_depth=NoDepth(getattr(source,'start_resends',0)) if getattr(source,'live',False) else None
+        self._no_depth_conn=getattr(source,'gen',0)
         self._unsure_said = None
         # showing a saved side again (picked, not loaded on the tracker): its last cloud from this session (GL mode),
         # else its own mesh from the last build, else its picture. _viewer: the one separate 3D window (viewer.py)
@@ -546,7 +550,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         from app2.scan.scan_mode import profile,device_profile
         model=getattr(self.cfg,'model','miraco')
         if model!='miraco':return dict(device_profile(model),near=int(self.near),far=int(self.far),scanner=model)
-        return profile(getattr(self,'scan_mode','near'),self.cal,getattr(self,'_scan_depth',None),self.near,self.far)
+        return profile(getattr(self,'scan_mode','near'),self.cal,getattr(self,'_scan_depth',None),self.near,self.far,widen=getattr(self,'auto_range',True))
 
     def _stamp_scan_profile(self,profile):
         import hashlib,copy
@@ -626,8 +630,22 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
             if sample is not None: return sample['jpeg']
         return self.source.colour() if getattr(self.source,'colour',None) else None
 
+    def _fits(self, fr):
+        """Source thread: is this frame the size the session was opened for (cfg.w x cfg.h, which the tracker, the bed
+        cut and the side's property.rvproj were all set up with)? A frame of another size is left out, and the first
+        one is said: recorded, it would put files of another size into a side that names this one. A replay hands such
+        frames out when a side of the project was made by another scanner than the session's calibration is for."""
+        want = (self.cfg.h, self.cfg.w)
+        if getattr(fr.depth, "shape", None) == want and getattr(fr.irl, "shape", None) == want: return True
+        self._misfits += 1
+        if self._misfits == 1:
+            h, w = fr.depth.shape[:2] if getattr(fr.depth, "ndim", 0) >= 2 else (0, 0)
+            self._log("left out a frame of %d x %d: this scan is for %d x %d frames, and frames of another size are not shown or recorded" % (w, h, self.cfg.w, self.cfg.h))
+        return False
+
     def _on_frame(self, fr):
         from app2.scan import timing; timing.mark('frame_in')
+        if not self._fits(fr): self.source.ack(); return       # acknowledged, so a replay in lockstep goes on to its next frame
         if self.composer is not None: self.composer.lockstep = not getattr(self,'smooth_color',False)
         if self.save_color and hasattr(self.source,"color_sample"):
             fr.meta=dict(fr.meta or {});fr.meta["saved_color"]=self.source.color_sample(fr.t)
@@ -822,7 +840,9 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         self._update_bed_observation(fr)
         from app2.scan import timing; timing.mark('scene_start'); scene=self._measure_scene(fr); timing.mark('scene_end')
         previous_warning=self.stream_warning
-        self.stream_warning=self.stream_health.add(fr.t,np.count_nonzero(fr.depth))
+        valid=np.count_nonzero(fr.depth)
+        self.stream_warning=self.stream_health.add(fr.t,valid)
+        if self.no_depth is not None:self._no_depth_frame(fr.t,valid)
         color=getattr(self.source,'color_problem','')
         if color and not self.stream_warning:
             self.stream_warning=color
@@ -868,9 +888,11 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
                 self.__dict__.setdefault('_mode_ranges',{})[getattr(self,'scan_mode','near')]=(int(self.near),int(self.far))
                 save(near=self.near,far=self.far,mode_ranges={k:list(v) for k,v in self._mode_ranges.items()})
         side=self.picked
-        if getattr(self,'scan_mode','near')=='far' and side is not None and not side.frames and 'distance_mm' not in getattr(side,'scan_profile',{}):
+        # a Distance scan side's first frame with depth measures its distance and detail. Only Auto range may open the
+        # Range to that frame: with Auto range off the Range stays as set, and a frame with no depth measures nothing
+        if getattr(self,'scan_mode','near')=='far' and side is not None and not side.frames and 'distance_mm' not in getattr(side,'scan_profile',{}) and fr.depth.any():
             from app2.scan.scan_mode import profile,write
-            side.scan_profile.update(profile('far',self.cal,fr.depth,self.near,self.far));self._stamp_scan_profile(side.scan_profile);write(side.folder,side.scan_profile)
+            side.scan_profile.update(profile('far',self.cal,fr.depth,self.near,self.far,widen=self.auto_range));self._stamp_scan_profile(side.scan_profile);write(side.folder,side.scan_profile)
             self.near,self.far=side.scan_profile['near'],side.scan_profile['far']
             if self.host.has(side):self.host.new(side)
             self._sync_scan_geometry()
@@ -1283,10 +1305,11 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
             if pl is not None:
                 keep=V@np.asarray(pl[0],np.float32)+np.float32(pl[1])>LOW_MM
                 if not keep.all():
-                    tri=keep[Fc].all(1);Fc=Fc[tri];used=np.zeros(len(V),bool);used[Fc.ravel()]=True
-                    remap=np.cumsum(used)-1;V,N,Fc=V[used],N[used],remap[Fc].astype(np.int32)
+                    tri=keep[Fc[:,0]]&keep[Fc[:,1]]&keep[Fc[:,2]];Fc=Fc[tri];used=np.zeros(len(V),bool);used[Fc.ravel()]=True
+                    remap=np.cumsum(used,dtype=np.int32);remap-=1;V,N,Fc=V[used],N[used],remap[Fc]      # the kept vertices' new numbers
         if not len(Fc):payload['surface_soon']=True;return
-        payload.update(V=V,VN=N,F=Fc,VL=cell_lookup(payload['P'],payload['L'],V,0),VB=cell_lookup(payload['P'],payload['B'],V,255))
+        VL,VB=cell_lookups(payload['P'],(payload['L'],payload['B']),V,(0,255))
+        payload.update(V=V,VN=N,F=Fc,VL=VL,VB=VB)
 
     def _carry_distance(self,sd,P,B,shown=None):
         """Distance colors for a new model cloud from the last measured one, by 2 mm grid cell, so the view shows the
@@ -1911,6 +1934,21 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
     def _pause_build(self, on):
         if self.runner is not None: (self.runner.pause if on else self.runner.resume)()
 
+    def _no_depth_frame(self,t,valid):
+        """Frames that keep arriving with no depth in them are said on the hint line, and an INSPIRE 2 gets its own
+        start lines again, at most start_resends times on one connection (source.resend_start). What Start does is not
+        changed."""
+        from app2.scan.no_depth import EMPTY_BELOW
+        watch=self.no_depth;conn=getattr(self.source,'gen',0)
+        if conn!=self._no_depth_conn:self._no_depth_conn=conn;watch.connected()      # connected anew: the count of re-sent starts is per connection
+        before=watch.state;again=watch.add(t,valid)
+        if watch.state and not before:self._log("The scanner's pictures arrive, but there has been no depth in them for %d s." % round(t-watch.since))
+        if again:
+            if self.source.resend_start():self._log("Sending the scanner its start settings again (%d of %d)." % (watch.resent,watch.restarts))
+            else:watch.give_up()
+        elif before and before!=watch.state and watch.state:self._log("Still no depth after sending the start settings again %d times." % watch.resent)
+        if before and not watch.state and valid>=EMPTY_BELOW:self._log("Depth is arriving again.")    # not after a gap or a late frame that is still empty
+
     # ------------------------------------------------------------------ stream watchdog
     def _watch_stream(self):
         """No frames for 4 s: pause the side (and save it) and say so. Then retry the stream every 3 s while the device
@@ -1920,6 +1958,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         if quiet < 4.0 and not self.source.dead: return
         there = self.source.present(); first = self.cam is None
         self.cam = "noframes" if there else ("replay_end" if self.source.kind == "replay" else "gone"); self.quiet = quiet
+        if self.no_depth is not None:self.no_depth.reset()          # no frames at all is the watchdog's to say
         if first:
             if self.recording and self.picked is not None:
                 self.recording = False; self._save(self.picked); self._emit_sides()
@@ -1947,6 +1986,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
                          n_sides=len(sides), any_frames=any(s.frames for s in sides),
                          model_exists=os.path.exists(os.path.join(self.project.path, "model.ply")), build_msg=self.build_msg,
                          cam=self.cam, slow=self.slow, near=self.near, far=self.far, gain=self.gain,
+                         no_depth=self.no_depth.state if getattr(self,'no_depth',None) is not None else '',
                          auto_range=self.auto_range, auto_gain=self.auto_gain, led=self.led, has_led=self.source.has_led,
                          project=self.project.path, source_kind=self.source.kind, source_label=self.source.label,
                          cal=tuple(self.cal), model_view=self.cfg.model_view,
@@ -2056,12 +2096,19 @@ def depth_band_fill(P,B,T,profile,depth=None,cal=None,tol_mm=6.0):
 def cell_lookup(src,values,dst,missing,mm=2.0):
     """values of src points (mm) for dst points that share a cell mm wide with one of them, else missing. A sorted
     key search: tens of milliseconds where a tree search on every refresh slowed the frames down."""
-    values=np.asarray(values);out=np.full(len(dst),missing,values.dtype);todo=np.arange(len(dst))
+    return cell_lookups(src,(values,),dst,(missing,),mm)[0]
+
+
+def cell_lookups(src,values,dst,missing,mm=2.0):
+    """cell_lookup for several value arrays of the same src points (values and missing: one per array). The cells, their
+    sort and the search do not depend on the values, so they are worked out once for all of them."""
+    values=[np.asarray(v) for v in values];outs=[np.full(len(dst),m,v.dtype) for v,m in zip(values,missing)];todo=np.arange(len(dst))
     for shift in (0.0,mm/2):                              # a second grid, half a cell over, catches points just across a wall
         def keys(Q):
             Q=np.floor((np.asarray(Q,np.float64)+shift)/mm).astype(np.int64);return (Q[:,0]*73856093)^(Q[:,1]*19349663)^(Q[:,2]*83492791)
         ks=keys(src);order=np.argsort(ks,kind='stable');ks=ks[order];kd=keys(np.asarray(dst)[todo])
-        i=np.clip(np.searchsorted(ks,kd),0,len(ks)-1);hit=ks[i]==kd
-        out[todo[hit]]=values[order[i[hit]]];todo=todo[~hit]
+        i=np.clip(np.searchsorted(ks,kd),0,len(ks)-1);hit=ks[i]==kd;found=todo[hit];source=order[i[hit]]
+        for out,v in zip(outs,values):out[found]=v[source]
+        todo=todo[~hit]
         if not len(todo):break
-    return out
+    return outs

@@ -125,18 +125,19 @@ def test_each_apply_stores_history_reopens_and_requests_publish(workspace,tab,to
     restored.redo();assert restored.chain_ops('meshed')[-1][2]==op
 
 
-def test_prompt_accept_opens_orient_and_dismiss_is_project_local(workspace):
+def test_prompt_change_it_opens_the_quick_card_and_dismiss_is_project_local(workspace,tmp_path,monkeypatch):
     from PySide6.QtWidgets import QApplication
     from app2.view_orientation import orientation_prompt_pending
+    monkeypatch.setenv('POINTYOINK_CONFIG',str(tmp_path/'config.json'))
     page,engine,_=workspace
     page.host_root=engine.p.root;page._orientation_prompt_ready=True
     opened=[];page._pick_stage=opened.append
     page._maybe_prompt_orientation()
     prompt=page._orientation_prompt
-    assert prompt and prompt.text()=='Is the model sitting the right way up?'
-    next(b for b in prompt.buttons() if b.text()=='Fix it').click()
+    assert prompt and prompt.text()=='Which way is up?'
+    next(b for b in prompt.buttons() if b.text()=='Change it').click()
     QApplication.processEvents()
-    assert opened==['orient'] and not orientation_prompt_pending(engine.p.root)
+    assert opened==[] and not page._orient_easy.isHidden() and not orientation_prompt_pending(engine.p.root)
     page._orientation_prompt_ready=True;page._maybe_prompt_orientation()
     assert page._orientation_prompt is None
 

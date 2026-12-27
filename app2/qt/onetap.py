@@ -16,7 +16,7 @@ HEIGHT = 720
 HINTS = {
     'today': 'Keeps fine detail and true depth: raised text and small recesses stay. Gets noisier when many sides overlap.',
     'revo': 'Merges overlapping points and builds a new, very smooth surface. Fine text and sharp edges soften. Large file.',
-    'revo-device': 'Like Detail, with more loose pieces removed and more smoothing. The largest file.',
+    'revo-device': 'Like Detail, with finer points and more loose pieces removed. The largest file.',
     'plus': 'The closest match to the scanner\'s own model, and the smoothest result on scans with many sides. Takes longer.',
     'quick': 'Coarse detail and fewer frames for a quick check while scanning. Can leave holes.',
     'print': 'A closed, smooth model of about 250,000 triangles (about 5 MB), ready for the slicer. Fine text softens.',

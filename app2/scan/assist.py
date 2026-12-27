@@ -5,7 +5,6 @@ scanner/pointyoink_scanner.py with the same numbers; the session calls them on i
 orbit touch the tracker's model)."""
 import numpy as np
 
-W, H = 800, 600
 RANGE_STEP_MM = 5     # The existing Range handle step and Auto range rounding.
 
 
@@ -31,7 +30,9 @@ class AutoRange:
         return tuple(map(int,self.rng))
 
     def update(self, d):
-        """d: the uncut depth frame. Returns the new (near, far) in mm, rounded to 5, or None to stay put."""
+        """d: the uncut depth frame. Returns the new (near, far) in mm, rounded to 5, or None to stay put. Measured in
+        the middle three fifths of the frame, whatever its size."""
+        H, W = d.shape[:2]
         c = d[H // 5: H * 4 // 5, W // 5: W * 4 // 5]
         z = c[c > 0].astype(np.float32) * 0.1
         if z.size < 2000: return None

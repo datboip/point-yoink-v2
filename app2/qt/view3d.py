@@ -17,6 +17,7 @@ nothing. set_* only keep the arrays (safe with arrays made on a worker thread an
 to the GPU in paintGL, where the context is current. The arrays must not be changed afterwards (hand over fresh ones)."""
 import math, time
 import numpy as np
+from app2.qt import view_cursors as VC
 from PySide6.QtCore import Qt, Signal, QPointF
 from PySide6.QtGui import QSurfaceFormat
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
@@ -220,13 +221,14 @@ class ModelView(QOpenGLWidget):
     def mouseMoveEvent(self, e):
         if self._drag is None: return
         d = e.position() - self._drag; self._drag = e.position(); self._set_following(False)
+        VC.show_drag(self, self._btn == Qt.MouseButton.LeftButton)          # the pointer says turn or move
         if self._btn == Qt.MouseButton.LeftButton: self.cam.orbit(d.x(), d.y())
         else:
             w, h = self._px(); self.cam.pan(d.x() * self.devicePixelRatioF(), d.y() * self.devicePixelRatioF(), h, w / h)
         self.update()
 
     def mouseReleaseEvent(self, e):
-        self._drag = None
+        self._drag = None; VC.end_drag(self)
 
     def wheelEvent(self, e):
         steps = e.angleDelta().y() / 120.0; self._set_following(False)

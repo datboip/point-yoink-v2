@@ -249,7 +249,7 @@ class TrackerHost:
     def reseed(self, side, read_depth, progress=None, factory=None):
         """Rebuild a saved side's model from its frames at their saved poses (no matching), so scanning can carry on.
         Also refills the side's Auto remove base samples. read_depth(side, ps, idx) -> HxW u16 or None."""
-        from table_plane import SidePlane
+        from app2.scan.side_plane import SidePlane
         self.new(side, factory); side.table = SidePlane()
         self._seed(side, side.entries, 0, read_depth, progress)
 

@@ -23,7 +23,7 @@ COLOR_NO_ROOM = ("The color camera could not start: this USB port has no room le
 COLOR_STOPPED = "The color camera stopped. Unplug the scanner and plug it in again; it reconnects by itself."
 
 MIRACO, RANGE, INSPIRE2 = profiles.MIRACO, profiles.RANGE, profiles.INSPIRE2     # nodes, formats and sizes come from the scanner profiles (profiles.py)
-W, H = MIRACO.size                  # 800x600, the MIRACO's depth picture (replays are checked against it too)
+W, H = MIRACO.size                  # 800x600, the MIRACO's depth picture
 COLOR_SYNC_S = .1   # nearest color exposure may be at most 100 ms from a depth frame
 FS = MIRACO.frame_bytes             # Y16 800x1200: depth u16 | IR left u8 | IR right u8
 DEPTH_DEV, COLOUR_DEV = MIRACO.depth_node, MIRACO.color_node        # /dev/video0, /dev/video2
@@ -221,6 +221,8 @@ class FrameSource:
 
     def colour(self): return self._colour                  # newest colour frame, JPEG bytes (or None)
     def ack(self): pass                                    # the session finished a frame (lockstep replay waits for it)
+    start_resends = 0                                      # how often resend_start() may be asked for while depth stays empty
+    def resend_start(self): return False                   # send this scanner's own start again; False: it has none to send
     def gone_text(self): return ""                         # the banner when present() is False
     def join(self, timeout=2.0): pass                     # after stop(): wait (briefly) for the source's own threads
 
@@ -486,6 +488,7 @@ class InspireSource(RangeSource):
         from app2.scan import inspire_device
         super().__init__(depth_argv, colour_argv, settings=(), send_fn=send_fn or (inspire_device.send if depth_argv is None else None))
         self.settings = [inspire_device.setting(*s) for s in (inspire_device.START if settings is None else settings)]
+        self.starts_resent = 0
 
     def present(self):
         if not self.default_argv: return True
@@ -512,6 +515,20 @@ class InspireSource(RangeSource):
         self.gain_step = int(g)
         if self.send_fn is not None and (self.settings_sent or not self.settings) and self.seq: self.send_fn(inspire_device.brightness(g), self.depth_dev)
 
+    start_resends = 3                      # while frames arrive with no depth in them (the projector may be off)
+
+    def resend_start(self):
+        """This connection's start lines again, the same ones sent when it opened (they end with the projector on),
+        with the gain in use. Queued for the device thread; False when there is nothing to send them with."""
+        if self.send_fn is None or not self.settings or self.leaving or not self.running or not self.seq: return False
+        self.device.q.put((self._resend_settings, self.gen, None)); return True
+
+    def _resend_settings(self, gen):
+        if self.gen != gen or self.leaving or not self.running: return
+        from app2.scan import inspire_device
+        step = [] if self.gain_step is None else inspire_device.brightness(self.gain_step)
+        self.send_fn(self.settings + step, self.depth_dev); self.settings_sent += 1; self.starts_resent += 1
+
     def stop(self):
         self.leaving = True
         if self.send_fn is not None and self.depth_dev and self.settings_sent:
@@ -524,7 +541,8 @@ class InspireSource(RangeSource):
 class ReplaySource(FrameSource):
     """Plays the saved sides of a project as if the scanner sent them: data/<side>/cache/*.dph + *.irl in recorded order
     (pointyoink_track.json's stamps, else by pass and frame number), about 3 fps, colour from the side's thumb_rgb.jpg.
-    Never writes anything.
+    Every side plays at the size it was recorded at (frame_size), whichever scanner made it; a session takes only the
+    frames of the size it was opened for and leaves the others out. Never writes anything.
     sides: which sides, as 1-based numbers or folder names (default: all saved sides).
     lockstep=True: the next frame goes out when the session has finished the last one (tests, as fast as the tracker).
     loop: start over at the end. limit: at most this many frames. stall=(n, secs): stop sending for secs after the n-th
@@ -539,7 +557,7 @@ class ReplaySource(FrameSource):
                                          "in lockstep" if lockstep else "%g fps" % fps)
         self.folders = self.pick_sides(project, sides); self.skip, self.limit = skip, limit; self._plan = None
         self.credit = threading.Semaphore(1); self.running = False; self.done = threading.Event(); self.sent = 0
-        self.reconnects = 0
+        self.reconnects = 0; self._sizes = {}
 
     @staticmethod
     def pick_sides(project, sides):
@@ -578,6 +596,15 @@ class ReplaySource(FrameSource):
 
     @plan.setter
     def plan(self, v): self._plan = v
+
+    def frame_size(self, folder, dph):
+        """(W, H) of a side's saved frames, read the way the build reads it: its property.rvproj says, else the size of
+        the depth file `dph` tells, else it is the MIRACO's 800x600. Looked up once per side."""
+        size = self._sizes.get(folder)
+        if size is None:
+            from register import frame_size
+            size = self._sizes[folder] = frame_size(os.path.join(folder, "cache"), [dph])
+        return size
 
     def start(self, sink):
         self.sink = sink; self.running = True
@@ -618,7 +645,10 @@ class ReplaySource(FrameSource):
                 cache = os.path.join(folder, "cache")
                 d = np.fromfile(os.path.join(cache, name + ".dph"), np.uint16)
                 irl = np.fromfile(os.path.join(cache, name + ".irl"), np.uint8)
-                if d.size != W * H or irl.size != W * H: continue
+                w, h = self.frame_size(folder, os.path.join(cache, name + ".dph"))
+                if d.size != w * h or irl.size != w * h:                # a frame that is not the side's size is left out
+                    if self.lockstep: self.credit.release()             # nobody will finish it: the next frame need not wait
+                    continue
                 nxt = self.plan[k + 1] if k + 1 < len(self.plan) else None
                 prv = self.plan[k - 1] if k > 0 else None
                 meta = dict(side=si, folder=folder, frame=name, stamp=stamp, k=k,
@@ -633,8 +663,8 @@ class ReplaySource(FrameSource):
                     with open(image_path,"rb") as f:self.color_arrived(f.read(),self.last_t,frame_id=name)
                 right_path=os.path.join(cache,name+".irr")
                 irr=np.fromfile(right_path,np.uint8) if os.path.isfile(right_path) else None
-                irr=irr.reshape(H,W) if irr is not None and irr.size==W*H else None
-                self.sink(Frame(self.last_t, d.reshape(H, W), irl.reshape(H, W), irr, self.sent, meta))
+                irr=irr.reshape(h,w) if irr is not None and irr.size==w*h else None
+                self.sink(Frame(self.last_t, d.reshape(h, w), irl.reshape(h, w), irr, self.sent, meta))
             if not self.loop: break
         if self.lockstep and self.running: self.credit.acquire()       # the last frame is handled too
         self.done.set()

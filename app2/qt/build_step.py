@@ -41,7 +41,7 @@ from app2.qt.build_view import BuildViewPanel
 from app2.qt.onetap import OneTapDialog
 from app2.qt.history import HistoryPopover, VersionsPopover, BuildLogPopover
 from app2.builder.stagehost import StageHost, StagesRun, tool_words, mins, running_elsewhere, elsewhere_words
-from app2.builder.orient_math import bottom_rotation, front_rotation
+from app2.builder.orient_math import bottom_rotation, front_rotation, top_rotation, facing_rotation, up_front_rotation
 
 STAGE_IDS = ["raw", "side", "lineup", "fused", "meshed", "report"]
 LABEL = {s["id"]: s["row"] for s in W.STAGES}
@@ -251,12 +251,7 @@ class BuildStepPage(QWidget):
         self.panels.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         iv.addWidget(self.panels, 0, Qt.AlignmentFlag.AlignTop); self.applied = AppliedList(); iv.addWidget(self.applied, 1)
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn); self.scroll.setWidget(inner)
-        # a line under YOLO Yoink while the cards are scrolled: the cut card's edge reads as "more above", not a broken box
-        # (user, 2026-11-28)
-        self.scroll_edge = QFrame(); self.scroll_edge.setFixedHeight(1); self.scroll_edge.setStyleSheet("background: %s;" % T["line"])
-        sp = self.scroll_edge.sizePolicy(); sp.setRetainSizeWhenHidden(True); self.scroll_edge.setSizePolicy(sp); self.scroll_edge.hide()
-        self.scroll.verticalScrollBar().valueChanged.connect(lambda v: self.scroll_edge.setVisible(v > 0))
-        rv.addWidget(self.scroll_edge); rv.addWidget(self.scroll, 1)
+        rv.addWidget(self.scroll, 1)                  # its top and bottom fade while scrolled (edge_fade)
         from app2.qt.widgets import quiet_scrollbar
         quiet_scrollbar(self.scroll.verticalScrollBar())
         self.utilities = QWidget(); utility_layout = QVBoxLayout(self.utilities)
@@ -488,6 +483,7 @@ class BuildStepPage(QWidget):
         """Forget the open project's host. Nothing it still says reaches the page: its bridge is disconnected, and a call
         still running finishes on its own (the GUI does not wait, unless shutdown asks)."""
         if self.sb is not None: self.sb.close()
+        BuildStepPage._close_orient_easy(self)               # the card belongs to the project that is going
         if self.host is not None:
             h = self.host; self.host = None; self.host_root = None
             try: h.close(timeout)
@@ -1746,7 +1742,8 @@ class BuildStepPage(QWidget):
             if self._display_path() != self.shown.get("path") or not getattr(self, "_view_solo", False): self.request_view()   # the ghosts go: the base must be clickable
             self._platter_flags()
         else:
-            if v.tool == "pairpick" and not self._points_on(): v.set_tool("orbit"); v.set_markers([]); self._ghost_legend()
+            # Orient's picking is its own (see _orient_view): every drawn model comes through here, and this took its pick tool away
+            if v.tool == "pairpick" and not self._points_on() and not self._orient_on(): v.set_tool("orbit"); v.set_markers([]); self._ghost_legend()
             if self.stage == "side" and getattr(self, "_view_solo", False) != self._solo_wanted(): self.request_view()   # Cut base left: the other sides come back around this one
 
     def _spot_add(self, world):
@@ -1855,34 +1852,67 @@ class BuildStepPage(QWidget):
             prompt.close()
             prompt.deleteLater()
         self._orientation_prompt = None
+        BuildStepPage._close_orient_easy(self)
 
     def _maybe_prompt_orientation(self):
         from app2.view_orientation import orientation_prompt_pending, dismiss_orientation_prompt
+        from app2 import general_prefs
         if not getattr(self, '_orientation_prompt_ready', False) or not self.host_root or self.stage != 'meshed' or not self.gl:
             return
         if not self.vp.view.items or not orientation_prompt_pending(self.host_root): return
         self._orientation_prompt_ready = False
-        from PySide6.QtWidgets import QMessageBox
+        if not general_prefs.get("orientation_prompt"): return          # "Don't ask again" was ticked once: no project asks
+        from PySide6.QtWidgets import QMessageBox, QCheckBox
+        words = W.ORIENT_ASK
         prompt = QMessageBox(self)
-        prompt.setWindowTitle('Bottom and front')
-        prompt.setText('Is the model sitting the right way up?')
-        prompt.setInformativeText('Right now the bed from the scan is the bottom and where the scanner started is the front. '
-                                  'That sets how the model is shown and how it is exported, nothing about its shape.\n\n'
-                                  'If it looks wrong, "Fix it" opens the Orient tool: click three spots on the face that sits '
-                                  'on the table and press Set bottom, then turn the model to face you and press Use this view as front. '
-                                  'You can come back to Orient any time.')
-        choose = prompt.addButton('Fix it', QMessageBox.ButtonRole.AcceptRole)
-        prompt.addButton('Looks right', QMessageBox.ButtonRole.RejectRole)
+        prompt.setWindowTitle(words["title"])
+        prompt.setText(words["title"])
+        prompt.setInformativeText(words["text"])
+        fine = prompt.addButton(words["ok"], QMessageBox.ButtonRole.AcceptRole)
+        change = prompt.addButton(words["change"], QMessageBox.ButtonRole.ActionRole)
+        prompt.setDefaultButton(fine); prompt.setEscapeButton(fine)
+        never = QCheckBox(words["never"]); prompt.setCheckBox(never)
+        for label in prompt.findChildren(QLabel):                       # a message box wraps its text in a narrow column
+            if label.text(): label.setMinimumWidth(400)
         project = self.host_root
         self._orientation_prompt = prompt
         def answered(_result):
             dismiss_orientation_prompt(project)
-            if self.host_root == project and prompt.clickedButton() is choose:
-                self._pick_stage('orient')
+            if never.isChecked(): general_prefs.save(orientation_prompt=False)
+            picked = prompt.clickedButton()
             prompt.deleteLater()
             self._orientation_prompt = None
+            if self.host_root == project and picked is change: self._open_orient_easy()
         prompt.finished.connect(answered)
         prompt.open()
+
+    # The quick way (the prompt's Change it): a small card in the view with Set as Front, Set as Top and Done. The view
+    # stays free to turn; each button turns the saved orientation from the way the camera looks now.
+    def _open_orient_easy(self):
+        if not self.gl or self.stage != "meshed": return
+        panel = getattr(self, "_orient_easy", None)
+        if panel is None:
+            from app2.qt.orient_easy import OrientEasyPanel
+            panel = self._orient_easy = OrientEasyPanel(self.vp.area, self.vp.view)
+            panel.front_clicked.connect(lambda: self._orient_easy_set("front")); panel.top_clicked.connect(lambda: self._orient_easy_set("top"))
+            panel.done_clicked.connect(self._close_orient_easy)
+        self._rail_orient = False; self._orient_view()        # the three-spot tool is not on: the pointer turns the model
+        self._orient_easy_marks = {}                          # what this card set so far, as directions of the model
+        panel.open()
+
+    def _close_orient_easy(self):
+        panel = getattr(self, "_orient_easy", None)
+        if panel is not None: panel.hide()
+
+    def _orient_easy_set(self, which):
+        if self._orient_from_view(which, self._orient_easy_marks): self._orient_easy.show_set(self._orient_easy_marks)
+
+    def _orient_easy_forget(self):
+        """The orientation was just set another way (Orient's Reset, Set bottom or Use this view as front, or the cube's menu): the card stays
+        open, but what it set no longer holds, so it stops saying so and its next button starts from the model as it is."""
+        self._orient_easy_marks = {}
+        panel = getattr(self, "_orient_easy", None)
+        if panel is not None and not panel.isHidden(): panel.show_set(())
 
     def _orient_path(self): return os.path.join(self.host_root or "", "orient.json") if self.host_root else None
 
@@ -1902,7 +1932,35 @@ class BuildStepPage(QWidget):
             if self.gl: self._apply_home_view()
             return
         with open(path, "w") as f: json.dump({"R": [[float(x) for x in row] for row in R]}, f)
-        if self.gl: self._apply_home_view()               # Home follows the new up and front
+        if self.gl:
+            # The model is now shown turned the way it is exported, so the cube names the view's own axes: sides named on
+            # the cube before are part of R already (see _orient_from_view) and must not be applied a second time.
+            self._set_view_basis(np.eye(3))
+            self._apply_home_view()                       # Home follows the new up and front
+
+    def _set_view_basis(self, basis):
+        """Give the Build cubes this basis and save it with the project (the window, when there is one, hears
+        basis_changed and passes it to the Scan page's cube too). Nothing happens when they have it already."""
+        cubes = [pane.view.nav_cube for pane in (self.vp.main, self.vp.before) if getattr(pane, "view", None) is not None]
+        if not cubes or all(np.allclose(cube.basis, basis, atol=1e-9) for cube in cubes): return
+        for cube in cubes: cube.set_basis(basis)
+        if self.host_root:
+            from app2.view_orientation import save_orientation
+            try: save_orientation(self.host_root, basis)
+            except (OSError, ValueError): pass
+        cubes[0].basis_changed.emit(np.array(basis, float))
+
+    def cube_sides_set(self, basis):
+        """Front or Top was just named from the cube's own menu (basis = the cube's new sides). With a saved orientation on
+        the finished model, the choice goes into that orientation, so the export turns with it and the cube and the file
+        keep one meaning. -> the basis the cube keeps (identity when the choice was taken in)."""
+        self._orient_easy_forget()                # the card's own Front and Top no longer hold once the cube's menu sets one
+        R0 = self._orient_load()
+        if R0 is None or not self.gl or self.stage not in ("meshed", "report") or np.allclose(basis, np.eye(3), atol=1e-9): return basis
+        key, _it = self._orient_item()
+        if key is None: return basis
+        M0 = self._orient_matrix(key); self._orient_save(np.asarray(basis, float) @ R0); self._orient_view(); self._orient_follow(key, M0)
+        return np.eye(3)
 
     def _view_basis(self):
         """The sides the project named on the view cube (bed as bottom, scanner start as front, or the user's own Front and
@@ -1937,6 +1995,7 @@ class BuildStepPage(QWidget):
         self.orient_front = big_button("Use this view as front", None); v.addWidget(self.orient_front)
         self.orient_reset = button(W.ORIENT["reset"], None); self.orient_reset.setMinimumHeight(32); v.addWidget(self.orient_reset)
         self.orient_state = QLabel(""); self.orient_state.setWordWrap(True); self.orient_state.setProperty("role", "hint"); v.addWidget(self.orient_state)
+        self.orient_easy_hint = QLabel(W.ORIENT["easy"]); self.orient_easy_hint.setWordWrap(True); self.orient_easy_hint.setProperty("role", "hint"); v.addWidget(self.orient_easy_hint)
         self.orient_undo.clicked.connect(self._orient_undo); self.orient_clear.clicked.connect(self._orient_clear)
         self.orient_bottom.clicked.connect(self._orient_set_bottom); self.orient_front.clicked.connect(self._orient_set_front)
         self.orient_reset.clicked.connect(self._orient_reset)
@@ -2010,17 +2069,40 @@ class BuildStepPage(QWidget):
         R = bottom_rotation(pts, V[::max(1, len(V) // 50000)])
         if R is None: self.notice(W.ORIENT["flat"]); return
         M0 = self._orient_matrix(key); self._orient_save(R); self._orient_spots = []; self._orient_paused = True
-        self._orient_view(); self._orient_follow(key, M0)
+        self._orient_view(); self._orient_follow(key, M0); self._orient_easy_forget()
         self.notice(W.ORIENT["saved_bottom"].format(n=len(pts)))
 
     def _orient_set_front(self):
         """Turn about the up axis so the way the camera looks now becomes the model's front (looking toward +y)."""
+        if self._orient_from_view("front"): self._orient_easy_forget(); self.notice(W.ORIENT["saved_front"])
+
+    def _orient_from_view(self, which, marks=None):
+        """Set the model's front ("front") or its top ("top": the side facing the camera is up) from the view as it is
+        now. Worked out in the cube's sides, so sides named on the cube (its basis) are kept and end up inside the saved
+        rotation: after this the cube's Front and Top and the exported file's front and up are the same directions.
+        marks (the quick card): the directions of the model it set so far, so Front and Top hold together in either
+        order; without it (Orient's own button) the front is a turn about the up axis only: the export's up axis, so a
+        saved rotation is turned as it stands and sides named on the cube beside it are not taken in. -> True when it was set."""
         key, it = self._orient_item()
-        if key is None: self.notice(W.ORIENT["nomodel"]); return
-        R0 = self._orient_load(); R0 = np.eye(3) if R0 is None else R0
-        fw = -np.asarray(self.vp.view.cam.view, float)[2, :3]               # the world direction the camera looks along
-        M0 = self._orient_matrix(key); self._orient_save(front_rotation(fw, R0)); self._orient_view(); self._orient_follow(key, M0)
-        self.notice(W.ORIENT["saved_front"])
+        if key is None: self.notice(W.ORIENT["nomodel"]); return False
+        R0 = self._orient_load(); B = self._view_basis() if marks is not None or R0 is None else None
+        R0 = np.eye(3) if R0 is None else R0; B = np.eye(3) if B is None else B
+        cam = np.asarray(self.vp.view.cam.view, float)[:3, :3]; E0 = B @ R0     # E0: the model as the cube names it now
+        look = B @ -cam[2]; look /= np.linalg.norm(look)                    # the way the camera looks, in the cube's sides
+        R = None
+        if marks is not None:
+            marks[which] = E0.T @ (look if which == "front" else -look)
+            if len(marks) == 2: R = up_front_rotation(marks["top"], marks["front"])       # both: the top exactly, the front as near as that allows
+            if len(marks) == 2 and R is None:                              # one view for both: only the one just pressed can hold
+                for other in [name for name in marks if name != which]: del marks[other]
+        if R is not None: pass
+        elif which == "top": R = top_rotation(look, E0)
+        elif marks is not None and abs(look[2]) > 0.7071: R = facing_rotation(look, E0)   # looking steeply at it: that side comes to the front
+        else:
+            if np.hypot(look[0], look[1]) < 0.2: look = B @ cam[1]         # looking straight down: the top of the picture is the way ahead
+            R = front_rotation(look, E0)
+        M0 = self._orient_matrix(key); self._orient_save(R); self._orient_view(); self._orient_follow(key, M0)
+        return True
 
     def _orient_follow(self, key, M0):
         """The model was just turned by the new orientation (M0 -> its matrix now): turn the camera the same way, so the
@@ -2033,7 +2115,8 @@ class BuildStepPage(QWidget):
         v.camera_moved.emit(); v.update()
 
     def _orient_reset(self):
-        self._orient_save(None); self._orient_spots = []; self._orient_paused = False; self._orient_view(); self.notice(W.ORIENT["cleared"])
+        self._orient_save(None); self._orient_spots = []; self._orient_paused = False; self._orient_view(); self._orient_easy_forget()
+        self.notice(W.ORIENT["cleared"])
 
     ROW_TABS = {s["id"]: (s["stage"], s["tab"]) for s in W.STAGES if s.get("tab")}          # a rail row -> (stage, its tab)
 
@@ -2046,7 +2129,7 @@ class BuildStepPage(QWidget):
 
     def _pick_stage(self, sid):
         """A rail row was clicked. A step row opens its stage's panel on that tab; Orient jumps to its block."""
-        self._rail_orient = sid == "orient"
+        self._rail_orient = sid == "orient"; BuildStepPage._close_orient_easy(self)
         if sid == "ms_cleanup":                                   # Clean up: the Edit page on the finished model
             self.show_stage("meshed"); self.stages.set_current(sid); self.edit_requested.emit(); return
         if sid in self.ROW_TABS:
@@ -2773,7 +2856,7 @@ class BuildStepPage(QWidget):
         if not keep_published: self.published = None
         self._clear_detect(); self.editing = None
         if self.gl: self.vp.view.clear_selection()
-        if sid != "meshed": self._rail_orient = False
+        if sid != "meshed": self._rail_orient = False; BuildStepPage._close_orient_easy(self)
         if sid=="report":
             from app2.scan.guide_mode import selected_mode
             self.colour_mode["report"]="scan_guide_handheld" if selected_mode(self.host_root)=="handheld" else "scan_guide"
@@ -4376,6 +4459,7 @@ class BuildStepPage(QWidget):
             if self.gl: self.set_tool("orbit")
             self._load_before()
         self._refresh_tools(); self._refresh_chips()
+        if not self.comparing: self._orient_view()            # Compare took the pick tool: Orient, still open, gets it back
 
     def pick_before(self, what):
         if what == "version": self.open_versions(); return
@@ -4869,7 +4953,7 @@ class BuildStepPage(QWidget):
 
     def hideEvent(self, e):
         super().hideEvent(e)
-        if not e.spontaneous(): self.close_onetap()         # another page or step: the sheet does not wait behind it
+        if not e.spontaneous(): self.close_onetap(); self._close_orient_easy()         # another page or step: the sheet does not wait behind it
 
     def do_onetap(self, preset):
         self.close_onetap(); self.last_changed = "fused"

@@ -34,20 +34,24 @@ def device_controls(name):
     except (OSError,ValueError,KeyError,TypeError):return {}
 
 
-def profile(mode,cal,depth=None,near=100,far=450):
+def profile(mode,cal,depth=None,near=100,far=450,widen=True):
+    """The capture profile of a side from one depth frame. widen: a Distance scan side may open near and far to what
+    Auto range measures in the frame; False (Auto range is off) keeps them as given. A frame with no depth in it
+    measures nothing and leaves near and far as given."""
     if mode not in ('near','far'):raise ValueError('Choose Up close or Distance scan.')
     result=dict(mode=mode,near=int(near),far=int(far),hardware_switch=False)
     if mode=='near':return result
     z=np.asarray(depth) if depth is not None else np.zeros(0)
     z=z[z>0].astype(float)*.1
     if not len(z):
-        from app2.scan.tracking import LIVE_MAX_DEPTH_MM
-        result['far']=int(LIVE_MAX_DEPTH_MM)
+        if depth is None:                    # no frame seen yet: the whole live depth, until one is measured
+            from app2.scan.tracking import LIVE_MAX_DEPTH_MM
+            result['far']=int(LIVE_MAX_DEPTH_MM)
         result['derived_from']='existing live depth support; awaiting measured depth'
         return result
     # Reuse Auto Range's measured depth percentiles and its existing padding.
     from app2.scan.assist import AutoRange
-    auto=AutoRange();rng=auto.update(np.asarray(depth))
+    rng=AutoRange().update(np.asarray(depth)) if widen else None
     if rng:
         from app2.scan.tracking import LIVE_MAX_DEPTH_MM
         result.update(near=min(int(near),rng[0]),far=min(int(LIVE_MAX_DEPTH_MM),max(int(far),rng[1])))

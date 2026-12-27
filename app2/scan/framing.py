@@ -20,10 +20,34 @@ def depth_noise(depth, mask):
 
 
 def bounds(mask,trim=False):
-    v,u=np.nonzero(mask)
+    v,u=np.nonzero(mask);return _box(v,u,trim)
+
+
+def _box(v,u,trim):
+    """The box of the pixels at rows v and columns u, or None for too few of them to register."""
     if len(u)<REGISTRATION_MIN_POINTS:return None
     if trim:return np.array([np.percentile(u,1),np.percentile(v,1),np.percentile(u,99),np.percentile(v,99)],float)
     return np.array([u.min(),v.min(),u.max(),v.max()],float)
+
+
+def counted_median(counts):
+    """What np.median gives for whole numbers 0, 1, 2... (as a plain float), from how many there are of each instead
+    of from sorting them. The two middle values are found in the running count; they are one and the same for an odd
+    number of values."""
+    seen=np.cumsum(counts);n=int(seen[-1])
+    return (int(np.searchsorted(seen,(n-1)//2+1))+int(np.searchsorted(seen,n//2+1)))/2
+
+
+DEPTH_MM=np.arange(65536)*.1   # every value a 16-bit depth picture can hold, in mm
+
+
+def in_range(depth,lo,hi):
+    """The pixels with depth from lo to hi mm: valid&(depth*.1>=lo)&(depth*.1<=hi). depth*.1 never falls as depth grows,
+    so in a 16-bit picture these are the pixels from the first depth value in the range to the last: two whole-number
+    compares instead of two float pictures."""
+    if depth.dtype!=np.uint16 or lo!=lo or hi!=hi:return (depth>0)&(depth*.1>=lo)&(depth*.1<=hi)
+    first=max(1,int(np.searchsorted(DEPTH_MM,lo,'left')));last=int(np.searchsorted(DEPTH_MM,hi,'right'))-1
+    return (depth>=first)&(depth<=last) if first<=last else np.zeros(depth.shape,bool)
 
 
 JUMP_MM=25.0
@@ -60,16 +84,16 @@ def analyze(depth,cal,geo=None,cut=None,dots=None,ir=None):
     Unconnected background and the bed surface cannot enlarge the part box. Without a
     measured bed we explicitly return depth coverage instead of claiming a part.
     """
-    valid=depth>0;v,u=np.nonzero(valid);z=depth[v,u].astype(float)*.1
-    mask=valid.copy();source='coverage';sigma=depth_noise(depth,valid)
+    valid=depth>0;v,u=np.nonzero(valid);z=depth[v,u].astype(float)*.1;valid_pixels=len(u)
+    mask=valid;source='coverage';sigma=depth_noise(depth,valid)
     if geo is not None:
         n,off,center,rim=geo; n=np.asarray(n,float)
         P=np.column_stack([(u-cal[2])*z/cal[0],(v-cal[3])*z/cal[1],z])
         above=P@n+float(off)>LOW_MM+3*sigma
         seed=above.copy()
-        if center is not None and rim is not None:
-            seed &= BedCut._sd(P,n,np.asarray(center),rim)<=RIM_MM
-        mask[:]=False;mask[v[above],u[above]]=True
+        if center is not None and rim is not None:           # the outline is asked only of the points above the bed
+            at=np.flatnonzero(above);seed[at]=BedCut._sd(P[at],n,np.asarray(center),rim)<=RIM_MM
+        mask=np.zeros(depth.shape,bool);mask[v[above],u[above]]=True
         if dots is not None:
             for x,y,radius in np.asarray(dots).reshape(-1,3):
                 cv2.circle(mask.view(np.uint8),(round(x),round(y)),int(np.ceil(radius)),0,-1)
@@ -79,30 +103,38 @@ def analyze(depth,cal,geo=None,cut=None,dots=None,ir=None):
         mask&=~depth_steps(depth,valid)
         # All well-supported components touching the known bed are retained. The
         # registration minimum is reused as the minimum support for a useful box.
-        count,labels,stats,_=cv2.connectedComponentsWithStats(mask.astype(np.uint8),8)
+        count,labels,stats,_=cv2.connectedComponentsWithStats(mask.view(np.uint8),8)
         anchors=np.bincount(labels[v[seed],u[seed]],minlength=count);anchors[0]=0
-        ids=np.flatnonzero((anchors>0)&(stats[:,cv2.CC_STAT_AREA]>=REGISTRATION_MIN_POINTS))
-        mask=np.isin(labels,ids) if len(ids) else np.zeros(depth.shape,bool)
-        source='part'
-    rect=bounds(mask,trim=source!='part');points=int(mask.sum());span=None;center_mm=None;fill=0.;clipped=False;centred=False;uncertainty=None;center_px=None;observed_span=None;hull=None;diagonal=None
+        retained=(anchors>0)&(stats[:,cv2.CC_STAT_AREA]>=REGISTRATION_MIN_POINTS)
+        mask=retained[labels] if retained.any() else np.zeros(depth.shape,bool)
+        source='part';v,u=np.nonzero(mask)
+    # v, u list the mask's pixels from here on (with no bed the mask is the valid pixels, listed above with their z and noise)
+    rect=_box(v,u,trim=source!='part');points=len(u);span=None;center_mm=None;fill=0.;clipped=False;centred=False;uncertainty=None;center_px=None;observed_span=None;hull=None;diagonal=None
     if rect is not None:
-        v,u=np.nonzero(mask);z=depth[mask].astype(float)*.1;sigma=depth_noise(depth,mask)
-        span=[max(.1,float(z.min())-3*sigma),float(z.max())+3*sigma] if source=='part' else [max(.1,float(np.percentile(z,1))-3*sigma),float(np.percentile(z,99))+3*sigma]
-        center_mm=float(np.median(z));diagonal=float(np.linalg.norm([np.ptp(u)*center_mm/cal[0],np.ptp(v)*center_mm/cal[1],np.ptp(z)]));center_px=[float(u.mean()),float(v.mean())];observed_span=[float(z.min()),float(z.max())];h,w=depth.shape
-        hull=cv2.convexHull(np.column_stack([u,v]).astype(np.int32));roi=np.zeros(depth.shape,np.uint8);cv2.fillConvexPoly(roi,hull,1)
-        fill=points/max(int(roi.sum()),1)
+        if source=='part':z=depth[v,u].astype(float)*.1;sigma=depth_noise(depth,mask)
+        nearest,farthest=float(z.min()),float(z.max());u_mean,v_mean,u_std,v_std=u.mean(),v.mean(),u.std(),v.std()
+        span=[max(.1,nearest-3*sigma),farthest+3*sigma] if source=='part' else [max(.1,float(np.percentile(z,1))-3*sigma),float(np.percentile(z,99))+3*sigma]
+        center_mm=float(np.median(z));diagonal=float(np.linalg.norm([np.ptp(u)*center_mm/cal[0],np.ptp(v)*center_mm/cal[1],np.ptp(z)]));center_px=[float(u_mean),float(v_mean)];observed_span=[nearest,farthest];h,w=depth.shape
+        # the hull of the mask is the hull of each row's first and last pixel (np.nonzero lists the pixels row by row)
+        first=np.flatnonzero(np.r_[True,v[1:]!=v[:-1]]);ends=np.unique(np.r_[first,first[1:]-1,len(v)-1])
+        hull=cv2.convexHull(np.column_stack([u[ends],v[ends]]).astype(np.int32));roi=np.zeros(depth.shape,np.uint8);cv2.fillConvexPoly(roi,hull,1)
+        inside=cv2.countNonZero(roi);fill=points/max(inside,1)
         if source=='part':
             # Shiny or dark parts break into pieces the bed seed never reaches. Depth inside the part's outline and in
             # front of it is the part too (only air lies between it and the scanner), so the near end never cuts it off.
-            front=depth[roi.astype(bool)&valid].astype(float)*.1
-            if front.size:span[0]=max(.1,min(span[0],float(front.min())-3*sigma));observed_span[0]=min(observed_span[0],float(front.min()))
-        uncertainty=np.maximum(max(1.,3*sigma/(center_mm/min(cal[:2]))),3*np.array([u.std(),v.std()])/np.sqrt(points))
-        center=np.array([w//2,h//2]);centred=bool(np.all(np.abs(np.array([u.mean(),v.mean()])-center)<=np.array([u.std(),v.std()])))
+            front=depth[roi.view(bool)&valid]
+            if front.size:front=float(front.min())*.1;span[0]=max(.1,min(span[0],front-3*sigma));observed_span[0]=min(observed_span[0],front)
+        uncertainty=np.maximum(max(1.,3*sigma/(center_mm/min(cal[:2]))),3*np.array([u_std,v_std])/np.sqrt(points))
+        center=np.array([w//2,h//2]);centred=bool(np.all(np.abs(np.array([u_mean,v_mean])-center)<=np.array([u_std,v_std])))
         # Use the actual extremal pixels for visibility; the trimmed box alone can
         # conceal a clipped edge. One pixel is the camera's sampling boundary.
         clipped=bool(u.min()==0 or v.min()==0 or u.max()==w-1 or v.max()==h-1)
         exposure=None
-        if ir is not None and ir.shape==depth.shape:
+        if ir is not None and ir.shape==depth.shape and ir.dtype==np.uint8 and inside:
+            # an 8-bit picture's three figures from one count of its values inside the outline
+            shades=cv2.calcHist([ir],[0],roi,[256],[0,256]).ravel().astype(np.int64)
+            exposure=dict(dark_share=float(shades[0]/inside),clipped_share=float(shades[255]/inside),median=counted_median(shades))
+        elif ir is not None and ir.shape==depth.shape:
             values=ir[roi.astype(bool)];limits=np.iinfo(ir.dtype)
             exposure=dict(dark_share=float(np.mean(values==limits.min)),clipped_share=float(np.mean(values==limits.max)),median=float(np.median(values)))
     else:exposure=None
@@ -112,10 +144,10 @@ def analyze(depth,cal,geo=None,cut=None,dots=None,ir=None):
         den=float(np.asarray(geo[0])@ray)
         if den:bed_distance=float(-geo[1]/den)
     lo,hi=sorted(cut) if cut is not None else (0,np.inf)
-    in_cut=valid&(depth*.1>=lo)&(depth*.1<=hi)
-    background=int((in_cut&~mask).sum());kept=int((in_cut&mask).sum())
+    in_cut=in_range(depth,lo,hi);total=int(np.count_nonzero(in_cut))
+    kept=total if source!='part' else int(np.count_nonzero(in_cut&mask));background=total-kept   # with no bed every valid pixel is in the mask
     cut_off=bool(span is not None and (span[0]<lo or span[1]>hi))
-    return dict(source=source,rect=rect,mask=mask,cal=tuple(cal),bed_plane=None if geo is None else dict(normal=np.asarray(geo[0]).tolist(),offset_mm=float(geo[1]),center_mm=None if geo[2] is None else np.asarray(geo[2]).tolist(),radius_mm=float(geo[3]) if geo[3] is not None and np.isscalar(geo[3]) else None),depth_size=[depth.shape[1],depth.shape[0]],points=points,valid_pixels=int(valid.sum()),
+    return dict(source=source,rect=rect,mask=mask,cal=tuple(cal),bed_plane=None if geo is None else dict(normal=np.asarray(geo[0]).tolist(),offset_mm=float(geo[1]),center_mm=None if geo[2] is None else np.asarray(geo[2]).tolist(),radius_mm=float(geo[3]) if geo[3] is not None and np.isscalar(geo[3]) else None),depth_size=[depth.shape[1],depth.shape[0]],points=points,valid_pixels=valid_pixels,
                 diagonal_mm=diagonal,fill=float(fill),bed_distance_mm=bed_distance,depth_mm=center_mm,range_mm=span,noise_mm=sigma,centered=centred,clipped=clipped,cut_off=cut_off,
                 support_hull=None if hull is None else hull.reshape(-1,2),center_px=center_px,observed_range_mm=observed_span,uncertainty_px=uncertainty,background_pixels=background,kept_part_pixels=kept,exposure=exposure)
 

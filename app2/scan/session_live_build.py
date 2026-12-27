@@ -210,7 +210,7 @@ class LiveBuildSession:
         self._live_fields[sd]=recent[2][0][1];self._live_recent=None;self.host.ckpts=[];self.last=None;sd.dirty=True
         # Rebuild platter samples after Undo; later fits must not retain the
         # removed camera poses. Continue still uses the existing gap guards.
-        from table_plane import SidePlane
+        from app2.scan.side_plane import SidePlane
         sd.table=SidePlane();self._cut_poses.clear();self.table_pose=None;sd.pass_ok=0
         for ps,idx,M in sd.entries:
             d=self._read_depth(sd,ps,idx)
