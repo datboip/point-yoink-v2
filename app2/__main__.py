@@ -265,6 +265,9 @@ def main(argv=None):
     import app2  # noqa: F401 (puts the repo and scanner/ on sys.path)
     from app2.memory_watch import trace_start; trace_start()      # POINTYOINK_MEMTRACE=<file>: developer memory tracing
     from app2.version import VERSION as _V
+    from app2.qt import splash_link
+    # the splash: a helper process, started before the slow imports below so its ring turns while they run
+    splash = splash_link.start(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "icon.png"), _V, plat)
     from app2.diagnostics import log as _log
     _log.setup(_V, "(platform %s)" % plat)               # the log file, the error hooks and the crash trace, from the start
     # Learn bed: one OpenCV / BLAS thread for the process, here on the main thread before any other thread starts (the
@@ -283,12 +286,8 @@ def main(argv=None):
     theme.install(app)
     from app2.qt import edge_fade
     edge_fade.install(app)                             # soft top/bottom edges on scrolling lists
-    splash = None
-    if plat != "offscreen":                            # the splash: up before the slow imports below
-        from app2.qt.splash import Splash
-        splash = Splash(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "icon.png"), VERSION)
-        splash.show(); splash.step("Getting things ready...", 0.05)
     step = splash.step if splash else (lambda *_: None)
+    step("Getting things ready...", 0.05)
     step("Loading the 3D tools...", 0.2)
     from app2.qt.shell import MainWindow
     step("Checking the graphics card...", 0.6)
@@ -299,7 +298,7 @@ def main(argv=None):
     w = MainWindow(session_factory(a, "points" if gl else "image"), gl=gl, projects_dir=a.root,
                    defer_new_project=not (a.project or a.last or a.replay or __import__("app2.general_prefs",fromlist=["get"]).get("open_last")))
     step("Ready", 1.0)
-    if splash: splash.hold()                           # seen, not a blink, then the window
+    if splash: splash.hold()                           # only the in-process splash waits here
     from app2.diagnostics.driver import maybe_start
     maybe_start(w)                                      # the developer driver: only when POINTYOINK_DRIVER names a socket
     if splash and splash.screen() is not None:          # open on the splash's screen, not wherever the mouse went meanwhile

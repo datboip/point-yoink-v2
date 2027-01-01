@@ -25,7 +25,9 @@ PPP counts the passes of a side (every Start or Continue is a new pass, from 000
 JSON, the pose table and the thumbs go through a temp file and os.replace: the bytes are the Tk scanner's, a crash just
 can't leave half a file. Frames are plain writes, as in the Tk scanner."""
 import json, os, shutil, struct, time
+from datetime import datetime
 import numpy as np
+from app2 import dates
 from app2.scan import profiles
 
 W, H = profiles.DEFAULT.size                     # 800x600, the MIRACO's depth picture: the size taken when nothing says otherwise
@@ -201,10 +203,10 @@ def saved_sides(project):
 
 
 def project_when(path):
-    """"27 Sep 2026, 00:20" from a ProjectLive<%m%d%Y%H%M%S> (or the scanner's Project<...>) folder name, or "" for any other name."""
+    """"Sep 27, 2026, 00:20" (in the system's date order) from a ProjectLive<%m%d%Y%H%M%S> (or the scanner's Project<...>) folder name, or "" for any other name."""
     name = os.path.basename(os.path.normpath(path))
     for prefix in (PROJECT_PREFIX, "Project"):                       # PointYoink's own scans, and the scanner's own project names
         if name.startswith(prefix) and name[len(prefix):].isdigit(): name = name[len(prefix):]; break
-    try: t = time.strptime(name, "%m%d%Y%H%M%S")
+    try: t = datetime.strptime(name, "%m%d%Y%H%M%S")
     except ValueError: return ""
-    return "%d %s" % (t.tm_mday, time.strftime("%b %Y, %H:%M", t))
+    return dates.day(t) + t.strftime(", %H:%M")

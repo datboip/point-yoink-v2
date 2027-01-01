@@ -18,6 +18,8 @@ The MIRACO is calibrated at the factory. The app only needs a copy of its calibr
 
 Another scanner, or not sure yours is seen? **Help → Test a scanner** checks what the app can see of it and changes nothing on it.
 
+If PointYoink does not support your scanner yet and Revo Scan runs on this computer (for example with Wine), click **Record Revo Scan** in the same window. It records the commands Revo Scan sends, so support can be added. Close Revo Scan first, start the recording, then scan for about 10 seconds. It asks for your computer's password, because Linux only lets an administrator watch USB. The pictures are left out and the serial number is replaced with X where it is found, but the file can hold your scanner's calibration: send it as a private share link, never in a public post.
+
 ## 2. Open or name a project
 
 **Projects** in the top bar lists your projects with a picture, side count and size. **Open** opens one. The open project is marked **Open now** and has a **Close** button. The trash icon at the card's left edge deletes a project, after asking; close the open one first. Under the list, **Browse...** opens one project from any folder, **Import from scanner...** copies scans off the scanner and **Show workspace** shows the workspace, the folder your projects are kept in.
@@ -29,7 +31,7 @@ Another scanner, or not sure yours is seen? **Help → Test a scanner** checks w
 **Help → First scan steps** walks these steps one at a time on the Scan page.
 
 1. Plug in USB and pick **PC mode** on the scanner. The RANGE has no screen: plug it in and it shows up by itself.
-2. **Learn bed.** With table dots, take the part off and let the empty table make a full turn. **Learn a new bed...** in the Bed card's list asks the bed's name and how many dots it has, so the result can say whether it found them all. The last entry, **Freehand (no bed)**, scans with no bed at all: nothing is cut and the part or the scanner can move freely.
+2. **Learn bed.** With table dots, take the part off and let the empty table make a full turn. **Learn a new bed...** in the Bed card's list asks the bed's name and counts the dots itself. The result says how many it learned and, when they form a grid, its size and whether places in it have no dot. On a bed with dots inside broken rings the app reads the rings too, so it knows which way the bed is turned. The last entry, **Freehand (no bed)**, scans with no bed at all: nothing is cut and the part or the scanner can move freely. With a learned bed, a side waits until the bed is found before it builds anything. If it keeps waiting, show more of the dots, hold the scanner still for a moment, or lower **IR gain** when the dots look washed out.
 3. **Place the part** in the middle of the bed. Hold the scanner so the distance bar reads **Best**. Keep **Range** and **IR gain** on Auto to start. With the RANGE, pick the **Surface** that matches the part (Normal, Dark, Shiny or Sprayed) and stay about 430 to 530 mm away; the line under the view says when there is almost no depth. Use one scanner on a part at a time: two disturb each other. If the bed dots in view do not match the bed you picked, the hint line says so before you start: pick the right bed or press **Learn bed**.
 4. **Start side.** Turn the part or move the scanner slowly. The arrow on the Start button starts the side after a 10 to 60 s countdown, so you have time to get in place; **Shift+Space** repeats the last time picked. **Pause** stops adding frames and saves in the background, so **Continue** is there at once. **Back 30 / 10 / 5 / 1** drops the last frames if tracking went wrong.
 5. **Flip the part** and click **+ New side.** Keep some of the same shape in view so the sides can line up.
@@ -63,7 +65,7 @@ Along the bottom of the view: **Look** has two buttons. **Shaded** flips to **Sc
 
 **View → Perspective** or **Orthographic**. **Set this view as Front** or **Top** saves the direction with the project without rotating the mesh. The sides you name are used everywhere: **Home view** looks from above the front right corner (Top, Right and Front on the cube), and exports come out standing that way. Right-click the corner cube for the same two choices.
 
-The first time a built model is shown, the app asks **Which way is up?** **Looks right** keeps the bed as the bottom and where the scanner started as the front. **Change it** opens a small card in the view: turn the model until you are looking at its front and press **Set as Front**, look down on it and press **Set as Top**, then **Done**. **Orient for export** in Meshed is the precise way: click three spots on the face that sits on the bed.
+The first time a built model is shown, the app asks **Which way is up?** **Looks right** keeps the bed as the bottom and where the scanner started as the front. **Change it** opens a small card in the view: turn the model until you are looking at its front and press **Set as Front**, look down on it and press **Set as Top**, then **Done**. **Orient for export** in Meshed has the same two choices as **Use as front** and **Use as top**. For an exact bottom, press **Pick spots** there, click three spots on the face that sits on the bed and press **Set bottom from spots**.
 
 ## 6. Edit the shape
 

@@ -35,8 +35,8 @@ def supported(plane):
 
 
 def generic(plane):
-    # Legacy Auto planes have point/tilt support, but no live frame/bed provenance.
-    return not plane or ('tilt_deg' in plane and not any(k in plane for k in ('source', 'frames', 'bed_id', 'B_scan')))
+    # An Auto plane has point/tilt support, but no live frame/bed provenance. "auto": a learned bed was not found.
+    return not plane or plane.get('source') == 'auto' or ('tilt_deg' in plane and not any(k in plane for k in ('source', 'frames', 'bed_id', 'B_scan')))
 
 
 def recover(side):

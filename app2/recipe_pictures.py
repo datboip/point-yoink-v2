@@ -3,8 +3,9 @@
 The YOLO Yoink window and Ultra Yoink show them, so the difference between recipes is seen on the real part."""
 import io
 import os
-import time
+from datetime import datetime
 from pathlib import Path
+from app2 import dates
 
 DIR = '.pointyoink-recipes'
 SIZE = (560, 320)
@@ -85,4 +86,4 @@ def save(project, preset, model_path, view_R=None):
 
 
 def when(saved):
-    return time.strftime('%d %b', time.localtime(saved)).lstrip('0')
+    return dates.day(datetime.fromtimestamp(saved), year=False)

@@ -5,7 +5,7 @@ signals, so nothing in here knows where the values come from. Every button is Qt
 Start / Pause, never "click" whatever was clicked last."""
 import collections
 from pathlib import Path
-from app2 import REPO
+from app2 import REPO, dates
 from app2.version import APP_TITLE
 import numpy as np
 from PySide6.QtCore import Qt, QRectF, QPointF, Signal, QSize, QEvent, QTimer, QPoint
@@ -453,7 +453,7 @@ class DistanceBar(QWidget):
             from app2.scan.range_guide import distance_action
             from app2.qt.steady import Steady
             if not hasattr(self,'steady'):self.steady=Steady(lambda a:(setattr(self,'action',a),self.update()),self)
-            action=distance_action(guide);self.steady.offer(action,action)
+            action='' if guide.get('finding_bed') else distance_action(guide);self.steady.offer(action,action)
         self.defaults.setVisible(bool((guide or {}).get('bands_date')));self.defaults.adjustSize();line=self.fontMetrics().lineSpacing();self.defaults.move(self.width()-self.defaults.width()-line//2,0);self.update()
     def view_span(self):
         """Keep the live mode axis steady while the part and Range move."""
@@ -505,7 +505,7 @@ class DistanceBar(QWidget):
             labels.append((text,state,rect))
         bold=QFont(self.font());bold.setBold(True);bfm=QFontMetrics(bold)
         from app2.scan.range_guide import distance_action
-        center=g.get('center_mm');distance=('No part depth yet' if center is None else ('Last seen at %.0f mm: %s' if g.get('center_source')=='last part' else 'About %.0f mm: %s' if g.get('thin') else 'Part %.0f mm: %s') % (center,distance_action(g) if g.get('thin') or g.get('center_source')=='last part' else getattr(self,'action',None) or distance_action(g)))
+        center=g.get('center_mm');distance=('Finding the bed' if g.get('finding_bed') else 'No part depth yet' if center is None else ('Last seen at %.0f mm: %s' if g.get('center_source')=='last part' else 'About %.0f mm: %s' if g.get('thin') else 'Part %.0f mm: %s') % (center,distance_action(g) if g.get('thin') or g.get('center_source')=='last part' else getattr(self,'action',None) or distance_action(g)))
         self.setToolTip(distance+'\n'+getattr(self,'frame_hint','')+'\nGray bars are outside Range. Distance bands use a saved Range test when available, otherwise the shipped profile.')
         cut='Range %g to %g mm (gray is left out)' % tuple(self.cut) if self.cut else ''
         text_left=line/2;text_right=self.width()-line/2
@@ -556,7 +556,7 @@ class DistanceBar(QWidget):
         magnitude=10**np.floor(np.log10(max(raw,RANGE_STEP_MM)))
         step=max(RANGE_STEP_MM,next((k*magnitude for k in (1,2,5,10) if k*magnitude>=raw),10*magnitude))
         if g.get('bands_date'):
-            p.setPen(qc('ink2'));p.drawText(QPointF(line/2,line),'Bands from your Range test, '+g['bands_date'][:10])
+            p.setPen(qc('ink2'));p.drawText(QPointF(line/2,line),'Bands from your Range test, '+dates.iso_day(g['bands_date']))
         p.setPen(qc('ink3'));pad=fm.horizontalAdvance('%g mm' % hi)
         for value in np.arange(np.ceil(lo/step)*step,hi+np.finfo(float).eps,step):
             tx=x(value);p.drawLine(QPointF(tx,bottom+strip),QPointF(tx,bottom+strip+line/4))

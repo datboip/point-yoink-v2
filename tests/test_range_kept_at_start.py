@@ -56,15 +56,23 @@ def far_side(proj, root, w, h, empty=0):
     return folder
 
 
-def scanned(root, model, auto, empty=0):
+def scanned(root, model, auto, empty=0, lost=False):
     """A made-up side replayed into a session opened for `model` with the Range set to SET and Auto range on or off;
     Start is pressed before the first frame. Returns the Range the session held before each frame and at the end, the
-    Range each recorded frame was stamped with, and the Range the new side's own file names."""
+    Range each recorded frame was stamped with, and the Range the new side's own file names. lost: the frames without
+    depth are not tracked, as the real tracker does it (track.Tracker.step: nothing to start the model from yet)."""
     from app2.scan.session import ScanSession, ScanConfig
     from app2.scan.sources import ReplaySource
     root = str(root); w, h = profiles.get(model).size
     proj = os.path.join(root, 'src', 'ProjectLive01012026000000'); far_side(proj, root, w, h, empty)
     held = []
+    def tracker(cal, w, h):
+        t = PlaybackTracker([np.eye(4)] * N, cal, w, h); step = t.step
+        def real(raw):
+            if not t.fused and not raw.any(): t.poses.insert(t.k, None)
+            return step(raw)
+        if lost: t.step = real
+        return t
     def before(meta):
         if meta['k'] == 0: s.toggle_scan()
         ran = threading.Event(); s._post(ran.set); assert ran.wait(30)       # Start and the frame before this one are done
@@ -72,7 +80,7 @@ def scanned(root, model, auto, empty=0):
     src = ReplaySource(proj, lockstep=True, on_before=before); param = os.path.join(src.folders[0], 'param')
     cfg = ScanConfig(os.path.join(root, 'projects'), param, near=SET[0], far=SET[1], gain=4, auto_range=auto, auto_gain=False,
                      below_bed=False, w=w, h=h, model=model,
-                     tracker_factory=lambda cal, w, h: PlaybackTracker([np.eye(4)] * N, cal, w, h),
+                     tracker_factory=tracker,
                      release=lambda: None, view_launcher=lambda argv: None)
     cfg.far_param = param                                 # a MIRACO's Distance scan camera is set up
     s = ScanSession(cfg, src, lambda kind, payload: None)
@@ -148,3 +156,13 @@ def test_frames_with_no_depth_at_the_start_never_open_the_range(tmp_path, model,
     assert r['held'][:empty + 1] == [SET] * (empty + 1), r['held']      # through every frame without depth
     assert all(far < LIVE_MAX_DEPTH_MM for near, far in r['held'] + r['stamped'])
     if not auto: assert r['held'] == [SET] * (N + 1) and r['stamped'] == [SET] * N
+
+
+@pytest.mark.parametrize('auto', (False, True))
+@pytest.mark.parametrize('model', MODELS)
+def test_a_side_whose_first_recorded_frames_have_no_depth_is_still_measured(tmp_path, model, auto):
+    empty = 3; r = scanned(tmp_path, model, auto=auto, empty=empty, lost=True)
+    assert len(r['stamped']) == N and r['profile'].get('distance_mm') and r['profile'].get('voxel_mm')
+    assert r['held'][:empty + 1] == [SET] * (empty + 1)                       # nothing moves before depth is seen
+    if auto: assert all(far > SET[1] for near, far in r['stamped'][empty:])    # then it opens, as on a side that starts with depth
+    else: assert r['stamped'] == [SET] * N

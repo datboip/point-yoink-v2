@@ -1,5 +1,5 @@
-"""Orient stays ready to pick when the view draws the model again: the model that comes in after Orient was opened
-(from its row in the rail) must not put the pointer back to the orbit hand."""
+"""Orient stays ready to pick when the view draws the model again: the model that comes in after Pick spots was pressed
+must not put the pointer back to the orbit hand."""
 from types import SimpleNamespace
 
 import numpy as np
@@ -23,9 +23,9 @@ def loaded(page, stage="meshed"):
 
 
 def fix_it(page, engine):
-    """Open Orient the precise way: its row in the rail."""
+    """Open Orient from its row in the rail and press Pick spots."""
     page.host_root = engine.p.root
-    page._pick_stage("orient"); QApplication.processEvents()
+    page._pick_stage("orient"); page.orient_pick.click(); QApplication.processEvents()
 
 
 def test_model_drawn_after_fix_it_keeps_the_pick_tool(workspace):
@@ -87,7 +87,7 @@ def test_set_bottom_still_ends_picking_across_a_redraw(workspace):
     assert v.tool == "orbit"
     loaded(page)
     assert v.tool == "orbit" and v.cursor().shape() == Qt.CursorShape.OpenHandCursor
-    page._orient_reset(); loaded(page); assert v.tool == "pairpick"
+    page.orient_pick.click(); loaded(page); assert v.tool == "pairpick"
 
 
 def test_leaving_orient_drops_the_pick_tool_and_its_dots(workspace):
@@ -96,10 +96,11 @@ def test_leaving_orient_drops_the_pick_tool_and_its_dots(workspace):
     page._surface_pick(np.array([0.0, 0.0, 2.0])); assert len(v.markers) == 1
     page._pick_stage("ms_mesh"); loaded(page)                        # another row of the same stage
     assert not page._orient_on() and v.tool == "orbit" and v.markers == []
-    page._pick_stage("orient"); loaded(page); assert v.tool == "pairpick"
+    page._pick_stage("orient"); loaded(page); assert v.tool == "orbit"
+    page.orient_pick.click(); loaded(page); assert v.tool == "pairpick"
     page.show_stage("fused"); loaded(page, "fused")                  # another stage
     assert not page._orient_on() and v.tool == "orbit" and v.markers == []
-    page._pick_stage("orient"); loaded(page); assert v.tool == "pairpick"
+    page._pick_stage("orient"); page.orient_pick.click(); loaded(page); assert v.tool == "pairpick"
     page._pick_stage("ms_cleanup"); loaded(page)                     # Clean up: the Edit page
     assert not page._orient_on() and v.tool == "orbit" and v.markers == []
 

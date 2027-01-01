@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QMessag
 
 from app2.project_preview import project_name, project_rows, preview_bytes, BACKUP_WORDS
 from scanner.adopt_device_scan import needs_preparation
-from app2 import disk_usage
+from app2 import dates, disk_usage
 from app2.qt.usage_meter import UsageMeter
 from app2.qt.widgets import ElidedLabel, Mark
 from app2.qt.theme import T, ui_font
@@ -482,7 +482,7 @@ class WorkspaceHome(QWidget):
                 tag = QLabel('Open now'); tag.setObjectName('WorkspaceProjectOpenNow'); tag.setFont(ui_font(10, QFont.Weight.DemiBold))
                 tag.setStyleSheet('color:%s;border:1px solid %s;border-radius:8px;padding:1px 7px;' % (T['kept'], T['kept']))
                 cv.addWidget(tag, 0, Qt.AlignmentFlag.AlignLeft)
-            when = datetime.fromtimestamp(row["date"]).strftime("%b %d, %Y")
+            when = dates.day(datetime.fromtimestamp(row["date"]))
             first = row['folder'] if row['folder'] != row['name'] else when      # the scanner's own name, to match it on the scanner
             # the two small lines shorten with "..." instead of holding the card wider than the list: a wide card pushed Open under the scroll bar
             folder_l = ElidedLabel(first); folder_l.setProperty('role','hint'); folder_l.setFont(ui_font(11)); cv.addWidget(folder_l)

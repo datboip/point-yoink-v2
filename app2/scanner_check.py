@@ -36,7 +36,7 @@ def read(path):
 
 
 def hide_ids(text):
-    """Camera names can carry the scanner's serial (e.g. 'DepthCamA22B10702'): keep the word, hide the code."""
+    """Camera names can carry the scanner's serial (e.g. 'DepthCamA00B00702'): keep the word, hide the code."""
     text = re.sub(r"([A-Za-z]*Cam)([A-Z0-9]{6,})", lambda m: m.group(1) + "*" * (len(m.group(2)) - 4) + m.group(2)[-4:], text)
     text = re.sub(r"(Users(?:\\\\|\\|/))[^\\/\"\n]+", r"\1(name)", text, flags=re.I)          # C:\Users\<name>, also JSON-escaped
     return re.sub(r"(/(?:home|media|run/media)/)[^/\"\s]+", r"\1(name)", text)
@@ -140,7 +140,7 @@ def verdict(devs, nodes):
     if range_dev and nodes and not range_view and inspire_view:
         lines.append("This looks like a Revopoint INSPIRE 2 (it has the RANGE's USB id and a Y16 640x1024 depth view). PointYoink scans with it; support is new, so please send this report.")
     elif range_dev and nodes and not range_view:
-        lines.append("It has the RANGE's USB id (2207:110c) but not the RANGE's Y16 640x800 depth view: another Revopoint model on the same chip. PointYoink does not support it yet.")
+        lines.append("It has the RANGE's USB id (2207:110c) but not the RANGE's Y16 640x800 depth view: another Revopoint model on the same chip%s. PointYoink does not support it yet." % (" (it looks like a MetroX)" if any(("Y16", "1600x3600") in n["formats"] for n in nodes) else ""))
     elif range_dev:
         lines.append("This looks like a Revopoint RANGE (2207:110c). PointYoink supports it: it streams its Y16 640x800 depth.")
     if same_maker:
@@ -391,7 +391,8 @@ def _assess(dev, streams, mtp_folders, det):
     if is_range and det.get("sizes") and "Y16 640x800" not in det["sizes"]:     # an INSPIRE 2 has the RANGE's USB id but not its depth view
         return ("promising" if depth else "capture"), (
             "It has the RANGE's USB id (2207:110c) but not the RANGE's Y16 640x800 depth view, so it is another Revopoint model on the "
-            "same chip (an INSPIRE 2 looks like this). PointYoink does not support it yet: please send this report.")
+            "same chip (it looks like %s). PointYoink does not support it yet: please send this report."
+            % ("a MetroX" if "Y16 1600x3600" in det["sizes"] else "an INSPIRE 2" if "Y16 640x1024" in det["sizes"] else "one we have not seen"))
     if is_range and depth: return "supported", "This is a Revopoint RANGE, and its depth stream works. PointYoink supports it."
     if is_range: return "supported", ("This is a Revopoint RANGE, which PointYoink supports. Its depth comes in the Y16 640x800 view; "
                                       "the other Y16 sizes carry none.")

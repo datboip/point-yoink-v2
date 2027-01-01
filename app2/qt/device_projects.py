@@ -14,7 +14,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal, QProcess, QTimer, QSize, QUrl
 from PySide6.QtGui import QPixmap, QBrush, QColor, QDesktopServices, QIcon, QPainter, QFont
-from app2.scan.usb_mode import usb_mode
+from app2.scan.usb_mode import usb_mode, unsupported_name
 from app2.qt.icons import icon
 from app2.qt import link_status
 from app2 import disk_usage
@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushBu
                                QTreeWidget, QTreeWidgetItem, QProgressBar, QComboBox, QMessageBox, QWidget,
                                QCheckBox, QFileDialog, QInputDialog, QMenu, QTabBar, QListWidget, QListWidgetItem, QScrollArea, QLayout, QGridLayout, QAbstractItemView)
 
-from app2 import REPO
+from app2 import REPO, dates
 
 
 PREVIEW = 120                  # side preview size in the strip under the table (px)
@@ -70,15 +70,14 @@ def capture_time(name):
 
 def capture_text(name):
     d = capture_time(name)
-    return d.strftime('%b %d, %Y, %I:%M:%S %p').replace(' 0', ' ') if d else Path(name).stem
+    return dates.day_clock(d, year=True, seconds=True) if d else Path(name).stem
 
 
 def scanned_text(name):
-    """'Sep 10, 10:29 PM' this year, 'Sep 10, 2025' before (the full time is on hover)."""
+    """When it was scanned: 'Sep 10, 10:29 PM' this year, 'Sep 10, 2025' before (the full time is on hover)."""
     t = scanned_at(name)
     if not t: return ''
-    d = datetime.fromtimestamp(t)
-    return (d.strftime('%b %d, %I:%M %p') if d.year == datetime.now().year else d.strftime('%b %d, %Y')).replace(' 0', ' ')
+    return dates.short(datetime.fromtimestamp(t))
 
 
 def scan_details(side):
@@ -507,6 +506,7 @@ class DeviceProjects(QFrame):
         mode = usb_mode(); wifi = self.transport.currentIndex() == 1
         text = {'transfer': ('#6ccf8e', 'Scanner in File Transfer'), 'pc': ('#f2b43a', 'In PC mode: pick File Transfer'),
                 'other': ('#f2b43a', 'Found: pick File Transfer on it'), None: (T['ink3'], 'No scanner on USB')}[mode]
+        if mode == 'other' and unsupported_name(): text = ('#f2b43a', 'This scanner is not supported yet')
         self.way_b[0].set_state(*text)
         if not (self.proc and self.mode == 'wifi'): self.way_b[1].set_state(T['ink3'], 'Receiver off')
         # File Transfer is on and this page is open: connect by itself, once per plug-in (it said "Scanner connected" and still
@@ -629,7 +629,7 @@ class DeviceProjects(QFrame):
             try: sides = sum(1 for d in (target / 'data').iterdir() if d.is_dir())
             except OSError: sides = 0
             size = disk_usage.folder_bytes(str(target))
-            it = ProjectItem([name, '', str(sides), '', '', nice(size), '', '', 'Yes', scanned_text(name), 'Received ' + datetime.now().strftime('%I:%M %p').lstrip('0')])
+            it = ProjectItem([name, '', str(sides), '', '', nice(size), '', '', 'Yes', scanned_text(name), 'Received ' + dates.clock(datetime.now())])
             it.setData(0, Qt.UserRole, name); it.setData(0, Qt.UserRole + 1, dict(name=name, sized=True, sides=sides, full=size, path=str(target)))
             it.setChildIndicatorPolicy(QTreeWidgetItem.ShowIndicator)
             self.files.addTopLevelItem(it);self._relabel(it)
@@ -811,7 +811,7 @@ class DeviceProjects(QFrame):
         dest = Path(capture_dir(self._kind()))
         for r in self._caps_rows or []:
             if r['kind'] != kind: continue
-            d = capture_time(r['name']); when = (d.strftime('%b %d, %I:%M %p') if d.year == datetime.now().year else d.strftime('%b %d, %Y')).replace(' 0', ' ') if d else r['name']
+            d = capture_time(r['name']); when = dates.short(d) if d else r['name']
             it = QListWidgetItem(QIcon(self._blank(kind)), '%s\n%s%s' % (when, nice(r['size']), ' · on this PC' if (dest / r['name']).exists() else ''))
             it.setCheckState(Qt.Unchecked); it.setData(Qt.UserRole, r['relpath']); it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable); it.setToolTip(capture_text(r['name'])); self.caps.addItem(it)
             it.setData(Qt.UserRole + 1, r['kind']); todo.append(r['relpath'])
@@ -1305,7 +1305,7 @@ class DeviceProjects(QFrame):
                             'Yes' if event.get('exists') else 'Not yet', scanned_text(name), self.OLD if old else ''])
         item.setData(0, Qt.UserRole, name); item.setData(0, Qt.UserRole + 1, event)
         if old: item.setToolTip(10, 'Shown from the last time this scanner was read. It is being checked against the scanner now.'); item.setForeground(10, QBrush(QColor(T['ink3'])))
-        if event.get('scanned'): item.setToolTip(9, datetime.fromtimestamp(event['scanned']).strftime('%A, %B %d, %Y, %I:%M:%S %p'))
+        if event.get('scanned'): item.setToolTip(9, dates.full(datetime.fromtimestamp(event['scanned'])))
         if self.mode != 'wifi':
             item.setCheckState(3, Qt.Unchecked); item.setCheckState(5, Qt.Unchecked)     # USB Models or Full choice
             item.setToolTip(3, 'Tick to import the finished models and previews (fast)'); item.setToolTip(5, 'Tick to import the full project with every raw frame (slow over USB)')
@@ -1346,7 +1346,7 @@ class DeviceProjects(QFrame):
                 if event.get('state'):
                     row['state'] = event['state']; item.setData(0, Qt.UserRole + 1, row)
                     item.setText(10, {'seen': 'Seen before', 'changed': 'Changed', 'new': 'New'}[event['state']] if event['done'] else 'Counting...')
-                    if event.get('first_seen'): item.setToolTip(10, ('Changed on the scanner since this PC last read it. ' if event['state'] == 'changed' else '') + 'First seen here ' + datetime.fromtimestamp(event['first_seen']).strftime('%b %d, %Y, %I:%M %p'))
+                    if event.get('first_seen'): item.setToolTip(10, ('Changed on the scanner since this PC last read it. ' if event['state'] == 'changed' else '') + 'First seen here ' + dates.day_clock(datetime.fromtimestamp(event['first_seen']), year=True))
                 for c in (3, 4, 5, 6): item.setToolTip(c, f"Finished models {nice(event['models'])}; full project {nice(event['full'])} in {event['files']} files, about {eta(event['files'])} to copy over USB" + ('' if event['done'] else ' (still counting)'))
             # the rows said "reading" with nothing moving (user 2026-12-10: "reading needs like a loading thing cause it dont show much")
             if not self.progress.isVisible():

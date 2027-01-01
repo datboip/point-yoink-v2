@@ -322,7 +322,7 @@ class AdapterTests(unittest.TestCase):
         b = B.BedModel(dots=np.zeros((10, 4)), outline=o); pl = _shape(b, [1.0, 0, 0])
         self.assertTrue(hasattr(pl, "sdf")); self.assertAlmostEqual(float(pl), o.reach)
         self.assertEqual(_shape(B.BedModel(dots=np.zeros((10, 4)), radius_mm=97.0), [1.0, 0, 0]), 97.0)
-        b.quality = {"not_round": 4}; self.assertEqual(learned_text(b), "10 dots kept (4 shapes that were not round dots left out), bed 200 x 140 mm")
+        b.quality = {"not_round": 4}; self.assertEqual(learned_text(b), "10 dots, bed 200 x 140 mm")
 
 
 class CutTests(unittest.TestCase):

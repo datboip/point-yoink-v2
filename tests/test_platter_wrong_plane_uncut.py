@@ -52,3 +52,11 @@ def test_a_plane_from_the_table_dots_is_cut_whatever_lies_under_it(tmp_path):
     assert r["outputs"] == {"mesh": "cut.ply", "plane": "plane.json"} and r["stats"]["source"] == "live plane" and not ctx.warns
     r, ctx = run(4)                                                    # a few dots only: the guard still holds
     assert r.get("alias_of") == "raw" and ctx.warns
+
+
+def test_a_bed_plane_from_as_few_dots_as_the_finder_takes_is_trusted(tmp_path):
+    from scanner.stages.methods.side_platter import _Platter
+    from scanner import bed
+    p = tmp_path / "p.json"
+    for dots, ok in ((bed.HIT_MIN, True), (bed.HIT_MIN - 1, False)):
+        p.write_text(json.dumps(dict(n=[0, 0, 1], d=0, source="bed", dots=dots))); assert _Platter.dot_plane(str(p)) is ok

@@ -24,9 +24,10 @@ class BedObserver:
         markers=detect_markers(depth,ir,self.cal,geo,noise,getattr(self.model,'dot_diam_mm',None),None if self.markers.learned is None else self.markers.learned['band_mm'])
         fallback=self.markers.observe(markers)
         if angle is None and fallback is not None:angle=fallback['angle_deg'];source='rim markers'
-        # A needle without fresh absolute evidence stays unknown. The last
-        # fitted geometry may be reused only by the optional rim measurement.
-        return dict(t=now,angle_deg=angle,source=source,bed_seen=angle is not None,geo=geo,rim=rim,marker=fallback)
+        # A needle without fresh absolute evidence stays unknown. The last fitted geometry is reused by the optional
+        # rim measurement, and for as long as the window by the part box: one look that misses the dots is not a bed
+        # that went away (placed).
+        return dict(t=now,angle_deg=angle,source=source,bed_seen=angle is not None,geo=geo,rim=rim,marker=fallback,placed=self.seen_at is not None and 0<=now-self.seen_at<=self.window)
     def offer(self,depth,ir,now):
         if self.future is not None and self.future.done():
             try:self.last=self.future.result()

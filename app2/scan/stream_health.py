@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Hold evidence of regular depth dropouts without diagnosing hardware."""
+"""Hold evidence of regular depth dropouts without diagnosing hardware, and notice a color stream that went silent."""
+import threading
 from collections import deque
 import numpy as np
 
@@ -40,3 +41,47 @@ class StreamHealth:
                                    events=len(events),valid_pixels=int(valid),median_valid_pixels=float(q))
                 self.until=float(times[-1])+self.samples.maxlen*cadence;break
         return self.warning
+
+
+class ColorWatch:
+    """A color stream that stays open but sends no picture while depth frames keep arriving (seen live on a RANGE after
+    USB errors on the color camera). depth(t) and color(t, gen) take the arrival times. depth() answers 'restart' when
+    the color stream should be opened again: after `stall` s of silence (`first` s while no picture has come on this
+    connection yet), then with a longer wait after each restart, at most `tries` times; then 'stuck', once. `steady` s
+    of pictures earn the tries back, but a connection never gets more than `total` restarts, however they are spaced.
+    A stand-still of depth itself is not counted as color silence.
+    Each stream that is opened has a number, gen: a picture of a stream that is being replaced is left out. With its
+    answer depth() leaves two facts: never (no picture has come on this connection) and again (this stall was already
+    answered). The depth reader, the color reader and the thread that opens the stream again all call in: one lock."""
+    GAP_S=1.5                               # depth frames further apart than this: the whole stream stood still
+
+    def __init__(self,stall=3.,first=8.,tries=3,steady=60.,total=6):
+        self.stall,self.first,self.tries,self.steady,self.total=float(stall),float(first),int(tries),float(steady),int(total)
+        self.lock=threading.Lock();self.gen=0;self.start()
+
+    def start(self):                        # a new connection
+        with self.lock:
+            self.t=self.depth_t=self.back_t=None;self.tried=self.restarts=0;self.gen+=1
+            self.seen=self.busy=self.down=self.stuck=self.never=self.again=False
+
+    def restarted(self):                    # the color stream was opened again: its silence counts from the next depth frame
+        with self.lock:self.t=None;self.busy=False
+
+    def color(self,t,gen=None):
+        """A picture arrived from stream `gen` (None: the current one). True when it is the first one after a restart or
+        after giving up (to say so once), None when it came from a stream that is being replaced."""
+        with self.lock:
+            if gen is not None and gen!=self.gen:return None
+            back=self.down;self.t=t;self.seen=True;self.down=self.stuck=False
+            if back:self.back_t=t
+            elif self.tried and self.back_t is not None and t-self.back_t>=self.steady:self.tried=0
+            return back
+
+    def depth(self,t):
+        with self.lock:
+            if self.t is None or self.depth_t is None or t-self.depth_t>self.GAP_S:self.t=t if self.t is None else max(self.t,t)
+            self.depth_t=t
+            if self.busy or self.stuck or t-self.t<max(self.stall if self.seen else self.first,self.stall*(self.tried+1)):return None
+            self.never=not self.seen;self.again=self.down;self.down=True
+            if self.tried>=self.tries or self.restarts>=self.total:self.stuck=True;return 'stuck'
+            self.tried+=1;self.restarts+=1;self.gen+=1;self.busy=True;return 'restart'

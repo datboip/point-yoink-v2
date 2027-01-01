@@ -6,6 +6,11 @@ from app2.scan import fmt
 from app2.scan.side_plane import SidePlane
 
 
+def lost_frames(stamps):
+    """How many recorded frames tracking lost (frames from before the bed was found were never tracked, so not lost)."""
+    return sum(1 for x in stamps if not x.get("ok") and not x.get("waiting"))
+
+
 class Side:
     """One side of the part: a scan folder in the project. entries: tracked frames [(pass, frame, 4x4 mm)]; stamps: one
     per recorded frame (tracked or lost); ps: the current pass (-1 before the first); idx: next frame in the pass.
@@ -26,7 +31,7 @@ class Side:
         saved = fmt.read_side(folder)
         if saved is not None:                             # a saved side: its frames, poses and pictures
             self.entries, self.stamps, self.rgb_thumb, self.model_thumb = saved
-            self.lost = sum(1 for x in self.stamps if not x.get("ok"))
+            self.lost = lost_frames(self.stamps)
             # the last pass from every recorded frame, lost ones too: a pass that tracked nothing still wrote its frames,
             # and the next Continue must not write over them (the Tk scanner looked at the tracked ones only)
             self.ps = max([e[0] for e in self.entries] + [int(x["frame"][6:9]) for x in self.stamps
@@ -39,6 +44,11 @@ class Side:
 
     @property
     def frames(self): return len(self.stamps)
+
+    @property
+    def waited(self):
+        """Were frames recorded here while the bed was still being looked for?"""
+        return any(x.get("waiting") for x in self.stamps)
 
     @property
     def rewind_room(self):
@@ -90,7 +100,8 @@ class Project:
         removed. model_thumb: the side's model rendered now (the session renders it on the tracker's thread)."""
         if not sd.dirty: return False
         if not sd.entries:
-            self.delete_side(sd); return False
+            if not sd.waited: self.delete_side(sd)            # waited for its bed: a Continue can still find it (set_aside)
+            return False
         fmt.write_side_report(sd.cache, sd.entries, sd.stamps)
         if getattr(sd,"scan_profile",{}).get("mode") in ("near","far"):
             from app2.scan.scan_mode import write
@@ -104,6 +115,11 @@ class Project:
         sd.dirty = False
         log("saved side %s: %d frames, %d tracked, %d lost" % (sd.name, sd.frames, len(sd.entries), sd.lost))
         return True
+
+    def set_aside(self, sd):
+        """A side left with nothing but frames that waited for the bed: it is no side (nothing says where they belong), but
+        what the camera recorded stays in its folder."""
+        if sd in self.sides: self.sides.remove(sd)
 
     def rewind(self, sd, n):
         """Back n frames (at most rewind_room): the newest recorded frames, tracked or lost, leave the side's stamps and
@@ -119,7 +135,7 @@ class Project:
         del sd.stamps[-n:]; del sd.entries[len(sd.entries) - m:]
         tb = sd.table                                     # Auto remove base: one sample per tracked frame, in order
         if tb is not None and m and len(tb.pts) >= m: del tb.pts[-m:]; del tb.centres[-m:]; tb._cache = (None, None)
-        sd.lost = sum(1 for x in sd.stamps if not x.get("ok")); sd.dirty = True
+        sd.lost = lost_frames(sd.stamps); sd.dirty = True
         sd.rewound.append((st, en)); return st, en
 
     def forward(self, sd):
@@ -129,7 +145,7 @@ class Project:
         st, en = sd.rewound.pop()
         fmt.move_frames(os.path.join(sd.folder, fmt.DISCARDED), sd.cache, [x["frame"] for x in st])
         sd.stamps.extend(st); sd.entries.extend(en)
-        sd.lost = sum(1 for x in sd.stamps if not x.get("ok")); sd.dirty = True
+        sd.lost = lost_frames(sd.stamps); sd.dirty = True
         return st, en
 
     def forget_rewound(self, sd):
@@ -206,7 +222,7 @@ class Project:
         """Closing: sides that never recorded a frame (a + New side never started) are removed, then a project with no
         sides left (else --last would open an empty project). Returns its sides' summary lines (the Tk scanner's)."""
         for sd in [s for s in self.made_sides if s in self.sides and not s.stamps and not glob.glob(os.path.join(s.cache, "*.dph"))]: self.delete_side(sd)
-        if not self.sides and self.made_here:
+        if not self.sides and self.made_here and not glob.glob(os.path.join(self.path, "data", "*", "cache", "*.dph")):
             shutil.rmtree(self.path, ignore_errors=True); return ["nothing saved"]
         if not self.sides: return ["nothing saved"]       # someone else's folder (a scanner project, a picked folder): never removed
         return ["project %s: %d side(s)" % (self.path, len(self.sides))] + [

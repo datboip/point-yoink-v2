@@ -24,7 +24,8 @@ meeting the plane, never by its own depth. The height comes from the platter sur
 the dots minus the learned lift.
 
 Beds and outlines: several named beds (profiles, bed-<name>.json next to bed.json) of kind "dots" (a dot map; a
-calibration board's dots sit in broken rings, board "ringed", with a flag per dot that matching uses) or "plane" (no
+calibration board's dots sit in broken rings, board "ringed", with a flag per dot that matching uses, and each ring's
+own pattern of gaps, which tells the places of a board apart whose dots repeat: place_by_codes) or "plane" (no
 dots: the bare turntable, found from depth only; its IR letters are never looked at). A bed's outline is a circle or a
 rectangle in the bed frame (Outline), measured when learning; every in-bed check (nothing beneath, the height refit,
 the cut below the bed, the rim drawn on the IR picture) uses it. A circle about the spin centre keeps the disc maths
@@ -47,6 +48,8 @@ W, H = 800, 600
 # ---- dots in the IR picture
 DOT_THR_FLOOR = 120            # primary threshold: max(120, p99 // 2); fewer than HIT_MIN dots -> max(25, 0.7 * max)
 DOT_THR_ALT = (25, 0.7)
+DOT_THR_DIM = (25, 4)          # the second look of find_bed: max(25, p99 // 4), dots too dim or too small for the floor
+BRIGHT_FROM = 200              # a ringed board in an overexposed picture (1 pixel in 100 at 255): its second look uses only the levels over this
 DOT_AREA = (12, 2500)          # px
 DOT_ASPECT = 3.5               # bbox long / short side: a dot seen from low is a flat ellipse (3.5 found both low-camera sides, 0 wrong)
 DOT_FILL = 0.7                 # area / ellipse area of the bbox
@@ -54,6 +57,14 @@ DOT_BORDER = 3                 # px: a dot cut by the picture edge has a wrong c
 DOT_RING = 0.45                # ring median <= this x inside mean: a glint on a bright part is not a dot
 DARK_IR = 90                   # platter pixels are darker than this
 RING_SHARE = 0.15              # a dot is ringed when this share of the band 1.45-3.2 r around it is bright (an arc)
+RING_BAND = (1.45, 3.3)        # a broken ring lies between these many dot radii from its dot's middle (its dot's own slant taken out)
+RING_CLEAR = 4.2               # ... and nothing else is a dot within these many radii of a dot in a ring
+RING_ROUND = 0.25              # ... on a board: when bright pieces in that band stand in this share of the directions around it
+RING_SURE = 4                  # this many ringed dots in a picture: a ringed board, so its small and touching marks are looked at too
+RING_SMALL, RING_SOLID = 6, 0.85   # ... px: its dots may be this small; a blob filling less of its own ellipse is a dot and ring that touch
+RING_EDGE = 0.7                # ... and right around its dots it is darker than this x the dot (bright wood behind the board is not)
+RING_ALIKE = 0.03              # ... a mark this near the shape and size of a dot there is one, whatever bright edge is beside it
+RING_BAD = 0.4                 # a mark with more than this share of the bright pixels near it off that band is a piece of a ring
 # ---- planes
 RANSAC_DOT = (1.5, 300, 4)     # mm, iterations, min inliers (dot depth)
 RANSAC_RING = (1.0, 200, 60)   # mm, iterations, min points (depth ring around the dots)
@@ -84,6 +95,7 @@ V3_DEG, V3_MM = 3.0, 3.0
 V3_UNDER_MM = 8.0            # Auto this far or more under the dots found something UNDER the table (floor, turntable base:
                              # seen live zoomed out, 58 mm down), not the platter: the dots stay
 V4_DEG, V4_MM, V4_RUN = 3.0, 5.0, 3
+SLIP_DEG = 1.5               # tracking has the bed turned this much differently from its dots: it lost the turn (beds with ring codes)
 POOL_FROM, POOL_EVERY, POOL_TO = 10, 10, 90
 POOL_RANSAC = (2.0, 500)
 POOL_CLUSTER, POOL_MIN_OBS = 4.0, 2
@@ -106,13 +118,28 @@ CAM_RUN = 3                    # tracked frames in a row that put the platter el
 CAM_CENTRE_MM = 25.0           # ... its plane by V4_DEG / V4_MM, or its centre by this (20 still sides: plane 2.5 deg / 2.6 mm, centre 16 mm at most;
                                # a slide along the platter moves only the centre, and only the rim ring drawn from it)
 LEARN_KEEP = 0.15              # a learned dot must be seen at least this share as often as a typical dot (specks are seen a few times)
+LEARN_SELDOM = 0.5             # ... and one seen under this share as often whose sightings scatter past INLIER_TOL is not on the bed's top
 LEARN_SEEN_MIN = 0.25          # a learned map is refused when its dots were seen in fewer than this share (median) of the frames
                                # that showed their place (7 good maps: 0.49-0.72; a smeared one, dots lost on the way: 0.07) ...
 LEARN_HALVES_MIN = 0.7         # ... and the maps of the even and the odd frames agree on fewer than this share of the dots (good 0.9-1.0, smeared 0.49)
 LEARN_REG_MAX = 60             # registration uses at most this many of the most-seen dots (a platter has ~30; a map smeared into
                                # hundreds made every frame's match take seconds and GBs)
 LEARN_STILL_DEG = 20.0         # turned less than this in LEARN_TIMEOUT: the table did not turn
+GRID_TOL = 0.15                # a dot this share of the spacing or less from its place is on the grid (a random dot: 7 in 100)
+GRID_ON, GRID_FILL = 0.9, 0.6  # a grid: this share of the dots on it, and this share of its places with a dot
+GRID_SKEW = 1.4                # ... and it is this many times the smallest rectangle around the dots at most (a staggered board, a grid at 45 deg to its sides: 1.5 and up)
+GRID_ARC = 0.5                 # a mark off the grid but this share of the spacing or less from a dot on it: a piece of that dot's ring
+SELDOM_NEAR = 12.0             # mm: a spot this close to a kept dot is not another dot (dots lie 18 mm or more apart)
 RINGED_BOARD = 0.3             # this share of the learned dots in bright rings: a ringed board (every other dot, as on a ringed calibration board)
+# ---- ring codes (a ringed board's broken rings tell its places apart)
+CODE_DIRS = 72                 # brightness around a ringed dot, in this many directions
+CODE_RADII = np.arange(1.4, 3.5, 0.15)     # ... looked at while learning, in dot radii; the ring's own is kept
+CODE_WIDE = 0.12               # ... and this share of the ring's radius to both sides of it is averaged
+CODE_SEEN = 8                  # a learned dot gets its code from this many sightings or more
+CODE_PLAIN = 20.0              # ... and the brightness around it must vary by this much (gray levels, standard deviation)
+CODE_REACH, CODE_VOTES = 4, 5  # the board's own repeats: found from dots up to this many shortest pairs apart, this many votes for a way
+CODE_PAIRS = 5                 # pairs looked at before a board with codes may stop the search: its other places are worked out anyway
+CODE_MIN, CODE_MATCH, CODE_LEAD = 6, 0.85, 0.15     # a place is right: this many rings compared, their mean match, and its lead over the next place
 
 Reg = namedtuple("Reg", "R t inliers rms runner_up mask nn")
 
@@ -316,10 +343,11 @@ def calib_md5(param_dir):
 # ------------------------------------------------------------------------------------------------ dots and depth
 def _dots_at(ir, thr, rings=False, stats=None):
     """Round bright blobs at threshold thr: [(cx, cy, r, area, w, h, ringed)]. rings (a board whose dots sit in broken
-    rings, bed kind "dots" with board "ringed"): a blob whose ring test fails is still a dot when the gap right around
-    it is dark and a bright ring lies past it (ringed = True); arcs themselves are thin and fail the fill test, and a
-    short arc that passes it next to a ringed dot is dropped (_drop_arcs). stats: counts of the bright blobs of dot size
-    ("blobs") and those left out as not round ("not_round")."""
+    rings, bed kind "dots" with board "ringed"): in a picture of such a board the pieces of the rings are told from the
+    dots by where the bright pixels around each of them lie (_sort_rings). Any other picture is read as it is: a blob
+    whose ring test fails is still a dot when the gap right around it is dark and a bright ring lies past it (ringed =
+    True), and a short arc next to it is dropped (_drop_arcs). stats: counts of the bright blobs of dot size ("blobs")
+    and those left out as not round ("not_round")."""
     n, lab, st, ce = cv2.connectedComponentsWithStats((ir >= thr).astype(np.uint8), connectivity=8)
     if n <= 1: return []
     x, y, w, h, a = (st[1:, k] for k in range(5))
@@ -330,8 +358,15 @@ def _dots_at(ir, thr, rings=False, stats=None):
     if stats is not None:
         inner = size & (x >= DOT_BORDER) & (y >= DOT_BORDER) & (x + w <= ir.shape[1] - DOT_BORDER) & (y + h <= ir.shape[0] - DOT_BORDER)
         stats["blobs"] = stats.get("blobs", 0) + int(inner.sum()); stats["not_round"] = stats.get("not_round", 0) + int((inner & ~ok).sum())
-    out = []
-    for i in np.nonzero(ok)[0] + 1:
+    out = []; idx = np.nonzero(ok)[0] + 1; board = False
+    if rings:
+        pieces, inring, _ = _sort_rings(lab, st, ce, idx)
+        board = len(inring) >= max(RING_SURE, RINGED_BOARD * (len(idx) - len(pieces)))
+        if board:
+            if stats is not None: stats["not_round"] += len(pieces)
+            st, ce, idx = _split_touching(ir, lab, st, ce, thr); pieces, inring, alike = _sort_rings(lab, st, ce, idx, inring)
+            idx = [i for i in idx if i not in pieces]
+    for i in idx:
         bx, by, bw, bh, ba = st[i]; cx, cy = ce[i]; r = 0.5 * max(bw, bh)
         pad = int(3.2 * r + 4) if rings else int(2.4 * r + 3)
         x0, x1 = max(0, int(cx) - pad), min(ir.shape[1], int(cx) + pad + 2)
@@ -340,22 +375,24 @@ def _dots_at(ir, thr, rings=False, stats=None):
         yy, xx = np.mgrid[y0:y1, x0:x1]; rr = np.hypot(xx - cx, yy - cy)
         ring = (rr > 1.6 * r + 1) & (rr < 2.4 * r + 2)
         if ring.sum() < 8: continue
-        inside = float(patch[comp].mean()); outside = float(np.median(patch[ring]))
-        ringed = False
+        inside = float(patch[comp].mean()); outside = float(np.median(patch[ring])); ringed = board and i in inring
+        if ringed:                            # its ring lies there: the darkest tenth is the bed, and the gap to the ring is darker than the dot
+            outside = float(np.percentile(patch[ring], 10)); grown = cv2.dilate(comp.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+            if np.percentile(patch[grown & ~comp], 25) > RING_EDGE * inside: continue
+        elif board and i not in alike and np.percentile(patch[ring], 75) > DOT_RING * inside: continue         # the edge of something bright, not a dot
         if outside > DOT_RING * inside:
-            if not rings: continue
+            if not rings or board: continue
             gap = (rr > 1.15 * r + 1) & (rr < 1.45 * r + 1) & ~comp
-            past = (rr > 1.45 * r + 1) & (rr < 3.2 * r + 3)
             if gap.sum() < 8 or float(np.median(patch[gap])) > DOT_RING * inside: continue
             outside = float(np.median(patch[gap])); ringed = True
-        elif rings:
+        elif rings and not board:
             past = (rr > 1.45 * r + 1) & (rr < 3.2 * r + 3)
             ringed = bool(past.sum() >= 8 and float((patch[past] >= thr).mean()) >= RING_SHARE)
         m = cv2.dilate(comp.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
         g = np.maximum(patch - outside, 0) * m; tot = float(g.sum())
         if tot <= 0: continue
         out.append(((g * xx).sum() / tot, (g * yy).sum() / tot, r, float(ba), float(bw), float(bh), ringed))
-    if rings: out = _drop_arcs(out, stats)
+    if rings and not board: out = _drop_arcs(out, stats)
     return out
 
 
@@ -371,16 +408,138 @@ def _drop_arcs(out, stats=None):
     return [o for k, o in enumerate(out) if k not in drop]
 
 
-def detect_marks(ir, rings=False, stats=None):
+def _spreads(lab, st, idx):
+    """The pixel spread of each blob idx: (N, 3) xx, xy, yy in px."""
+    out = np.empty((len(idx), 3))
+    for k, i in enumerate(idx):
+        x, y, w, h, a = st[i]; v, u = np.nonzero(lab[y:y + h, x:x + w] == i); u = u - u.sum() / a; v = v - v.sum() / a
+        out[k] = u @ u / a + 1 / 12, u @ v / a, v @ v / a + 1 / 12
+    return out
+
+
+def _det(S): return S[..., 0] * S[..., 2] - S[..., 1] ** 2
+
+
+def _shape_fit(at, S, to, sure):
+    """The spread (as _spreads) a dot has at the places `to`, from dots that stand alone at `at` with spreads S: their
+    size changes evenly across a flat bed seen at a slant. Marks much bigger or smaller than that are left out: the start
+    is the change in size that most of them follow (sure: which are known to be dots, they count double)."""
+    c = at.mean(0); L = np.sqrt(_det(S)); use = np.abs(np.log(L / np.median(L))) < 1.2
+    A = np.column_stack([np.ones(len(at)), (at - c) / 100.0]); k = None; w = 1 + sure
+    pick = np.random.default_rng(0).permuted(np.tile(np.arange(len(at)), (200, 1)), axis=1)[:, :3]
+    pick = pick[np.abs(np.linalg.det(A[pick])) > 0.5]              # threes of them that do not stand in a line
+    if len(at) > RING_SURE and len(pick):
+        fits = np.abs(np.log(L / np.maximum(np.linalg.solve(A[pick], np.sqrt(L[pick])[..., None])[..., 0] @ A.T, 0.3) ** 2)) < 0.4
+        n = fits @ w; m = int(n.argmax())
+        if n[m] > ((np.abs(np.log(L / np.median(L))) < 0.4) @ w): use = fits[m]
+    for lim in (0.6, 0.4, None):
+        if use.sum() < RING_SURE: return np.tile(np.median(S, 0), (len(to), 1))
+        k = np.linalg.lstsq(A[use], np.sqrt(L[use]), rcond=None)[0]
+        if lim is not None: use = np.abs(np.log(L / np.maximum(A @ k, 0.3) ** 2)) < lim
+    shape = np.median(S[use] / L[use, None], 0); shape /= np.sqrt(_det(shape)); r = np.sqrt(L[use])
+    return shape * np.clip(np.column_stack([np.ones(len(to)), (to - c) / 100.0]) @ k, 0.7 * r.min(), 1.4 * r.max())[:, None] ** 2
+
+
+def _split_touching(ir, lab, st, ce, thr):
+    """On a ringed board: where a dot runs into its ring (a far or slanted view) the blob is cut apart at the lowest
+    brighter level that parts it, each pixel going to the nearest part. lab is changed in place; returns the blobs'
+    stats and middles with the parts added, and which of them can be a dot or a piece of a ring."""
+    H, W = lab.shape; new_s, new_c = [], []; idx = []; x, y, w, h, a = st.T; B = DOT_BORDER
+    may = 1 + np.nonzero(((a >= RING_SMALL) & (a <= DOT_AREA[1]) & (x >= B) & (y >= B) & (x + w <= W - B) & (y + h <= H - B))[1:])[0]
+    solid = a[may] / (4 * np.pi * np.sqrt(_det(_spreads(lab, st, may))))
+    for i, full in zip(may, solid):
+        x0, y0, w0, h0, _ = st[i]
+        if full >= RING_SOLID:
+            if max(w0, h0) <= DOT_ASPECT * min(w0, h0): idx.append(i)
+            continue
+        box = lab[y0:y0 + h0, x0:x0 + w0]; v, u = np.nonzero(box == i)
+        g = np.where(box == i, ir[y0:y0 + h0, x0:x0 + w0], 0)
+        for level in range(thr + 15, 251, 15):
+            n, l, s, _ = cv2.connectedComponentsWithStats((g >= level).astype(np.uint8), connectivity=4)
+            parts = [k for k in range(1, n) if s[k, cv2.CC_STAT_AREA] >= RING_SMALL // 2]
+            if len(parts) < 2: continue
+            vs, us = np.nonzero(np.isin(l, parts))
+            to = l[vs, us][((u[:, None] - us) ** 2 + (v[:, None] - vs) ** 2).argmin(1)]
+            for k in parts:
+                m = to == k; uu, vv = u[m], v[m]; no = len(st) + len(new_s); box[vv, uu] = no
+                ww, hh = np.ptp(uu) + 1, np.ptp(vv) + 1; new_s.append((uu.min() + x0, vv.min() + y0, ww, hh, len(uu))); new_c.append((uu.mean() + x0, vv.mean() + y0))
+                if len(uu) >= RING_SMALL and max(ww, hh) <= DOT_ASPECT * min(ww, hh): idx.append(no)
+            break
+        else:
+            if max(w0, h0) <= DOT_ASPECT * min(w0, h0) and full >= DOT_FILL: idx.append(i)
+    if new_s: st = np.vstack([st, np.array(new_s, st.dtype)]); ce = np.vstack([ce, new_c])
+    return st, ce, np.array(idx, int)
+
+
+def _sort_rings(lab, st, ce, idx, board=None):
+    """Which of the round blobs idx (labels in lab) are pieces of a broken ring and which are dots inside one, and
+    which have the very shape and size of a dot there: three sets of labels. Seen at a slant a ring is an ellipse, so
+    distances are taken in dot radii along the shape a dot has there: the blob's own for one that stands alone, else
+    what the ones that do give for its place (_shape_fit). From a dot, every bright pixel near it lies in the ring's
+    band; from a piece of the ring, its dot and the pieces across lie nearer or farther. The best placed blob of each group is the dot and the others near it are pieces. board: the ringed dots a
+    first look found, so this is a ringed board: they show a dot's shape too (a part may hide most of the plain ones),
+    and a lone mark of another size than its dots is not one of them. Without it a mark of another size than the dots
+    that stand alone (a glint on a part) is not counted as a ringed dot."""
+    pieces, ringed = set(), set()
+    if len(idx) < 2: return pieces, ringed, set()
+    from scipy.spatial import cKDTree
+    area = st[:, cv2.CC_STAT_AREA]; long = st[:, 2:4].max(1); reach = RING_BAND[1]; at = ce[idx]; own = _spreads(lab, st, idx)
+    may = area <= 8 * area[idx].max(); may[0] = False
+    v, u = np.nonzero(may[lab]); l = lab[v, u]; tree = cKDTree(np.column_stack([u, v]).astype(float))
+    def radii(S, dx, dy): return np.sqrt((S[:, 2] * dx * dx - 2 * S[:, 1] * dx * dy + S[:, 0] * dy * dy) / (4 * _det(S)))
+    def around(S, far):              # the bright pixels near each blob, not its own nor of something longer than a ring: (which blob, offset in px, in dot radii)
+        big = np.sqrt((S[:, 0] + S[:, 2]) / 2 + np.sqrt((S[:, 0] - S[:, 2]) ** 2 / 4 + S[:, 1] ** 2))
+        near = tree.query_ball_point(at, far * 2 * big); k = np.repeat(np.arange(len(at)), [len(n) for n in near])
+        m = np.concatenate([np.asarray(n, int) for n in near]); ok = (l[m] != idx[k]) & (area[l[m]] <= 8 * area[idx[k]]) & (long[l[m]] <= 5 * reach * big[k]); k, m = k[ok], m[ok]
+        dx, dy = u[m] - at[k, 0], v[m] - at[k, 1]; rho = radii(S[k], dx, dy); ok = rho < far
+        return k[ok], dx[ok], dy[ok], rho[ok]
+    N = len(idx); alone = np.bincount(around(own, reach)[0], minlength=N) == 0
+    if N - alone.sum() < (RING_SURE if board is None else 1): return pieces, ringed, set()
+    show = alone if board is None else alone | np.isin(idx, list(board))
+    S = _shape_fit(at[show], own[show], at, ~alone[show]) if show.sum() >= RING_SURE else own
+    k, dx, dy, rho = around(S, 1.8 * reach); like = np.sqrt(_det(own) / _det(S))
+    blur = 1 / (2 * _det(S) ** 0.25)                          # a pixel of blur, in dot radii: it widens the ring of a far dot
+    band = (rho > (RING_BAND[0] - blur / 2)[k]) & (rho < (reach + blur)[k]); some = np.bincount(k, minlength=N)
+    bad = 1 - np.bincount(k[band], minlength=N) / np.maximum(some, 1); asked = np.bincount(k[rho < reach], minlength=N) > 0
+    # how many of 24 directions around it hold a bright pixel of the band, with the slant taken out
+    a, b, c = S[k[band]].T; way = np.arctan2(dy[band] / np.sqrt(c), (dx[band] - b / c * dy[band]) / np.sqrt(a - b * b / c))
+    turn = np.bincount(np.unique(k[band] * 24 + (way * 12 / np.pi).astype(int) % 24) // 24, minlength=N) / 24
+    unlike = (S[:, 2] * own[:, 0] - 2 * S[:, 1] * own[:, 1] + S[:, 0] * own[:, 2]) / (2 * _det(S)) - 1 - np.log(like)      # 0: the shape of a dot
+    if board is not None: pieces.update(idx[~asked & ((like < 0.4) | (like > 2.5))])
+    alike = (unlike < RING_ALIKE) & (np.abs(np.log(like)) < 0.35)
+    look = np.nonzero(asked)[0]
+    for i in look[np.argsort((bad + 0.3 * unlike)[look])]:
+        if idx[i] in pieces: continue
+        if bad[i] > RING_BAD and not (board is not None and alike[i]): pieces.add(idx[i]); continue
+        if turn[i] >= RING_ROUND and not (board is None and like[i] < 0.4): ringed.add(idx[i])
+        d = at[look] - at[i]; near = radii(S[i:i + 1], d[:, 0], d[:, 1]) < (RING_CLEAR if idx[i] in ringed else reach)
+        pieces.update(n for n in idx[look[near]] if n != idx[i] and n not in ringed)
+    return pieces, ringed, set(idx[alike])
+
+
+def _bright_level(ir):
+    """The level 99 in 100 pixels of an IR picture are no brighter than."""
+    hist = np.bincount(np.ascontiguousarray(ir, np.uint8).ravel(), minlength=256)
+    return int(np.searchsorted(np.cumsum(hist), 0.99 * ir.size))
+
+
+def dim_level(ir):
+    """The dot threshold of the dim look: a quarter of the picture's bright level, never under 25."""
+    return max(DOT_THR_DIM[0], _bright_level(ir) // DOT_THR_DIM[1])
+
+
+def detect_marks(ir, rings=False, stats=None, dim=False):
     """The platter's marker dots in an IR picture and whether each sits in a bright ring: ((N, 6) [cx, cy, r, area, w,
     h] in pixels, (N,) bool). cx/cy the intensity-weighted centre (the dark ring's level taken off first). Fixed floor
     first (found more dots in the gain sweep); when that finds fewer than HIT_MIN, a threshold at 0.7 of the brightest
-    pixel (low gains peak far below 255). rings: see _dots_at (off: exactly the round-mat detection)."""
+    pixel (low gains peak far below 255). rings: see _dots_at (off: exactly the round-mat detection). dim: the
+    threshold follows the picture alone, a quarter of its bright level with no floor of 120: at a low IR gain, or with
+    the bed seen nearly edge-on, a dot has too few pixels over the floor to count as one. It also takes in more that is
+    not a dot, so it is only find_bed's second look, never what a bed is learned from."""
     ir = np.ascontiguousarray(ir, np.uint8)
-    hist = np.bincount(ir.ravel(), minlength=256); p99 = int(np.searchsorted(np.cumsum(hist), 0.99 * ir.size))
     s1 = {} if stats is not None else None
-    best = _dots_at(ir, max(DOT_THR_FLOOR, p99 // 2), rings, s1)
-    if len(best) < HIT_MIN:
+    best = _dots_at(ir, dim_level(ir) if dim else max(DOT_THR_FLOOR, _bright_level(ir) // 2), rings, s1)
+    if len(best) < HIT_MIN and not dim:
         s2 = {} if stats is not None else None
         alt = _dots_at(ir, max(DOT_THR_ALT[0], int(DOT_THR_ALT[1] * int(ir.max()))), rings, s2)
         if len(alt) > len(best): best, s1 = alt, s2
@@ -388,6 +547,11 @@ def detect_marks(ir, rings=False, stats=None):
         for k, v in (s1 or {}).items(): stats[k] = stats.get(k, 0) + v
     a = np.array(best, np.float64).reshape(-1, 7)
     return np.ascontiguousarray(a[:, :6]), a[:, 6] > 0.5
+
+
+def _bright_part(ir):
+    """An overexposed picture's top levels stretched over the whole range: there a dot and its ring stand apart again."""
+    return np.clip((ir.astype(np.int32) - BRIGHT_FROM) * 255 // (255 - BRIGHT_FROM), 0, 255).astype(np.uint8)
 
 
 def detect_dots(ir, rings=False, stats=None):
@@ -410,8 +574,8 @@ def dot_depth_points(d, cal, dots):
     return out
 
 
-def ring_depth_points(d, ir, cal, dots, max_pts=4000, rng=None):
-    """Depth of the dark platter right around each dot (annulus 1.6 r + 2 .. 3 r + 4 px, IR darker than DARK_IR):
+def ring_depth_points(d, ir, cal, dots, max_pts=4000, rng=None, dark=DARK_IR):
+    """Depth of the dark platter right around each dot (annulus 1.6 r + 2 .. 3 r + 4 px, IR darker than dark):
     platter surface by construction. (M, 3) camera frame, mm."""
     P = []
     for (cx, cy, r, a, w, h) in dots:
@@ -419,7 +583,7 @@ def ring_depth_points(d, ir, cal, dots, max_pts=4000, rng=None):
         x0, x1 = max(0, int(cx - r1)), min(d.shape[1], int(cx + r1) + 2)
         y0, y1 = max(0, int(cy - r1)), min(d.shape[0], int(cy + r1) + 2)
         dd = d[y0:y1, x0:x1]; ii = ir[y0:y1, x0:x1]; yy, xx = np.mgrid[y0:y1, x0:x1]; rr = np.hypot(xx - cx, yy - cy)
-        m = (rr > r0) & (rr < r1) & (dd > 0) & (ii < DARK_IR)
+        m = (rr > r0) & (rr < r1) & (dd > 0) & (ii < dark)
         if m.any(): P.append(backproject(xx[m].astype(np.float64), yy[m].astype(np.float64), dd[m] * 0.1, cal))
     if not P: return np.zeros((0, 3))
     P = np.concatenate(P)
@@ -543,13 +707,16 @@ def _rot2(a):
 
 
 def register_2d(F2, M2, tol_pair=PAIR_TOL, tol_in=INLIER_TOL, max_pairs=PAIR_MAX, exhaustive=False, rng=None, init=None,
-                flags=None):
+                flags=None, min_pairs=PAIR_MIN_BEFORE_EXIT):
     """Rigid 2D placement (rotation + translation, never a mirror) of frame dots F2 onto map dots M2: map = R f + t.
     Hypotheses from frame dot pairs 15-140 mm apart matched to map pairs of the same length; the one that puts the most
     frame dots within tol_in of a map dot wins and is refined (Kabsch on its inliers, 3 times). runner_up = the best
-    hypothesis that places the frame dots somewhere else (more than 5 deg or 5 mm away at their centroid): a pattern
-    that matches two ways is not a match. flags: (frame, map) bool per dot (a ringed board): a frame dot counts only on a
-    map dot with the same flag, so a pose turned 180 deg on a checkered grid of ringed dots scores nothing. Returns Reg
+    hypothesis that places the frame dots somewhere else (more than 5 deg away, or more than 5 mm away at their centroid
+    and at the centroid of the dots the winner matched): a pattern that matches two ways is not a match. The matched
+    dots are asked too because marks that are not on the bed can lie far out on its plane when it is seen nearly
+    edge-on: there the winner itself, turned by 1 deg, is more than 5 mm away, and it is not a second way to match.
+    flags: (frame, map) bool per dot (a ringed board): a frame dot counts only on a map dot with the same flag, so a
+    pose turned 180 deg on a checkered grid of ringed dots scores nothing. Returns Reg
     or None."""
     F2 = np.asarray(F2, float); M2 = np.asarray(M2, float); nf = len(F2)
     if nf < 3 or len(M2) < 3: return None
@@ -592,7 +759,7 @@ def register_2d(F2, M2, tol_pair=PAIR_TOL, tol_in=INLIER_TOL, max_pairs=PAIR_MAX
         if g.any(): hyp_c.append(cnt[g]); hyp_a.append(th[g]); hyp_t.append(np.stack([tx[g], ty[g]], 1))
         h = int(cnt.argmax())
         if best is None or cnt[h] > best[0]: best = (int(cnt[h]), float(th[h]), np.array([tx[h], ty[h]]))
-        if not exhaustive and k + 1 >= PAIR_MIN_BEFORE_EXIT and best[0] >= exit_at: break
+        if not exhaustive and k + 1 >= min_pairs and best[0] >= exit_at: break
     if best is None or best[0] < 3: return None
     R, t = _rot2(best[1]), best[2]
     for _ in range(3):
@@ -606,16 +773,129 @@ def register_2d(F2, M2, tol_pair=PAIR_TOL, tol_in=INLIER_TOL, max_pairs=PAIR_MAX
     ru = 0
     if hyp_c:
         C = np.concatenate(hyp_c); A = np.concatenate(hyp_a); T = np.concatenate(hyp_t)
-        qc = F2.mean(0); ang = np.arctan2(R[1, 0], R[0, 0])
-        pc = np.stack([np.cos(A) * qc[0] - np.sin(A) * qc[1], np.sin(A) * qc[0] + np.cos(A) * qc[1]], 1) + T
-        far = (np.linalg.norm(pc - (R @ qc + t), axis=1) > RUNNER_UP_MM) | \
-              (np.degrees(np.abs((A - ang + np.pi) % (2 * np.pi) - np.pi)) > RUNNER_UP_DEG)
+        ang = np.arctan2(R[1, 0], R[0, 0]); far = np.ones(len(C), bool)
+        for qc in (F2.mean(0), F2[inl if inl.any() else slice(None)].mean(0)):
+            pc = np.stack([np.cos(A) * qc[0] - np.sin(A) * qc[1], np.sin(A) * qc[0] + np.cos(A) * qc[1]], 1) + T
+            far &= np.linalg.norm(pc - (R @ qc + t), axis=1) > RUNNER_UP_MM
+        far |= np.degrees(np.abs((A - ang + np.pi) % (2 * np.pi) - np.pi)) > RUNNER_UP_DEG
         if far.any(): ru = int(C[far].max())
     return Reg(R, t, int(inl.sum()), rms, ru, inl, nn)
 
 
+def ring_samples(ir, cal, n, off, F2, radii):
+    """Brightness on circles around points F2 of a plane (basis(n) coordinates, mm): (points, radii, CODE_DIRS); direction
+    k is k * 360 / CODE_DIRS deg from the plane's first axis to its second. Rays that leave the picture read 0."""
+    e1, e2 = basis(n); a = np.arange(CODE_DIRS) * 2 * np.pi / CODE_DIRS
+    f = np.asarray(F2, float)[:, None, None] + np.asarray(radii, float)[None, :, None, None] * np.stack([np.cos(a), np.sin(a)], 1)
+    P = f[..., :1] * e1 + f[..., 1:] * e2 - off * np.asarray(n, float); shape = P.shape[:-1]
+    u = cal[0] * P[..., 0] / P[..., 2] + cal[2]; v = cal[1] * P[..., 1] / P[..., 2] + cal[3]
+    return cv2.remap(ir, u.reshape(len(P), -1).astype(np.float32), v.reshape(len(P), -1).astype(np.float32), cv2.INTER_LINEAR,
+                     borderValue=0).reshape(shape).astype(np.float32)
+
+
+def _code_turned(codes, a):
+    """Ring codes (N, CODE_DIRS) turned by a (rad): what stood in direction x stands in direction x + a."""
+    s = a * CODE_DIRS / (2 * np.pi); k = int(np.floor(s)); w = s - k
+    return (1 - w) * np.roll(codes, k, 1) + w * np.roll(codes, k + 1, 1)
+
+
+def _code_match(A, B):
+    """Correlation of ring codes, row by row."""
+    A = A - A.mean(1, keepdims=True); B = B - B.mean(1, keepdims=True)
+    return (A * B).sum(1) / np.sqrt((A * A).sum(1) * (B * B).sum(1) + 1e-6)
+
+
+def self_places(M2, flags):
+    """Every way (R, t) to lay the map on itself with HIT_MIN dots or more on dots of the same flag, doing nothing
+    included: the places a frame of a repeating board can be mistaken for. Each two dots vote for the ways that lay them
+    on two others as far apart; the ways with votes enough are fitted dot by dot, and kept when they fit as closely as a
+    pattern that repeats does (dots that only happen to lie near others are off by half the tolerance and more)."""
+    pairs, length = _map_pairs(M2); keep = (length > PAIR_RANGE[0]) & (length < CODE_REACH * PAIR_RANGE[0]); pairs, length = pairs[keep], length[keep]
+    if not len(pairs): return []
+    i, j = np.nonzero((np.abs(length[:, None] - length) < PAIR_TOL) & (flags[pairs[:, 0]][:, None] == flags[pairs[:, 0]]) & (flags[pairs[:, 1]][:, None] == flags[pairs[:, 1]]))
+    v = M2[pairs[:, 1]] - M2[pairs[:, 0]]; mid = (M2[pairs[:, 0]] + M2[pairs[:, 1]]) / 2; dr = np.arctan2(v[:, 1], v[:, 0])
+    a = dr[j] - dr[i]; c, s = np.cos(a), np.sin(a); x = mid[j, 0] - c * mid[i, 0] + s * mid[i, 1]; y = mid[j, 1] - s * mid[i, 0] - c * mid[i, 1]
+    key = ((np.round(np.degrees(a) / 12).astype(np.int64) % 30) * 10 ** 6 + (np.round(x / 8).astype(np.int64) + 500) * 1000 + np.round(y / 8).astype(np.int64) + 500)
+    _, back, n = np.unique(key, return_inverse=True, return_counts=True); out = []; back = back.reshape(-1)
+    X, Y, C_, S_ = (np.bincount(back, w) / n for w in (x, y, c, s)); had = np.zeros((0, 3))
+    def new(R, t):              # not one of the ways found so far
+        return not ((np.hypot(had[:, 0] - t[0], had[:, 1] - t[1]) < RUNNER_UP_MM) & (np.cos(had[:, 2] - np.arctan2(R[1, 0], R[0, 0])) > np.cos(np.radians(RUNNER_UP_DEG)))).any()
+    for k in np.argsort(-n, kind="stable"):
+        if n[k] < CODE_VOTES: break
+        R, t = _rot2(np.arctan2(S_[k], C_[k])), np.array([X[k], Y[k]])
+        if not new(R, t): continue
+        on = _placed_on(M2, M2, flags, flags, R, t, 2 * INLIER_TOL)
+        if on is None or on[2].sum() < HIT_MIN or on[4] > INLIER_TOL / 2 or not new(*on[:2]): continue
+        out.append(on[:2]); had = np.vstack([had, [*on[1], np.arctan2(on[0][1, 0], on[0][0, 0])]])
+    return out
+
+
+def _placed_on(F2, M2, ff, mf, R, t, tol):
+    """A placement fitted to the dots it puts within tol of a map dot of their flag: (R, t, which dots now lie within
+    INLIER_TOL, their map dots, rms), or None."""
+    other = ff[:, None] != mf; every = np.arange(len(F2))
+    def nearest():
+        X = F2 @ R.T + t; D = (X[:, :1] - M2[:, 0]) ** 2 + (X[:, 1:] - M2[:, 1]) ** 2; D[other] = 1e9
+        nn = D.argmin(1); return nn, D[every, nn]
+    for lim in (tol, INLIER_TOL):
+        nn, d2 = nearest(); m = d2 < lim * lim
+        fit = _kabsch2(F2[m], M2[nn[m]]) if np.count_nonzero(m) >= 3 else None
+        if fit is None: return None
+        R, t = fit
+    nn, d2 = nearest(); m = d2 < INLIER_TOL ** 2
+    return (R, t, m, nn, float(np.sqrt(d2[m].mean()))) if m.any() else None
+
+
+def place_by_codes(reg, F2, ringed, ir, cal, n, off, bed):
+    """A placement of a frame's dots F2 on a ringed board whose dots fit it in several places (reg: any one of them), told
+    by the broken rings around the dots: every other place the dots could be in is worked out from the board itself
+    (self_places) and each is scored by how the rings seen match the rings it puts them on. Taken only when CODE_MIN
+    rings or more match by CODE_MATCH on average and no other place comes within CODE_LEAD: single rings can look alike
+    (0.88), six never did (0.78 at the worst). Then runner_up is 0: the other places are ruled out. None: not told apart.
+    On a board that does not repeat, a place found by its dots alone (is_hit) stands unless the rings speak against it."""
+    see = np.nonzero(ringed)[0]; sure = is_hit(reg) and not bed.repeats
+    if len(see) < 3: return reg if sure else None
+    r = float(bed.rings["radius_mm"]); seen = ring_samples(ir, cal, n, off, F2[see], r * np.array([1 - CODE_WIDE, 1.0, 1 + CODE_WIDE])).mean(1)
+    codes = np.zeros((len(F2), CODE_DIRS), np.float32); codes[see] = seen; can = np.zeros(len(F2), bool); can[see] = True
+    def judge(R, t, m, nn):
+        k = np.nonzero(m & can & bed.coded[nn])[0]
+        return (0.0, 0) if len(k) < 3 else (float(_code_match(_code_turned(codes[k], np.arctan2(R[1, 0], R[0, 0])), bed.codes[nn[k]]).mean()), len(k))
+    if sure:
+        match, k = judge(reg.R, reg.t, reg.mask, reg.nn)
+        return reg if k < 3 or match >= CODE_MATCH - CODE_LEAD else None
+    found = []; ways = bed.places()
+    if not ways: return None
+    # only the places that hold half as many dots as the best one, or more, are looked at closely (as with a runner-up)
+    Rs = np.array([R @ reg.R for R, _ in ways]); ts = np.array([R @ reg.t + t for R, t in ways])
+    X = np.einsum("kij,nj->kni", Rs, F2) + ts[:, None]; near = np.zeros(X.shape[:2], bool)
+    for f in (False, True):
+        if (ringed == f).any() and (bed.ringed == f).any():
+            q = X[:, ringed == f]; M = bed.map2d[bed.ringed == f]
+            near[:, ringed == f] = ((q[:, :, None, 0] - M[:, 0]) ** 2 + (q[:, :, None, 1] - M[:, 1]) ** 2).min(2) < (2 * INLIER_TOL) ** 2
+    for k in np.nonzero(near.sum(1) >= reg.inliers / HIT_RATIO)[0]:
+        R, t = Rs[k], ts[k]; p = _placed_on(F2, bed.map2d, ringed, bed.ringed, R, t, 2 * INLIER_TOL)
+        if p is not None: found.append(judge(*p[:4]) + (p,))
+    if not found: return None
+    found.sort(key=lambda x: -x[0]); match, k, (R, t, m, nn, rms) = found[0]
+    if k < CODE_MIN or match < CODE_MATCH or m.sum() < HIT_MIN or rms > HIT_RMS or m.sum() < reg.inliers / HIT_RATIO: return None
+    if len(found) > 1 and match - found[1][0] < CODE_LEAD: return None
+    return Reg(R, t, int(m.sum()), rms, 0, m, nn)
+
+
+def needs_codes(bed):
+    """A ringed bed whose dots repeat, learned before its rings' codes were kept: no frame of it can be told apart, and
+    learning it once more is all it takes."""
+    return getattr(bed, "ringed", None) is not None and bed.codes is None and bed.repeats and "rings" not in bed.quality
+
+
 def is_hit(reg, min_in=HIT_MIN):
     return reg is not None and reg.inliers >= min_in and reg.inliers >= HIT_RATIO * reg.runner_up and reg.rms <= HIT_RMS
+
+
+def _repeats(reg, n):
+    """Most of the n dots of the frame fit the map in two places: a board that repeats. (A map learned with pieces of the
+    rings in it has some dots a little off: 48-53 of 63 fit it.)"""
+    return reg is not None and min(reg.inliers, reg.runner_up) >= max(HIT_MIN, 0.7 * n) and reg.rms <= HIT_RMS and reg.inliers < HIT_RATIO * reg.runner_up
 
 
 def bed_frame(n, off, R, t):
@@ -745,14 +1025,16 @@ def _in_outline(P, hit, bed, pad):
 
 
 def v1_nothing_beneath(d, cal, hit, radius):
-    """Share of the depth pixels inside the disc (radius + 5 mm, seen along the normal) that lie more than 4 mm under
-    the plane. The platter is opaque: a real platter has nothing under it. A flat face of the part does. radius: a
-    number (a circle about the centre), an Outline or the BedModel (its outline)."""
+    """Share of the depth pixels looking through the disc (their line of sight meets the plane at least 5 mm inside its
+    rim) that lie more than 4 mm under the plane. The platter is opaque: nothing is seen through a real one. Through a
+    flat face of the part taken for it, the table around the part is. What stands under a raised bed's front edge (its
+    base, the desk) is seen past the edge, not through the bed, and does not count. So a face as big as the whole outline
+    passes: in depth it is the same as a bed on a tall base. radius: a number (a circle about the centre), an Outline or the BedModel (its outline)."""
     u, v = _frame_pts(d, 3)
     if not len(u): return 0.0
     P = backproject(u.astype(np.float64), v.astype(np.float64), d[v, u] * 0.1, cal)
-    h = P @ hit.n + hit.off
-    inside = _in_outline(P, hit, radius, 5.0)
+    down = P @ hit.n; h = down + hit.off; m = down < -1e-6; P, h, down = P[m], h[m], down[m]
+    inside = _in_outline(P * (-hit.off / down)[:, None], hit, radius, -5.0)       # where each line of sight meets the plane
     if inside.sum() < 50: return 0.0
     return float((h[inside] < -V1_BELOW_MM).mean())
 
@@ -762,7 +1044,11 @@ def find_bed(d, ir, cal, bed, prior=None, budget_s=0.5, rng=None, dots=None):
     budget_s has passed; the most inliers wins, then the lowest rms. Only a HIT counts: >= 7 dots matched, at least
     twice the runner-up, rms <= 1.4 mm. Returns a Hit (camera frame) with its height set (refine_height). dots:
     detect_dots's dots, or detect_marks' (dots, ringed) for a ringed board. A bed with no dot map (kind "plane") is
-    never looked for here."""
+    never looked for here. When those dots give no hit the picture is looked at once more for dim dots (detect_marks
+    with dim) and the first plane that hits is taken: the same match rules, so a look that hit before hits the same.
+    In that look the platter around a dot is what is darker than the dots' own threshold: in a dim picture the part
+    is darker than DARK_IR too, and its depth tilted the ring plane by 2 deg. A board with ring codes in an overexposed
+    picture gets its second look at the brightest levels instead (_bright_part)."""
     t0 = time.monotonic(); rng = rng or np.random.default_rng(0)
     if not has_dots(bed): return None             # a plane bed (no dot map): its letters and marks are never dots
     rings = bed.ringed is not None
@@ -770,22 +1056,34 @@ def find_bed(d, ir, cal, bed, prior=None, budget_s=0.5, rng=None, dots=None):
     elif isinstance(dots, tuple): dl, fring = dots                  # detect_marks' own (dots, ringed)
     else: dl, fring = dots, None
     rings = rings and fring is not None
-    if len(dl) < HIT_MIN: return None
-    P3 = dot_depth_points(d, cal, dl)
-    ring = ring_depth_points(d, ir, cal, dl, rng=rng)
-    best = None; M2 = bed.map2d
-    for how, n, off in plane_candidates(dl, P3, ring, prior, rng):
-        if time.monotonic() - t0 > budget_s: break
-        h = P3 @ n + off
-        use = np.isnan(h) | (np.abs(h) < ON_PLANE)
-        L = lift(dl[use], cal, n, off); ok = ~np.isnan(L[:, 0])
-        if ok.sum() < HIT_MIN: continue
-        e1, e2 = basis(n); F2 = np.stack([L[ok] @ e1, L[ok] @ e2], 1)
-        reg = register_2d(F2, M2, rng=rng, flags=None if not rings else (fring[use][ok], bed.ringed))
-        if not is_hit(reg): continue
-        if best is None or (reg.inliers, -reg.rms) > (best[0].inliers, -best[0].rms):
-            idx = np.nonzero(use)[0][ok]; best = (reg, how, n, off, idx)
-    if best is None: return None
+    M2 = bed.map2d; again = False; look = ir
+    bright = rings and bed.codes is not None and _bright_level(ir) == 255      # its dots may have run into their rings
+    for dim in (False, True):
+        if dim and bright: look = _bright_part(ir); dl, fring = detect_marks(look, rings); dim = again = False
+        elif dim: dl, fring = detect_marks(ir, rings, dim=True)
+        if len(dl) < HIT_MIN: continue
+        P3 = dot_depth_points(d, cal, dl)
+        ring = ring_depth_points(d, ir, cal, dl, rng=rng, dark=min(DARK_IR, dim_level(ir)) if dim else DARK_IR)
+        best = None
+        for how, n, off in plane_candidates(dl, P3, ring, prior, rng):
+            if time.monotonic() - t0 > budget_s: break
+            h = P3 @ n + off
+            use = np.isnan(h) | (np.abs(h) < ON_PLANE)
+            L = lift(dl[use], cal, n, off); ok = ~np.isnan(L[:, 0])
+            if ok.sum() < HIT_MIN: continue
+            e1, e2 = basis(n); F2 = np.stack([L[ok] @ e1, L[ok] @ e2], 1)
+            reg = register_2d(F2, M2, rng=rng, flags=None if not rings else (fring[use][ok], bed.ringed),
+                              min_pairs=CODE_PAIRS if rings and bed.codes is not None and bed.repeats else PAIR_MIN_BEFORE_EXIT)
+            if rings and bed.codes is not None and reg is not None:
+                again = again or _repeats(reg, len(F2)); reg = place_by_codes(reg, F2, fring[use][ok], look, cal, n, off, bed)
+            elif rings and _repeats(reg, len(F2)): return None        # no other plane or look can tell the places apart
+            if not is_hit(reg): continue
+            if best is None or (reg.inliers, -reg.rms) > (best[0].inliers, -best[0].rms):
+                idx = np.nonzero(use)[0][ok]; best = (reg, how, n, off, idx)
+                if dim: break
+        if best is not None: break
+        if again and not bright: return None        # the dots are clear enough, their rings are not: a dimmer look adds nothing
+    else: return None
     reg, how, n, off, idx = best
     B, c, x3 = bed_frame(n, off, reg.R, reg.t)
     matched = np.zeros(len(dl), bool); matched[idx[reg.mask]] = True
@@ -862,10 +1160,40 @@ class BedModel:
         rg = kw.get("ringed")
         self.ringed = None if rg is None else np.asarray(rg, bool).reshape(-1)
         if self.ringed is not None and len(self.ringed) != len(self.dots): self.ringed = None
+        self.rings = kw.get("rings")            # the broken rings' codes: {"radius_mm", "codes": hex per dot, "" for none}
+        self.codes, self.coded = self._read_codes(); self._places = None
         cam = kw.get("camera")
         self.camera = None if not cam else dict(n=np.asarray(cam["n"], float), off=float(cam["off"]),
                                                  centre=np.asarray(cam["centre"], float), x_axis=np.asarray(cam["x_axis"], float))
         self.map2d = np.ascontiguousarray(self.dots[:, :2])
+
+    def _read_codes(self):
+        """(codes (dots, CODE_DIRS), which dots have one), or (None, None): a bed learned without them."""
+        try:
+            rows = [np.frombuffer(bytes.fromhex(c), np.uint8) for c in self.rings["codes"]]; float(self.rings["radius_mm"])
+        except (TypeError, KeyError, ValueError): self.rings = None; return None, None
+        coded = np.array([len(c) == CODE_DIRS for c in rows], bool)
+        if self.ringed is None or len(rows) != len(self.dots) or coded.sum() < CODE_MIN: self.rings = None; return None, None
+        return np.array([c if ok else np.zeros(CODE_DIRS, np.uint8) for c, ok in zip(rows, coded)], np.float32), coded
+
+    def places(self):
+        """self_places of this bed's dots, worked out once."""
+        if self._places is None: self._places = self_places(self.map2d, self.ringed)
+        return self._places
+
+    @property
+    def repeats(self):
+        """The whole map fits itself in another place so well that no frame can say which it is by its dots alone."""
+        return HIT_RATIO * (self.self_ambiguity or 0) >= 1
+
+    def _drop_alike_codes(self):
+        """Codes that do not tell the board's places apart (the same ring around every dot) are no use: let them go."""
+        for R, t in self.places():
+            m, nn = _placed_on(self.map2d, self.map2d, self.ringed, self.ringed, R, t, INLIER_TOL)[2:4]
+            k = np.nonzero(m & self.coded & self.coded[nn])[0]
+            if len(k) < CODE_MIN or (nn[k] == k).all(): continue
+            turned = _code_turned(self.codes[k], np.arctan2(R[1, 0], R[0, 0]))
+            if _code_match(turned, self.codes[nn[k]]).mean() > 1 - CODE_LEAD: self.rings = self.codes = self.coded = None; return
 
     @property
     def radius_mm(self): return self.outline.reach
@@ -896,6 +1224,7 @@ class BedModel:
         if self.name: j["name"] = self.name
         if self.board: j["board"] = self.board
         if self.ringed is not None: j["ringed"] = [int(x) for x in self.ringed]
+        if self.rings: j["rings"] = self.rings
         if self.quality: j["quality"] = self.quality
         if self.nominal: j["nominal"] = self.nominal
         return j
@@ -1017,6 +1346,7 @@ def migrate_profiles(log=None):
 def outline_check(bed):
     """Learn bed's check of the learned outline against the bed's measured one (nominal): a warning, or None."""
     if not bed.nominal: return None
+    if has_dots(bed) and any(bed.name == name and kind == "plane" for name, kind, _, _ in PRESETS): return None     # another bed, learned under the bare one's name
     nom = Outline.from_json(bed.nominal); o = bed.outline
     if nom.shape != o.shape:
         return "it came out %s, but this bed is %s" % ("a rectangle" if o.shape == "rect" else "round",
@@ -1029,6 +1359,14 @@ def outline_check(bed):
     if max(abs(a[0] - b[0]), abs(a[1] - b[1])) > NOMINAL_MM:
         return "it measured %.0f x %.0f mm, this bed is %.0f x %.0f mm" % (a[1], a[0], b[1], b[0])
     return None
+
+
+def loose_check(bed):
+    """Learn bed's check of the learned dots themselves: a warning when a typical dot scatters more than a found bed
+    may (HIT_RMS): the scanner or the bed's base moved while it turned. Else None."""
+    if not len(bed.dots) or not np.median(bed.dots[:, 3]) > HIT_RMS: return None
+    return ("its dots are only good to %.1f mm, so the scanner may have moved. Put the scanner on a stand and learn the bed again"
+            % np.median(bed.dots[:, 3]))
 
 
 def plane_profile(name, outline=None):
@@ -1085,6 +1423,61 @@ def compute_self_ambiguity(M2, ringed=None):
     return 0.0 if r is None else r.runner_up / len(M2)
 
 
+def _trim_strays(ij):
+    """Which grid places (N, 2) stay when a lone mark past a nearly full side is taken off: a stray spot that happens to
+    line up, not a row of the bed. A round bed's single outer dots stay: there is one on the opposite side too."""
+    keep = np.ones(len(ij), bool); again = True
+    while again:
+        again = False
+        for k, s in ((0, 1), (0, -1), (1, 1), (1, -1)):
+            x = s * ij[:, k]; last = keep & (x == x[keep].max()); rest = keep & ~last
+            if last.sum() != 1 or not rest.any() or (keep & (x == x[keep].min())).sum() == 1: continue
+            beside = (rest & (x == x[last][0] - 1)).sum()
+            if beside == 0 or beside >= 0.75 * (np.ptp(ij[rest, 1 - k]) + 1): keep = rest; again = True
+    return keep
+
+
+def find_grid(M): return _grid_arcs(M)[0]
+
+
+def _grid_arcs(M):
+    """The regular grid (rows and columns at right angles, any spacing each way) the dots M (mm) lie on, or None:
+    dict(rows, cols: its size, rows the smaller; empty: places with no dot; holes: those among the dots, not past them
+    at a corner; off: dots that lie on no place). A row nobody saw is not in it: the size is only what was found.
+    Also which of M are pieces of a broken ring (GRID_ARC): never counted, in none of these numbers."""
+    M = np.asarray(M, float).reshape(-1, 2); arc = np.zeros(len(M), bool); no = None, arc
+    if len(M) < LEARN_MIN_DOTS: return no
+    V = M[None] - M[:, None]; D = np.linalg.norm(V, axis=2); np.fill_diagonal(D, np.inf)
+    near = float(np.median(D.min(1))); v = V[D < 1.2 * near]
+    if near <= 0 or not len(v): return no
+    a = float(np.angle(np.mean(np.exp(4j * np.arctan2(v[:, 1], v[:, 0]))))) / 4      # the rows' direction, mod 90 deg
+    axes = _rot2(a).T; W = V @ axes.T; step = []
+    for k in (0, 1):                                  # the spacing each way: from a dot to the next one straight along
+        s = np.where((W[..., k] > 0.5 * near) & (np.abs(W[..., 1 - k]) < 0.25 * near), W[..., k], np.inf).min(1)
+        if not np.isfinite(s).any(): return no
+        step.append(float(np.median(s[np.isfinite(s)])))
+    o = M[np.linalg.norm(M - M.mean(0), axis=1).argmin()]; U = axes * np.array(step)[:, None]; tol = GRID_TOL * min(step)
+    for _ in range(3):
+        ij = np.round((M - o) @ np.linalg.inv(U)); on = np.linalg.norm(ij @ U + o - M, axis=1) < 2 * tol
+        A = np.column_stack([ij[on], np.ones(on.sum())])
+        if len(A) < 3 or np.linalg.matrix_rank(A) < 3: return no
+        fit = np.linalg.lstsq(A, M[on], rcond=None)[0]; U, o = fit[:2], fit[2]
+        if abs(np.linalg.det(U)) < 0.9 * np.linalg.norm(U[0]) * np.linalg.norm(U[1]): return no
+    ij = np.round((M - o) @ np.linalg.inv(U)); on = np.linalg.norm(ij @ U + o - M, axis=1) < tol
+    if not on.any(): return no
+    ring = ~on & (np.linalg.norm(M[:, None] - M[on][None], axis=2).min(1) < GRID_ARC * min(step))
+    if on.sum() < GRID_ON * (~ring).sum(): return no
+    ij = ij[on].astype(int); ij = ij[_trim_strays(ij)]; off = int((~ring).sum()) - len(ij)
+    ij = np.unique(ij, axis=0); ij -= ij.min(0); size = ij.max(0) + 1; full = np.zeros(size, bool)
+    full[ij[:, 0], ij[:, 1]] = True
+    if size.min() < 3 or full.mean() < GRID_FILL: return no
+    hull = cv2.convexHull(ij.astype(np.float32)); empty = np.argwhere(~full)
+    holes = sum(cv2.pointPolygonTest(hull, (float(i), float(j)), False) >= 0 for i, j in empty)
+    box = cv2.minAreaRect(M[on].astype(np.float32))[1]
+    if np.prod(size - 1) * np.prod(np.linalg.norm(U, axis=1)) > GRID_SKEW * box[0] * box[1]: return no
+    return dict(rows=int(size.min()), cols=int(size.max()), empty=len(empty), off=off, holes=holes), ring
+
+
 def _cluster2d(Q, rad, min_n, w=None):
     """Greedy clusters (densest first), then points reassigned to the nearest centre within rad: (centres, counts, rms)."""
     Q = np.asarray(Q, float)
@@ -1114,16 +1507,19 @@ def _cluster2d(Q, rad, min_n, w=None):
     return C, np.array(cnt), np.array(rms)
 
 
-def _merge_close(C, cnt, rms, rad=8.0, keep_heavier=False):
+def _merge_close(C, cnt, rms, rad=8.0, keep_heavier=False, stray=0.0):
     """Dots closer than rad are one dot (real dots are >= 18 mm apart): count-weighted, or (keep_heavier) at the better
-    seen position, when the two are the same dot placed differently by different sides (averaging lands between them)."""
+    seen position, when the two are the same dot placed differently by different sides (averaging lands between them).
+    stray: one seen less than this share as often as the other is dropped (a piece of its ring now and then)."""
     C, cnt, rms = list(C), list(cnt), list(rms)
     while True:
         if len(C) < 2: break
         A = np.array(C); D = np.linalg.norm(A[:, None] - A[None], axis=2) + np.eye(len(A)) * 1e9
         i, j = np.unravel_index(D.argmin(), D.shape)
         if D[i, j] >= rad: break
-        if keep_heavier and D[i, j] > 2 * INLIER_TOL:
+        if min(cnt[i], cnt[j]) < stray * max(cnt[i], cnt[j]):
+            if cnt[j] > cnt[i]: C[i], cnt[i], rms[i] = C[j], cnt[j], rms[j]
+        elif keep_heavier and D[i, j] > 2 * INLIER_TOL:
             if cnt[j] > cnt[i]: C[i], rms[i] = C[j], rms[j]
             cnt[i] = cnt[i] + cnt[j]
         else:
@@ -1327,10 +1723,13 @@ class BedLearner:
         self.surf = []; self.diam = []; self.last = None; self.c_est = None; self.gains = set()
         self.surf_map = []                  # the same surface samples placed on the map (the outline of a bed that is not round)
         self.cr = []                        # per cluster: sightings in a bright ring (a ringed board's dots)
+        self.codes = []                     # the rings seen: (frame number, map coordinates, brightness (CODE_RADII, CODE_DIRS))
         self.shapes = {}                    # bright blobs of dot size seen, and those left out as not round (detect_marks)
         self.view = []; self.obs = []       # every frame's dots on the plane (the camera stands still: its view), the placed frames'
         self.rim_views=[]
         self.map_check = None               # the map check's numbers, when it ran
+        self.seldom = 0                     # spots that came close to being kept as dots (_kept)
+        self.live = (np.zeros((0, 2)), None)     # the dots it would keep now (map coordinates) and their size in mm, for the window
 
     def _clusters(self, min_n=1):
         if not self.cs: return np.zeros((0, 2)), np.zeros(0)
@@ -1424,6 +1823,9 @@ class BedLearner:
         a = float(np.arctan2(R[1, 0], R[0, 0]))
         if self.angs: a = self.angs[-1] + ((a - self.angs[-1] + np.pi) % (2 * np.pi) - np.pi)
         self.Rs.append(R); self.ts.append(t); self.angs.append(a); self.fidx.append(self._fno)
+        if fr is not None and (fr[idx] & inl).any() and self.diam:
+            f = F2[fr[idx] & inl]; dot = float(np.median(self.diam)) / 2
+            for x, c in zip(f @ R.T + t, ring_samples(ir, self.cal, n, off, f, CODE_RADII * dot)): self.codes.append((self._fno, x, _code_turned(c, a).astype(np.uint8)))
         self._add_dots(F2 @ R.T + t, None if fr is None else fr[idx]); self.obs.append((self._fno, F2, R, t))
         if len(self.Rs) >= 3 and np.ptp(self.angs) > np.radians(8):
             A = np.concatenate([np.eye(2) - _rot2(x) for x in self.angs]); b = np.concatenate(self.ts)
@@ -1496,8 +1898,11 @@ class BedLearner:
                 else:
                     self.msg = ("The table turned only %.0f of 360 deg in %d s: too slow for Learn bed. Turn it faster and "
                                 "Learn bed again." % (deg, LEARN_TIMEOUT))
-            else: self.msg = "%d of 360 deg, %d dots" % (min(360, self.turned()), len(M))
+            else: self.msg = "%d of 360 deg, %d dots" % (min(360, self.turned()), len(self._look_now()))
         return self.status()
+
+    def _look_now(self):
+        self.live = (self._kept()[0], float(np.median(self.diam)) if self.diam else None); return self.live[0]
 
     def speed(self):
         """Degrees per second of table turn so far (None before a few seconds), so the user can see whether to turn it up."""
@@ -1506,22 +1911,26 @@ class BedLearner:
         return round(self.turned() / secs, 1) if secs > 3.0 else None
 
     def status(self):
-        M, _ = self._clusters(3)
-        return dict(deg=round(min(self.turned(), 999), 1), dots=len(M), frames=self.frames, state=self.state, msg=self.msg, speed=self.speed(),
+        return dict(deg=round(min(self.turned(), 999), 1), dots=len(self.live[0]), frames=self.frames, state=self.state, msg=self.msg, speed=self.speed(),
                     need=round(LEARN_TURN_DEG / LEARN_TIMEOUT, 1))
 
     def _kept(self):
         """The map's dots (map coordinates), their sighting counts and rms: clusters seen 3+ times, the close ones merged.
         Specks (glints, the part's edge) are seen a few times, the dots dozens of times in a turn: the same share-of-
         typical filter as learn_from_side / merge_maps, typical = the median of the 25 most seen (specks can outnumber
-        the dots when the part stays on the table, which would drag a plain median down)."""
+        the dots when the part stays on the table, which would drag a plain median down). A dot on the bed's vertical
+        side, cast onto its top, wanders as the bed turns and is seen only from the front: seldom and scattered."""
         C, cnt = self._clusters(3)
         idx = [i for i, n_ in enumerate(self.cn) if n_ >= 3]
         rms = np.array([np.sqrt(self.cq[i] / self.cn[i]) for i in idx])
-        C, cnt, rms = _merge_close(C, cnt, rms)
+        C, cnt, rms = _merge_close(C, cnt, rms, stray=0.1 if any(self.cr) else 0.0)
         if not len(C): return C, cnt, rms
         top = np.sort(cnt)[::-1][:25]
-        ok = cnt >= max(3.0, LEARN_KEEP * float(np.median(top)))
+        least = max(3.0, LEARN_KEEP * float(np.median(top))); wander = (rms > INLIER_TOL) & (cnt < LEARN_SELDOM * float(np.median(top)))
+        ok = (cnt >= least) & ~wander
+        # the spots left out that may still be dots: at least half as often seen as asked, and not beside a kept dot
+        maybe = C[~ok & ~wander & (cnt >= max(3.0, least / 2))]
+        self.seldom = int((np.linalg.norm(maybe[:, None] - C[ok][None], axis=2).min(1) > SELDOM_NEAR).sum()) if len(maybe) else 0
         return C[ok], cnt[ok], rms[ok]
 
     def _check_map(self):
@@ -1567,6 +1976,7 @@ class BedLearner:
         A = np.concatenate([np.eye(2) - _rot2(x) for x in self.angs]); b = np.concatenate(self.ts)
         c = np.linalg.lstsq(A, b, rcond=None)[0]
         C, cnt, rms = self._kept()
+        real = ~_grid_arcs(C)[1]; C, cnt, rms = C[real], cnt[real], rms[real]      # pieces of broken rings are no dots
         M = C - c; M, phi = _orient_map(M, cnt)
         n, off = self.plane; e1, e2 = self.e
         # the platter edge from the dots: the outermost dot that has a neighbour within 35 mm (the dots lie 18-25 mm
@@ -1588,11 +1998,12 @@ class BedLearner:
         board = None
         if ringed is not None and len(ringed) and ringed.mean() >= RINGED_BOARD: board = "ringed"
         else: ringed = None
+        rings = self._ring_codes(C, ringed, phi) if board else None
         # camera placement at the last frame: bed coords b = Rot(-phi) (R_L f + t_L - c)  ->  f = R_L^T (Rot(phi) b + c - t_L)
         RL = _rot2(self.angs[-1])
         xf = RL.T @ _rot2(phi) @ np.array([1.0, 0.0]); x3 = _unit(xf[0] * e1 + xf[1] * e2)
         cen = c[0] * e1 + c[1] * e2 - off * n
-        bed = BedModel(dots=np.column_stack([M, cnt, rms]), outline=outline, lift_mm=self.lift_mm, board=board, ringed=ringed,
+        bed = BedModel(dots=np.column_stack([M, cnt, rms]), outline=outline, lift_mm=self.lift_mm, board=board, ringed=ringed, rings=rings,
                        dot_diam_mm=float(np.median(self.diam)) if self.diam else None,
                        rms_mm=float(np.sqrt(np.mean(rms ** 2))) if len(rms) else None, frames=self.frames,
                        turned_deg=self.turned(), ir_gain=sorted(self.gains), calib_md5=calib_md5(param_dir) if param_dir else None,
@@ -1615,11 +2026,30 @@ class BedLearner:
                 markers.observe(candidates,top_angle=float(np.degrees(final_angle+self.angs[-1]-angle))%360,learn=True)
             bed.rim_markers=markers.finish(sigma)
         bed.self_ambiguity = compute_self_ambiguity(bed.map2d, bed.ringed)
+        if bed.codes is not None: bed._drop_alike_codes()
         bed.quality = dict(dots=len(M), clusters=int(sum(1 for x in self.cn if x >= 3)), not_round=int(self.shapes.get("not_round", 0)),
                            blobs=int(self.shapes.get("blobs", 0)), rms_mm=None if bed.rms_mm is None else round(float(bed.rms_mm), 3),
                            self_ambiguity=round(float(bed.self_ambiguity), 3), frames=self.frames,
-                           turned_deg=round(self.turned(), 1), map_check=self.map_check, ringed=int(0 if ringed is None else ringed.sum()))
+                           turned_deg=round(self.turned(), 1), map_check=self.map_check, ringed=int(0 if ringed is None else ringed.sum()),
+                           grid=find_grid(M), seldom=self.seldom)
+        if board: bed.quality["rings"] = 0 if bed.codes is None else int(bed.coded.sum())      # with their codes
         return bed
+
+    def _ring_codes(self, C, ringed, phi):
+        """BedModel.rings from the sightings, or None: around every ringed dot C (map coordinates; phi: the turn into the
+        bed frame) the median brightness at the ring's own radius, the one where the rings are brightest."""
+        if not self.codes: return None
+        at = np.array([x for _, x, _ in self.codes]); S = np.array([c for _, _, c in self.codes])
+        D = np.linalg.norm(at[:, None] - C[None], axis=2); near = np.where(D.min(1) < 3.0, D.argmin(1), -1)
+        k = int(np.median(S, 0).mean(1).argmax()); r = CODE_RADII[k]; band = np.abs(CODE_RADII - r) <= CODE_WIDE * r
+        out = [""] * len(C)
+        for i in np.nonzero(ringed)[0]:
+            m = near == i
+            if m.sum() < CODE_SEEN: continue
+            c = np.median(S[m][:, band].mean(1), 0)
+            if c.std() < CODE_PLAIN: continue                     # a ring without gaps says nothing
+            out[i] = np.round(np.clip(_code_turned(c[None], -phi)[0], 0, 255)).astype(np.uint8).tobytes().hex()
+        return {"radius_mm": round(float(r * np.median(self.diam) / 2), 2), "codes": out}
 
     def _ringed(self, C):
         """Per kept dot (map coordinates, before centring): seen in a bright ring in most of its sightings. None when
@@ -1698,6 +2128,7 @@ class SideBed:
         self.found_at = None; self.path = None; self.height_from = None; self.surface_shift = None
         self.dots_matched = 0; self.runner_up = 0; self.rms = None
         self.pool = []; self.v4_bad = 0; self.vetoes = []; self.auto_check = None; self.v3_said = None
+        self.slipped = None                 # the pass in which tracking lost the turn of a bed with ring codes (add_hit)
         self.v1_said = False; self.hinted = 0; self.cam_drops = 0
         # giving up on the hints (the part moved on the table): per pass, never saved (a Continue tries the dots again)
         self.hint_pass = None; self.hint_moves = []; self.hint_off_pass = None; self.last_hint = None; self.hint_fix = {}; self.move_pause = None
@@ -1791,14 +2222,27 @@ class SideBed:
         if T is None or self.state != "found": return ev
         s = to_scan(hit, T)
         if self.fixed is None: self.scan.append(dict(s, idx=idx, ps=ps)); self._update_fixed(); return ev
-        dg, mm = self._off(s)
-        if dg > V4_DEG or mm > V4_MM:
+        dg, mm = self._off(s); far = dg > V4_DEG or mm > V4_MM; turn = ang_deg(s["x_axis"], self.fixed["x_axis"])
+        if self.bed.codes is not None and (far or turn > SLIP_DEG) and agree(hit, p["camera"]):
+            # the bed is where this pass has it in the picture and its rings say how it is turned, so it is the tracking
+            # that went off (a flat bed, a round or dark part): the dots place every frame for the rest of this pass
+            self.v4_bad = 0
+            if self.slipped != ps: self.slipped = ps; ev.append("tracking went off the bed dots (turn %.1f deg, %.1f mm): the bed dots lead for the rest of this pass" % (turn, mm))
+        elif far:
             self.v4_bad += 1
             if self.v4_bad >= V4_RUN:
                 ev.append(self._veto("V4", "table dots and tracking disagree (%.1f deg, %.1f mm) %d times in a row: Auto remove base takes over" % (dg, mm, V4_RUN)))
         else:
             self.v4_bad = 0; self.scan.append(dict(s, idx=idx, ps=ps)); self._update_fixed()
         return ev
+
+    def unsteady(self, ps, idx):
+        """Is pass ps not placed although frame after frame shows the bed, because each one shows it somewhere else: the
+        scanner (or the bed) moves too fast for ACCEPT_HITS of them to agree?"""
+        p = self.passes.get(ps)
+        if p is None or p.get("camera") is not None: return False
+        hits = [h for i, h, _ in p["hits"][-ACCEPT_WINDOW:] if idx - i < ACCEPT_WINDOW and h.height_from != "prior-only"]
+        return len(hits) >= ACCEPT_HITS and sum(agree(h, hits[-1]) for h in hits) < ACCEPT_HITS
 
     def _off(self, s):
         f = self.fixed; dg = ang_deg(s["n"], f["n"])

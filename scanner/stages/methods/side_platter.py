@@ -16,7 +16,7 @@ def observe_no_base(job):
     return observe(job)
 
 
-DOT_PLANE_MIN = 8
+DOT_PLANE_MIN = 7               # bed.HIT_MIN: what the bed finder itself takes for a found bed
 RANGE_FRAME = [640, 400]        # a RANGE side: it sees the desk under the turntable (a MIRACO, 800 x 600 or 400 x 300, skips that second look)
 
 class _Platter(Method):

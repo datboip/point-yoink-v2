@@ -28,6 +28,7 @@ from app2.scan import fmt
 from app2.scan.assist import AutoRange, AutoGain, auto_platter, well_covered, dial, Orbit
 from app2.scan.bedhook import NullBed
 from app2.scan.bedcut import BedCut, LOW_MM
+from app2.scan.still import StillThings
 BED_LIFT_MAX_MM = 50.0        # Bed height goes this far up or down
 from app2.scan.preview import Composer, decode_colour
 from app2.scan.project import Project
@@ -144,6 +145,9 @@ from app2.scan.session_distance import DistanceSession,distance_frame
 from app2.scan.session_live_build import LiveBuildSession
 
 class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
+    still = None; _still_px = None; _unsteady = None      # what stands still beside the bed (still.py): the pixels last cut, and those that may not steer yet
+    wait_t = None                                         # the frame time the picked side began to wait for its bed
+
     def __init__(self, cfg, source, emit, bed=None):
         self.cfg, self.source, self._emit_raw = cfg, source, emit
         from app2.scan import range_guide; range_guide.use(getattr(cfg, 'model', 'miraco'))   # this scanner's distance zones
@@ -418,7 +422,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
             from app2.scan.stereo_view import Stereo
             composer.stereo=Stereo.load(self.cfg.param_dir,self.cal)
             if hasattr(composer,"footprint"):composer.footprint.reset()
-        if getattr(self,"bedcut",None) is not None:self.bedcut=BedCut(self.cal,cfg.w,cfg.h,outside_below_mm=self.outside_below_mm);self._preview_cut=BedCut(self.cal,cfg.w,cfg.h,outside_below_mm=self.outside_below_mm)
+        if getattr(self,"bedcut",None) is not None:self.still=StillThings(self.cal,cfg.w,cfg.h);self.bedcut=BedCut(self.cal,cfg.w,cfg.h,outside_below_mm=self.outside_below_mm);self._preview_cut=BedCut(self.cal,cfg.w,cfg.h,outside_below_mm=self.outside_below_mm)
         bed=getattr(self,'bed',None)
         if project is not None and bed is not None:
             bed.close();bed.open(project.path,cfg.param_dir,self.cal,self._log)
@@ -474,6 +478,8 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         if bed is None or len(bed)<HIT_MIN or getattr(self.bed,'freehand',False):return None
         seen=[max((r.get(m) or {}).get('dots',0) for m in r if m!='_signature') for r in evidence.get('frames') or []]
         if not seen or sum(n>=HIT_MIN for n in seen)*2<len(seen):return None
+        from scanner.bed import needs_codes
+        if needs_codes(bed):return "The dots of this bed repeat, so the app can't tell which way it is turned. Take the part off and press Learn bed once more."
         name=self.bed.profile_name or 'you picked'
         return ('%d bed dots in view, but none match the bed %s. If another bed is on the table, pick it in the Bed card, '
                 'or take the part off and press Learn bed.' % (int(np.median(seen)),name))
@@ -611,7 +617,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
 
     def cancel_build(self): self._post(self._cancel_build)
     def pause_build(self, on): self._post(self._pause_build, bool(on))       # freeze / go on
-    def learn_bed(self, name=None, want=None): self._post(self._learn, name, want)     # name: a new bed profile (None: learn the picked one again); want: dots the user counted
+    def learn_bed(self, name=None): self._post(self._learn, name)     # name: a new bed profile (None: learn the picked one again)
     def pick_bed(self, name): self._post(self._pick_bed, name)        # the Bed card's list: another bed profile
     def view_model(self): self._post(self._view_model)
     def leave_touch_up(self): self._post(self._leave_touch_up)
@@ -679,10 +685,12 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         lo,hi=sorted((self.near,self.far));d[(d<lo*10)|(d>hi*10)]=0
         busy = bool(self.busy); geo = self._cut_geo_last; cut = None
         if not busy and geo is not None and self.below_bed and self.recording:
-            try: cut = self._preview_cut.apply(d, geo)
+            try:
+                cut = self._preview_cut.apply(d, geo); px = self._still_px
+                if px is not None and len(px): px = px[d.ravel()[px] > 0]; d.ravel()[px] = 0; cut = np.sort(np.concatenate([cut, px]))
             except Exception as e: print("preview cut:", e, flush=True)
         last = self.last
-        job = dict(d=d, irl=fr.irl, irr=getattr(fr,"irr",None), lost_now=bool(not busy and self.recording and last is not None and not last["ok"]),
+        job = dict(d=d, irl=fr.irl, irr=getattr(fr,"irr",None), lost_now=bool(not busy and self.recording and last is not None and not last["ok"] and last.get("waiting") is None),
                    geo=None if busy else self._overlay_last, jpeg=self._live_jpeg(fr), seq=fr.seq, cut=cut,
                    framing=None if busy else getattr(self,'framing_view',None))
         if not busy: job.update(getattr(self, '_marks_last', None) or {})   # same marks as the worker's post: no flicker between the two
@@ -776,6 +784,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         self._select_calibration(getattr(self,'scan_mode','near'))
         from app2.scan import preview; preview.set_rgb_calib(cfg.param_dir)      # the color view's depth guides
         self.host = TrackerHost(self.cal, cfg.w, cfg.h, cfg.tracker_factory, cfg.release)    # made on this thread
+        self.still = StillThings(self.cal, cfg.w, cfg.h)
         self.bedcut = BedCut(self.cal, cfg.w, cfg.h, outside_below_mm=self.outside_below_mm); self._preview_cut = BedCut(self.cal, cfg.w, cfg.h, outside_below_mm=self.outside_below_mm)
         self.project = Project(path, cfg.param_dir, cfg.w, cfg.h)
         self.bed.open(path, cfg.param_dir, self.cal, self._log)
@@ -846,9 +855,11 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         color=getattr(self.source,'color_problem','')
         if color and not self.stream_warning:
             self.stream_warning=color
-            if previous_warning!=color:self._log(color)
+            if previous_warning!=color and color not in getattr(self.source,'noted',()):self._log(color)
         elif self.stream_warning and not previous_warning:
             self._log('Stream check: '+__import__('json').dumps(self.stream_health.evidence,sort_keys=True))
+        notes=getattr(self.source,'notes',None)
+        while notes:self._log(notes.popleft())
         note=getattr(self.stream_health,'gap_note',None)
         if note and not note.get('logged'):
             note['logged']=True;self._log('Stream check (late frames, depth fine, no warning): '+__import__('json').dumps({k:v for k,v in note.items() if k!='logged'},sort_keys=True))
@@ -866,7 +877,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         if self.auto_range and st is None:
             from app2.scan.surface import safe_range
             span=safe_range(scene,self.scan_mode,(self.near,self.far),(getattr(self,'surface_start',None) or {}).get('range_margin_mm')) if scene['source']=='part' else None
-            r = self.autorange.connected(span) if span is not None else self.autorange.update(d)
+            r = None if self._range_waits_for_bed() else self.autorange.connected(span) if span is not None else self.autorange.update(d)
             from app2.scan.framing import bed_far_mm
             cap = bed_far_mm(self._frame_geometry()) if r is not None else None
             if cap is not None and r[1] > cap:
@@ -888,11 +899,14 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
                 self.__dict__.setdefault('_mode_ranges',{})[getattr(self,'scan_mode','near')]=(int(self.near),int(self.far))
                 save(near=self.near,far=self.far,mode_ranges={k:list(v) for k,v in self._mode_ranges.items()})
         side=self.picked
-        # a Distance scan side's first frame with depth measures its distance and detail. Only Auto range may open the
+        # a Distance scan side's first frame with depth measures its distance and detail, also when frames without any
+        # were recorded before it (nothing is tracked until then). Only Auto range may open the
         # Range to that frame: with Auto range off the Range stays as set, and a frame with no depth measures nothing
-        if getattr(self,'scan_mode','near')=='far' and side is not None and not side.frames and 'distance_mm' not in getattr(side,'scan_profile',{}) and fr.depth.any():
+        if getattr(self,'scan_mode','near')=='far' and side is not None and not side.entries and 'distance_mm' not in getattr(side,'scan_profile',{}) and fr.depth.any():
             from app2.scan.scan_mode import profile,write
-            side.scan_profile.update(profile('far',self.cal,fr.depth,self.near,self.far,widen=self.auto_range));self._stamp_scan_profile(side.scan_profile);write(side.folder,side.scan_profile)
+            side.scan_profile.update(profile('far',self.cal,fr.depth,self.near,self.far,widen=self.auto_range))
+            if side.scan_profile.get('live_build'):side.scan_profile['voxel_mm']=side.scan_profile['live_build']['voxel_mm']      # Live build picked its detail at Start
+            self._stamp_scan_profile(side.scan_profile);write(side.folder,side.scan_profile)
             self.near,self.far=side.scan_profile['near'],side.scan_profile['far']
             if self.host.has(side):self.host.new(side)
             self._sync_scan_geometry()
@@ -914,7 +928,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         cut = self._cut_below_bed(sd, d)                          # below the bed: gone the same way
         if self.bed.learning and not self.recording and not stale: self.bed.learn_frame(d, irl, t, g_now)
         if self.recording and sd is not None and not self.busy: self._record(sd, d, irl, t, lo, hi, g_now, irr=getattr(fr,"irr",None), ir_stale=stale)
-        lost_now = self.recording and self.last is not None and not self.last["ok"]
+        lost_now = self.recording and self.last is not None and not self.last["ok"] and self.last.get("waiting") is None
         geo = self._overlay_geo(sd); self._overlay_last = geo
         self._marks_last = dict(dots=self.bed.dots(sd, self.recording), **guides)   # the arrival preview draws these too
         self._show(t, dict(d=d, irl=irl, irr=getattr(fr,"irr",None), lost_now=lost_now, geo=geo, jpeg=self._live_jpeg(fr),
@@ -924,12 +938,13 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
     def _cut_below_bed(self, sd, d):
         """Cut below bed on this frame (in place) while the picked side records and its platter is known. Returns the
         cut pixels' flat indices (the IR picture dims them) or None."""
-        self.cut_px = 0; self._cut_geo_last = None
+        self.cut_px = 0; self._cut_geo_last = None; self._unsteady = self._still_px = None
         if not (self.below_bed and self.recording and sd is not None and not self.busy): return None
         # the table dots' camera platter (this pass's, right on lost frames too), else Auto remove base's seen from the
         # pass's last tracked poses. The platter does not move in the camera's view while the table turns, so Auto's is
         # worked out once per new plane (every 10th tracked frame) and kept for the pass, lost frames included
         geo = self.bed.camera_geo(sd, self.recording); src = "the bed dots"
+        if geo is None and self.still is not None and self.bed.found(sd): geo = self.still.same_place(d)      # a Continue
         if geo is None:
             # the scan-frame platter (the dots' fixed plane while the finder looks for them again after the scanner
             # moved, else Auto remove base's) seen from the newest tracked pose. One pose, every frame: averaging the
@@ -944,7 +959,12 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
             elif same: geo = k[2]                                 # a lost frame: the last one worked out
             else: return None
         geo = self._lifted(geo)
-        idx = self.bedcut.apply(d, geo); self.cut_px = len(idx); self._cut_geo_last = geo
+        idx = self.bedcut.apply(d, geo)
+        if src != "Auto remove bed" and self.still is not None:      # the bed is where its dots put it: what stands beside it goes too
+            turned = getattr(self.bed, "turned", None)
+            gone, self._unsteady = self.still.look(d, geo, turned(sd) if turned is not None and src == "the bed dots" else None)
+            if len(gone): d.ravel()[gone] = 0; self._still_px = gone; idx = np.sort(np.concatenate([idx, gone]))
+        self.cut_px = len(idx); self._cut_geo_last = geo
         said = self._cut_said
         if said is None or said[:2] != (sd, sd.ps):
             self._log("side %d: cutting below the bed from frame %d on (bed from %s)" % (self._no(sd), sd.idx, src))
@@ -977,21 +997,26 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
     def _record(self, sd, d, irl, t, lo, hi, g_now, irr=None, ir_stale=False):
         host = self.host; no = self._no(sd)
         t_step = time.monotonic()
+        waiting = self._waits_for_bed(sd, t)
         self._live_before(sd,t)
         try:
-            if not ir_stale: self.bed.before_step(sd, d, irl, host, self.last, t)   # a Continue or a lost frame: start from the table dots
+            if not ir_stale and waiting is None: self.bed.before_step(sd, d, irl, host, self.last, t)   # a Continue or a lost frame: start from the table dots
         except Exception as e: print("bed hint:", e, flush=True)
         sparse=getattr(sd,'scan_profile',{}).get('mode')=='far'
-        if sparse:
+        steer = d
+        if self._unsteady is not None and len(self._unsteady): steer = d.copy(); steer.ravel()[self._unsteady] = 0
+        if waiting is not None:                                  # the frame is saved, but nothing says yet what in it is the part
+            r = dict(ok=False, T=np.eye(4), fit=float("nan"), rmse=float("nan"), reloc=False, waiting=waiting, refusal_reason="Waiting for the bed")
+        elif sparse:
             try:board=self.bed.camera_geo(sd,self.recording)
             except Exception:board=None
             # Only a calibrated motion sensor may hint the tracker: uncalibrated Wi-Fi motion made Large part sides wobble
             # 20-40x more (2026-11-29: jitter 169-318 mm/s with it, 44 with it off, 8-23 in Small part).
             motion=self._motion_snapshot(t) if self._motion_calibrated() else None
-            r=host.step(d,after_gap=(sd.ps,sd.idx) if sd.pass_ok==0 else None,timestamp=t,motion=motion,board=board)
+            r=host.step(steer,after_gap=(sd.ps,sd.idx) if sd.pass_ok==0 else None,timestamp=t,motion=motion,board=board)
         else:
             from app2.scan import timing; timing.mark('step_start')
-            r=host.step(d,after_gap=(sd.ps,sd.idx) if sd.pass_ok==0 else None); timing.mark('step_end')
+            r=host.step(steer,after_gap=(sd.ps,sd.idx) if sd.pass_ok==0 else None); timing.mark('step_end')
         self.last = r   # a Continue: placed first
         if r["ok"]: sd.pass_ok += 1
         elif r.get("refused"): print("frame %d: a fit far from where the bed dots put the camera was refused" % sd.idx, flush=True)
@@ -1004,8 +1029,8 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
             self._log("frame took %.1f s: scanning paused" % took)
         name = fmt.frame_name(sd.ps, sd.idx)
         M = r["T"] @ F; M[:3, 3] *= 1000.0
-        keep = self._live_keep(sd,d,r,t) if self.capture_mode=="live" else not (self.capture_mode == "smart" and self._smart_skip(sd, r))     # Smart frames: a frame that adds nothing is not saved
-        color_stamp=dict(part_distance_mm=(getattr(self,"framing_view",None) or {}).get("depth_mm"),right_ir_saved=irr is not None)
+        keep = True if waiting is not None else self._live_keep(sd,d,r,t) if self.capture_mode=="live" else not (self.capture_mode == "smart" and self._smart_skip(sd, r))     # Smart frames: a frame that adds nothing is not saved
+        color_stamp=dict(**({} if waiting is None else {"waiting": True}),part_distance_mm=(getattr(self,"framing_view",None) or {}).get("depth_mm"),right_ir_saved=irr is not None)
         if keep:
             fmt.write_frame(sd.cache, name, d, irl, M, irr=irr)
             if self.save_color:
@@ -1038,7 +1063,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
                 self.table_pose = M @ F; self._cut_poses.append(self.table_pose)
             except Exception as e: self.table = None; print("table:", e, flush=True)
         else:
-            if self.capture_mode!='live':sd.lost+=1
+            if self.capture_mode!='live' and waiting is None:sd.lost+=1
             self.table_pose=None
         moved = None
         try:
@@ -1067,7 +1092,21 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         # is saved, so no frame lands in the wrong place (the Tk scanner's pause_why)
         if moved and self.recording: self._pause(sd, moved)
         self._check_shot(bool(r["ok"]))
-        if self.capture_mode=="live" and not r["ok"] and self.recording:self._pause(sd,"Tracking lost. Undo recent can take back the last few seconds.")
+        if self.capture_mode=="live" and not r["ok"] and waiting is None and self.recording:self._pause(sd,"Tracking lost. Undo recent can take back the last few seconds.")
+
+    WAIT_SAY_S = 1.5             # a bed in view is found within a few frames: only a longer wait is said across the page
+
+    def _waits_for_bed(self, sd, t):
+        """None, or (what to say, what to do about it) while this side has no model yet and the bed it is scanned on was
+        not found: then nothing is tracked or built, because whatever is in view could be a thing standing still under the
+        bed. The frames are saved all the same. A side that has a model goes on as before when the bed is lost."""
+        ask = getattr(self.bed, "waits", None); why = None
+        if ask is not None and not sd.entries and self._touch_model(sd) is None: why = ask(sd)
+        if why is None:
+            if self.wait_t is not None: self.wait_t = None; self._log("side %d: the bed is found; the model starts here" % self._no(sd))
+            return None
+        if self.wait_t is None or t < self.wait_t: self.wait_t = t; self._log("side %d: waiting for the bed. Frames are saved, but nothing is built until it is found." % self._no(sd))
+        return why if t - self.wait_t > self.WAIT_SAY_S else ()
 
     def _pause(self, sd, why=None):
         """Stop recording and save the side, as the Pause button does; why goes to the log."""
@@ -1601,6 +1640,8 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         self._save_live_surface(sd, later=self._defer_disk if quick else None)
         if self.project.save_side(sd, thumb, self.bed, self._log) and quick:
             print("side %s paused: saved in %.2f s, live model writing in the background" % (sd.name, time.monotonic() - t0), flush=True)
+        if not quick and sd.waited and not sd.entries and sd in self.project.sides:      # left without its bed ever being found
+            self._log("side %d: the bed was never found, so there is no model. Its %d recorded frames stay in %s" % (self._no(sd), sd.frames, sd.folder)); self.project.set_aside(sd)
         self._keep_cloud(sd)
         if sd in self.project.sides:self._emit_turn(sd)
         if sd not in self.project.sides:                          # never tracked a frame: gone, and no longer picked
@@ -1664,7 +1705,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
             if self.gl and self.capture_mode!='live' and not hasattr(self,'_distance_pool'):
                 self._busy('Preparing side %d...' % self._no(sd),self._prepare_distance)
             self.bed.pass_started(sd)
-            sd.ps += 1; sd.idx = 0; self.recording = True; self.last = None; self.slow = False; sd.dirty = True; sd.pass_ok = 0; self._smart = dict(seen=0, skipped=0, lv=None, at=0)
+            sd.ps += 1; sd.idx = 0; self.recording = True; self.last = None; self.wait_t = None; self.slow = False; sd.dirty = True; sd.pass_ok = 0; self._smart = dict(seen=0, skipped=0, lv=None, at=0)
             self._start_scan_light()
             if self.save_color and self.source.has_led and not self.led and not getattr(self,'light_during_scans',False) and not getattr(self,'_manual_led',False):
                 self._led_auto=True;self._set_led(True);self._log("Asked the white light to turn on for color. Check that it is on.")
@@ -1893,11 +1934,11 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         if self.picked is not None: self.table = self._platter(self.picked)
         self._emit_sides(); self._emit_state()
 
-    def _learn(self, name=None, want=None):
+    def _learn(self, name=None):
         if not self.bed.learning and self._capture_calibration_error():
             self._log(self._capture_calibration_error());self._emit_state(force=True);return
         busy = bool(self.recording or self.busy or self.building)
-        msg = self.bed.learn_toggle(self.gain, busy, name, want=want) if name else self.bed.learn_toggle(self.gain, busy)
+        msg = self.bed.learn_toggle(self.gain, busy, name) if name else self.bed.learn_toggle(self.gain, busy)
         if msg: self._log(msg)
         if self.bed.learning: self.build_msg = None               # the hint line is Learn bed's until its result
         self._emit_state()
@@ -1935,9 +1976,9 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         if self.runner is not None: (self.runner.pause if on else self.runner.resume)()
 
     def _no_depth_frame(self,t,valid):
-        """Frames that keep arriving with no depth in them are said on the hint line, and an INSPIRE 2 gets its own
-        start lines again, at most start_resends times on one connection (source.resend_start). What Start does is not
-        changed."""
+        """Frames that keep arriving with no depth in them are said on the hint line, and a scanner that has a start of
+        its own to send again gets it at most start_resends times on one connection (source.resend_start). What Start
+        does is not changed."""
         from app2.scan.no_depth import EMPTY_BELOW
         watch=self.no_depth;conn=getattr(self.source,'gen',0)
         if conn!=self._no_depth_conn:self._no_depth_conn=conn;watch.connected()      # connected anew: the count of re-sent starts is per connection
@@ -1961,7 +2002,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         if self.no_depth is not None:self.no_depth.reset()          # no frames at all is the watchdog's to say
         if first:
             if self.recording and self.picked is not None:
-                self.recording = False; self._save(self.picked); self._emit_sides()
+                self.recording = False; self._save(self.picked, quick=not self.picked.entries); self._emit_sides()
             if self.cam == "replay_end": self._log("replay finished: no more frames")
             elif self.cam == "gone": self._log("Scanner disconnected: device %s is missing. Waiting for USB%s." % (getattr(self.source, "depth_dev", "unknown"), " and PC mode" if self.cfg.model == "miraco" else ""))
             else: self._log("no frames from the scanner for %d s: side paused (USB cable?%s)" % (quiet, " still in PC mode?" if self.cfg.model == "miraco" else ""))
@@ -1983,7 +2024,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
                          bed_profiles=tuple(self.bed.profiles()) if hasattr(self.bed, "profiles") else (),
                          bed_profile=getattr(self.bed, "profile_name", None),
                          picked=self._no(sd) if sd in sides else None, picked_has_frames=bool(sd is not None and sd.frames),
-                         n_sides=len(sides), any_frames=any(s.frames for s in sides),
+                         n_sides=len(sides), any_frames=any(s.frames and (s.entries or not s.waited) for s in sides),
                          model_exists=os.path.exists(os.path.join(self.project.path, "model.ply")), build_msg=self.build_msg,
                          cam=self.cam, slow=self.slow, near=self.near, far=self.far, gain=self.gain,
                          no_depth=self.no_depth.state if getattr(self,'no_depth',None) is not None else '',
@@ -2008,7 +2049,7 @@ class ScanSession(FramingSession,ScanGuides,DistanceSession,LiveBuildSession):
         now = time.monotonic(); a = [x for x in a if now - x < 5.0]
         fps = (len(a) - 1) / max(1e-3, a[-1] - a[0]) if (len(a) > 1 and now - a[-1] < 2.0) else 0.0   # quiet: 0, not the last rate
         stats = (sd.frames, len(sd.entries), sd.lost) if sd is not None else None
-        if self.recording and self.last and not self.last["ok"]:self.lost_display_until=now+Composer.COVER_S;s.lost_display=True
+        if self.recording and self.last and not self.last["ok"] and self.last.get("waiting") is None:self.lost_display_until=now+Composer.COVER_S;s.lost_display=True
         self._emit("status", status_view(s, self.last, stats, fps, self.bed.base_text(sd, self.recording) if sd else "",
                                          self.autogain.msg if self.auto_gain else "", self.quiet, self.source.gone_text()))
 

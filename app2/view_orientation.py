@@ -62,6 +62,26 @@ def basis_with_bed_up_and_front(up, front):
     return validate_basis(np.stack((x, y, z)))
 
 
+KNOWN_BED = ('bed', 'saved-ringed-board-depth', 'saved-dot-depth')    # planes found by the dots of the bed
+
+
+def bed_sides(project, lineup=None):
+    """The finished model's starting sides, from the known bed under the side the others were lined up to: the bed is the
+    bottom and the side the scanner started on is the front. lineup: the built Line-up's file. None without such a bed."""
+    project = Path(project)
+    try:
+        if lineup:
+            placed = json.loads(Path(lineup).read_text()); base = placed['base']
+            T = np.asarray(placed['T'][base], dtype=float)[:3, :3]
+        else:
+            base, = (p.name for p in (project / 'data').iterdir() if p.is_dir()); T = np.eye(3)      # one side: it is the model's own frame
+        plane = json.loads((project / 'data' / base / 'table_plane.json').read_text())
+        if plane.get('source') not in KNOWN_BED: return None
+        up = np.asarray(plane['n'], dtype=float) * (1. if plane.get('keep_above', True) else -1.)
+        return basis_with_bed_up_and_front(T @ up, T @ np.array((0., 0., 1.)))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError): return None
+
+
 def orientation_prompt_pending(project):
     try:
         metadata = json.loads((Path(project) / META_NAME).read_text())

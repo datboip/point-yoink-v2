@@ -71,10 +71,16 @@ def test_a_start_that_cannot_be_sent_is_not_asked_for_again():
 
 
 # --------------------------------------------------------------------------------------------------- a whole session
-def test_a_session_sends_the_bound_once_through_flicker_and_the_log_counts_true(scan):
+# Tenths of a second do not add up exactly, and how they round depends on how large the clock already is: 31 frames a
+# tenth apart span a hair under or over AFTER_S. So each empty run here is one frame longer than the wait, and the made-up
+# clock is started at small and large values as well as at the real one.
+@pytest.mark.parametrize('clock', [None, 0.0, 50_000.0, 1_000_000.0, 2_500_000.0])
+def test_a_session_sends_the_bound_once_through_flicker_and_the_log_counts_true(scan, clock):
     x = scan('inspire2'); w, h = x.w, x.h; stray = T.empty(w, h); stray[10:20, 10:25] = 2600     # 150 pixels
+    if clock is not None: x.src.t = clock
+    run = int(AFTER_S / .1) + 2; assert (run - 1) * .1 >= AFTER_S + .05 and run * .1 < RESEND_EVERY_S
     x.s.toggle_scan(); x.src.feed(5, T.with_depth(w, h))
-    for _ in range(12): x.src.feed(31, T.empty(w, h), step=.1); x.src.feed(1, stray, step=.1)     # 38 s
+    for _ in range(12): x.src.feed(run, T.empty(w, h), step=.1); x.src.feed(1, stray, step=.1)    # 40 s
     st, view = x.now(); assert st.recording and x.src.resent == BOUND
     lines = x.said('start settings again (')
     assert [line.split('again ')[1] for line in lines] == ['(%d of %d).' % (n, BOUND) for n in range(1, BOUND + 1)]

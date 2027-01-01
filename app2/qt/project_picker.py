@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal, QEventLoop, QSaveFile, QIODevice
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QFrame, QLabel, QLineEdit, QComboBox, QScrollArea, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QApplication, QStackedWidget
+from app2 import dates
 from app2.project_preview import project_rows, preview_bytes, PREVIEW_NAME, rename_project, preview_tag, PREVIEW_TAG, CHOSEN, VIEW, RENDER_LIMIT
 from app2.qt.widgets import button, ElidedLabel
 
@@ -102,7 +103,8 @@ class ProjectPicker(QFrame):
             name = QLineEdit(); name.setMaxLength(100); name.setPlaceholderText('e.g. Chair mount'); name.setFixedHeight(30)
             save = button('Save','apply'); save.setFixedSize(58,30)
             edit_layout.addWidget(name,1); edit_layout.addWidget(save); name_slot.addWidget(edit_row); layout.addWidget(name_slot)
-            detail = QLabel(datetime.fromtimestamp(row['date']).strftime('%b %d, %Y · %H:%M')+' · '+str(row['sides'])+(' side' if row['sides']==1 else ' sides')); detail.setFixedHeight(18); layout.addWidget(detail)
+            shot = datetime.fromtimestamp(row['date'])
+            detail = QLabel('%s · %s' % (dates.day(shot), shot.strftime('%H:%M'))+' · '+str(row['sides'])+(' side' if row['sides']==1 else ' sides')); detail.setFixedHeight(18); layout.addWidget(detail)
             actions = QHBoxLayout(); actions.setSpacing(4)
             open_button = button('Open','apply'); open_button.setFixedSize(76,30); open_button.clicked.connect(lambda _=False,path=row['path']:self.accept(path))
             rename = button('Name it' if row['unnamed'] else 'Rename','act'); rename.setFixedSize(82,30)

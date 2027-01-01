@@ -19,14 +19,65 @@ TEXT = {
 }
 RANGE_READY = ("Scanner starting", "The RANGE is plugged in. Waiting for its cameras...")     # a RANGE has no PC mode to choose
 
+NOT_YET = ("%s not supported yet", "A %s is plugged in. PointYoink can't scan with it yet, so it is left alone. Help > Test a scanner makes a report that helps to add it.")
+
 wifi_alive = False                                  # set by the motion panel: the scanner is sending motion over Wi-Fi right now
 HUNG = ("Scanner not on USB",
         # it used to say "its USB side stopped answering, so a new cable will not help": shown with the cable pulled out too (user, 2026-12-07)
         "The scanner is on Wi-Fi but not on USB. Check that the USB cable is plugged in at both ends. If it is, turn the scanner off and on, then choose PC mode.")
 
 
+def _y16_sizes(folder):
+    """The Y16 picture sizes a USB device lists in its descriptors, {(w, h)}. Reads sysfs only: no camera is opened."""
+    try:
+        with open(os.path.join(folder, "descriptors"), "rb") as f: b = f.read()
+    except OSError: return set()
+    out = set(); i = 0; streaming = y16 = False
+    while i + 2 < len(b) and b[i] >= 2:
+        d = b[i:i + b[i]]
+        if d[1] == 4 and len(d) >= 7: streaming = d[5:7] == b"\x0e\x02"; y16 = False       # a new interface: video streaming or not
+        elif streaming and d[1] == 0x24:
+            if d[2] == 4: y16 = d[5:9] == b"Y16 "                                             # an uncompressed format, then its frames
+            elif d[2] in (6, 16): y16 = False                                                 # MJPEG or another format
+            elif d[2] == 5 and y16 and len(d) >= 9: out.add((d[5] | d[6] << 8, d[7] | d[8] << 8))
+        i += b[i]
+    return out
+
+
+def not_a_range(folder):
+    """'' or the name of another Revopoint scanner that answers with the RANGE's USB id: a RANGE offers Y16 640x800, a
+    MetroX does not. An INSPIRE 2, which PointYoink scans with, and unreadable descriptors give ''."""
+    sizes = _y16_sizes(folder)
+    if not sizes or profiles.RANGE.depth_format[1:] in sizes: return ""
+    if profiles.INSPIRE2.depth_format[1:] in sizes: return ""          # PointYoink scans with it: inspire_device tells it from a RANGE
+    if (1600, 3600) in sizes and (800, 1200) in sizes: return "Revopoint MetroX"
+    return "Revopoint scanner"
+
+
+def _model(folder, product):
+    """The model of one of our maker's USB devices, None for one PointYoink cannot scan with."""
+    m = MODELS.get(product)
+    return None if m == "range" and not_a_range(folder) else m
+
+
+def unsupported_name(root="/sys/bus/usb/devices"):
+    """The name of a plugged-in Revopoint scanner PointYoink cannot scan with yet, or ''."""
+    if os.environ.get("POINTYOINK_NO_DEVICE") == "1": return ""
+    try: names = os.listdir(root)
+    except OSError: return ""
+    for n in names:
+        try:
+            with open(os.path.join(root, n, "idVendor")) as f: v = f.read().strip()
+            with open(os.path.join(root, n, "idProduct")) as f: p = f.read().strip()
+        except OSError: continue
+        name = not_a_range(os.path.join(root, n)) if v == VENDOR and MODELS.get(p) == "range" else ""
+        if name: return name
+    return ""
+
+
 def usb_mode(root="/sys/bus/usb/devices"):
-    """'transfer', 'pc', 'other' (a Rockchip device in another mode) or None (no scanner on USB)."""
+    """'transfer', 'pc', 'other' (a scanner in another mode, or one PointYoink cannot scan with yet: unsupported_name
+    tells) or None (no scanner on USB)."""
     if os.environ.get("POINTYOINK_NO_DEVICE") == "1": return None     # tests and no-device runs never look at hardware
     try: names = os.listdir(root)
     except OSError: return None
@@ -37,7 +88,7 @@ def usb_mode(root="/sys/bus/usb/devices"):
             if v != VENDOR: continue
             with open(os.path.join(root, n, "idProduct")) as f: p = f.read().strip()
         except OSError: continue
-        found = MODES.get(p, found or "other")
+        found = MODES.get(p, found or "other") if _model(os.path.join(root, n), p) else found or "other"
         if found in ("transfer", "pc"): return found
     return found
 
@@ -54,7 +105,7 @@ def scanner_model(root="/sys/bus/usb/devices"):
             if v != VENDOR: continue
             with open(os.path.join(root, n, "idProduct")) as f: p = f.read().strip()
         except OSError: continue
-        m = MODELS.get(p)
+        m = _model(os.path.join(root, n), p)
         if m == "miraco": return m
         found = m or found
     if found == "range":                     # an INSPIRE 2 has the RANGE's USB id: told apart by its cameras
@@ -72,7 +123,7 @@ def camera_model(node, root="/sys/class/video4linux"):
         with open(os.path.join(usb, "idVendor")) as f: v = f.read().strip()
         with open(os.path.join(usb, "idProduct")) as f: p = f.read().strip()
     except OSError: return None
-    return MODELS.get(p) if v == VENDOR else None
+    return _model(usb, p) if v == VENDOR else None
 
 
 def miraco_nodes(root="/sys/class/video4linux"):
@@ -100,13 +151,14 @@ KNOWN_OTHERS = {("bcdc", "000a"): "3DMakerPro Seal", ("bcdc", "000b"): "3DMakerP
 
 
 def foreign_name(node, root="/sys/class/video4linux"):
-    """The name of a known scanner that is not ours at this camera node ('3DMakerPro Seal'), or ''."""
+    """The name of a known scanner PointYoink cannot scan with at this camera node ('3DMakerPro Seal'), or ''."""
     if os.environ.get("POINTYOINK_NO_DEVICE") == "1": return ""
     try:
         usb = os.path.dirname(os.path.realpath(os.path.join(root, os.path.basename(node), "device")))
         with open(os.path.join(usb, "idVendor")) as f: v = f.read().strip()
         with open(os.path.join(usb, "idProduct")) as f: p = f.read().strip()
     except OSError: return ""
+    if v == VENDOR and MODELS.get(p) == "range": return not_a_range(usb)
     return KNOWN_OTHERS.get((v, p), "")
 
 
@@ -120,11 +172,12 @@ def foreign_camera(node, root="/sys/class/video4linux"):
         with open(os.path.join(usb, "idVendor")) as f: v = f.read().strip()
         with open(os.path.join(usb, "idProduct")) as f: p = f.read().strip()
     except OSError: return False
-    return not (v == VENDOR and p in MODELS)
+    return not (v == VENDOR and _model(usb, p))
 
 
 def _text(i):
-    m = usb_mode()
+    m = usb_mode(); name = unsupported_name() if m == "other" else ""
+    if name: return NOT_YET[i] % name
     if m == "pc" and scanner_model() == "range": return RANGE_READY[i]
     return HUNG[i] if m is None and wifi_alive else TEXT.get(m, TEXT[None])[i]
 

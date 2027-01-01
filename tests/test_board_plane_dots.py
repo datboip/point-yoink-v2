@@ -70,3 +70,10 @@ def test_saved_frames_are_read_in_their_own_size(tmp_path, width, height):
     (tmp_path / 'cache/frame_000_0003.irl').write_bytes(np.full(width * height, 7, np.uint8).tobytes())
     d, ir = bed.read_frame(str(tmp_path), (0, 3))
     assert d.shape == ir.shape == (height, width) and d[1, 0] == width % 65536 and ir[-1, -1] == 7
+
+
+def test_saved_frames_of_640_by_512_are_read_at_their_size(tmp_path):
+    from scanner import bed
+    (tmp_path / "cache").mkdir(); f = tmp_path / "cache/frame_000_0001"
+    f.with_suffix(".dph").write_bytes(np.zeros(640 * 512, np.uint16).tobytes()); f.with_suffix(".irl").write_bytes(bytes(640 * 512))
+    d, ir = bed.read_frame(str(tmp_path), (0, 1)); assert d.shape == ir.shape == (512, 640)

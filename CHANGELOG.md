@@ -2,20 +2,51 @@
 
 All notable changes to PointYoink.
 
-## 2.0.13-preview.3
+## 2.0.14-preview.1
 
-- Orient: the first time a built model is shown, the app asks "Which way is up?". Looks right keeps it as it is. Change it opens a small card: turn the model, then press Set as Front or Set as Top. Both turn the export too, and a checkbox stops the question for good.
-- Orient: marking points works. The pick tool stays on once the model is drawn again and comes back when Compare is closed.
+Everything in 2.0.13, plus:
+
+- An INSPIRE 2 can be scanned with live. When its pictures arrive with no depth in them, it is sent its start settings again, up to three times.
+- INSPIRE 2 folders from RevoScan 6 can be imported.
+
+## 2.0.13
+
+**New**
+- Beds with dots inside broken rings work: the app reads the rings to tell which way the bed is turned. If you learned such a bed before, press **Learn bed** once more.
+- A side waits until its bed is found before anything is built, and the page says what to do. Frames are saved meanwhile. **Freehand** scans without a bed.
+- Things that stand still next to or under a turning bed, such as the box it stands on, stay out of the scan and no longer throw off the tracking.
+- Learn a new bed counts the dots itself and says when they form a grid and whether any are missing.
+- Orient: the first time a built model is shown, the app asks "Which way is up?". **Change it** opens a small card to set the front or the top.
+- Test a scanner: **Record Revo Scan** saves the USB commands Revo Scan sends to a scanner PointYoink does not support yet, so support can be added.
+
+**Better**
 - Scanning is faster: a frame takes about a third less time on a MIRACO and a quarter less on a RANGE, and long sides no longer slow down as they grow.
-- A Range set by hand stays as set. With Auto range off, Start no longer widens it, and a picture with no depth no longer opens it to 1000 mm.
-- When the scanner's pictures arrive with no depth in them, the hint line says so and what to do. An INSPIRE 2 is sent its start settings again, up to three times.
-- The bed status no longer says Auto while the bed is still being looked for.
-- Auto range measures in the middle of the picture on every scanner. On an INSPIRE 2 and a RANGE it measured off-center.
-- Deep Clean keeps finer detail (points 0.25 mm, quality 7, one light smoothing pass), and Print matches it.
+- Deep Clean keeps finer detail, and Print matches it.
+- The bed is found at a low IR gain, in an overexposed picture, from a low angle and on a tall base.
+- When the bed is not found before a side, the page says what may help.
+- When the scanner sends pictures with no depth in them, the hint line says so and what to do.
+- A color camera that stops while depth goes on is restarted by itself.
+- The app opens as soon as it is ready, and the start animation runs smoothly.
 - Project cards show a picture of a big model too, instead of "Too big to preview".
-- Scrolling lists fade at the top and bottom edges instead of cutting off flat.
-- 3D views: the pointer shows a turning arrow while you turn the model and a closed hand while you move it.
+- Dates follow your system's order of day, month and year, and times its 12 or 24 hour clock.
+- Orient: **Use as front** and **Use as top** in the panel on the right do the same as the card. The pointer picks spots only after **Pick spots**.
+- A part scanned on a learned bed starts with the bed as its bottom, in the view and in exports, until you set another side.
+- The pointer shows when a 3D view is being turned or moved, and long lists fade at the edges.
+
+**Fixed**
+- A Range set by hand stays as set. With Auto range off, Start no longer widens it.
+- Auto range measures in the middle of the picture on every scanner. On a RANGE it measured off-center.
+- The bed status no longer says Auto while the bed is still being looked for.
+- Learn a new bed counts only the dots on top. Dots on the bed's vertical side no longer make it come out too big.
+- Learn a new bed warns when the dots do not line up well, which happens when the scanner is held by hand.
+- A build no longer keeps the table under the turntable and drops the part.
+- Pausing a side before its bed was found no longer deletes it.
+- A model built from a scan without photos is no longer black.
+- A side whose first frames have no depth still gets its distance and detail measured.
+- Orient: the pick tool stays on once the model is drawn again.
 - Replay plays each side at the size it was recorded at.
+- A MetroX is no longer taken for a RANGE. The app says it is not supported yet.
+- Problem reports stay small when the camera check runs for a long time.
 
 Thanks to [ghost_iq_0](https://forum.revopoint3d.com/u/ghost_iq_0) for testing and information that led to the Range, no-depth and bed status fixes.
 

@@ -7,7 +7,7 @@ ui_model.bed_card: how many dots and when they were learned, that a provisional 
 only), that none is learned yet, a flat bed with no dots, or how far Learn bed has got (with an arc round the rim).
 Clicking it shows the same picture big over the model panel (BedView); the page decides when that may happen. Both
 draw from the session's BedInfo (dots in the platter plane, mm) only."""
-import numpy as np
+import math
 from PySide6.QtCore import Qt, QRectF, QPointF, Signal
 from PySide6.QtGui import QPainter, QPainterPath, QPen, QColor, QFont, QFontMetrics, QPolygonF
 from PySide6.QtWidgets import QWidget, QFrame, QLabel, QHBoxLayout, QVBoxLayout, QSizePolicy, QComboBox
@@ -23,14 +23,13 @@ def outline_points(key, k=4):
     disc is drawn), a circle's (centre, radius) off it, a rectangle's four corners."""
     if not key or key[0] == "circle" and not (key[1] or key[2]): return None
     if key[0] == "circle": return ("circle", (key[1], key[2]), key[3])
-    import math
     cx, cy, w, d, a = key[1:6]; ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a))
     return ("rect", [(cx + ca * x - sa * y, cy + sa * x + ca * y) for x, y in ((-w / 2, -d / 2), (w / 2, -d / 2), (w / 2, d / 2), (-w / 2, d / 2))])
 
 
 def draw_bed(p, r, info, deg=None, big=False):
     """The platter (a disc in r, as big as fits, or the bed's rectangle) with the bed's dots. info None: an empty
-    dashed rim. deg (learning): an arc round the rim, as far as the table has turned."""
+    dashed rim. deg (learning): a ring just around the dots found so far, drawn as far as the table has turned."""
     side = min(r.width(), r.height()); pad = max(3.0, side * 0.06)
     R = side / 2 - pad; c = r.center()
     disc = QRectF(c.x() - R, c.y() - R, 2 * R, 2 * R)
@@ -50,11 +49,10 @@ def draw_bed(p, r, info, deg=None, big=False):
         p.setPen(arc); p.setBrush(Qt.BrushStyle.NoBrush); p.drawArc(disc, 90 * 16, -int(deg * 16))     # clockwise from the top
         # the dots found so far show while learning too (they only showed once it was done, user 2026-11-28)
     if info is None: return
-    dots = list(getattr(info, "dots", []) or [])
-    far = max([np.hypot(x, y) for x, y in dots] or [0.0]) + (info.dot_mm or 8.0)
+    far = max([math.hypot(x, y) for x, y in info.dots] or [0.0]) + (info.dot_mm or 8.0)
     s = R / max(1.0, info.radius if deg is None else max(info.radius, far))
     rd = max(1.6 if not big else 3.0, (info.dot_mm or 8.0) / 2 * s)
-    if big:                                                        # the platter's centre, faint
+    if big and deg is None:                                        # the platter's centre, faint
         p.setPen(QPen(qc("ink3"), 1)); k = 6
         p.drawLine(QPointF(c.x() - k, c.y()), QPointF(c.x() + k, c.y())); p.drawLine(QPointF(c.x(), c.y() - k), QPointF(c.x(), c.y() + k))
     p.setPen(Qt.PenStyle.NoPen); p.setBrush(qc("platter"))
@@ -167,7 +165,7 @@ class BedView(QWidget):
         p.drawText(QPointF(r.x() + 16, r.y() + top - 10),
                    fm.elidedText(note, Qt.TextElideMode.ElideRight, max(0, int(r.width()) - 32)))
         left = r.x()
-        if self.info is not None:
+        if self.info is not None and self.deg is None:             # learning: its size is not known yet
             o = getattr(self.info, "outline", None)
             t = ("Bed %d x %d mm" % (round(o[3]), round(o[4]))) if o and o[0] == "rect" else "Bed %d mm across" % round(2 * self.info.radius)
             left = chip(p, r.x() + 12, r.bottom() - 12 - fm.height() - 8, [(t, None)], 12).right()

@@ -12,7 +12,7 @@ class P:
     def _mirror_on(s): return False
     def _cut_add(s, w): s.got.append(("cut", w))
     def _spots_on(s): return s.a
-    def _orient_on(s): return s.o
+    def _orient_picking(s): return s.o
     def _spot_add(s, w): s.got.append(("spot", w))
     def _orient_add(s, w): s.got.append(("orient", w))
 
@@ -52,7 +52,7 @@ def test_blank_pick_click_notices_from_the_second_one():
         def _fix_on(s): return False
         def _mirror_on(s): return False
         def _spots_on(s): return False
-        def _orient_on(s): return False
+        def _orient_picking(s): return False
         def notice(s, *a, **k): s.got.append(a)
     q = Q(); q.got = []
     q._pick_missed(); assert q.got == []

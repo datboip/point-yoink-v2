@@ -54,19 +54,9 @@ def test_learning_hint_says_the_table_speed_and_whether_it_is_enough():
     assert "deg/s" not in hint(None)
 
 
-def test_counted_dots_give_a_verdict():
-    """2026-10-25: the user may say how many dots the bed has; the learning line counts toward it, well short is not saved."""
-    class Model(list):
-        radius_mm = 100; self_ambiguity = None; nominal = None
-    def adapter(want):
-        a = ScannerBed.__new__(ScannerBed); a.learner = object(); a.closing = False; a.bed = None; a.learn_want = want; a.learn_status = None
-        a._install = lambda bed, sides: setattr(a, 'bed', bed); return a
-    a = adapter(32); a._learn_result(dict(learner=a.learner, res=dict(state='learning', deg=120, dots=18)), [])
+def test_learning_counts_the_dots_by_itself():
+    a = ScannerBed.__new__(ScannerBed); a.learner = object(); a.closing = False; a.bed = None; a.learn_status = None
+    a._learn_result(dict(learner=a.learner, res=dict(state='learning', deg=120, dots=18)), [])
     st = ScanState(bed_available=True, bed=None, learning=True, learn_status=a.learn_status, n_sides=0)
-    assert bed_card(st)['sub'] == 'Learning: 120 of 360°, 18 of 32 dots'
-    a = adapter(32); lines = a._learn_result(dict(learner=a.learner, res=dict(state='done'), bed=Model(range(20))), [])
-    assert a.bed is None and 'Found 20 of the 32' in lines[0] and a.learn_status['state'] == 'failed'
-    a = adapter(32); lines = a._learn_result(dict(learner=a.learner, res=dict(state='done'), bed=Model(range(30))), [])
-    assert a.bed is not None and '30 of the 32' in lines[0]
-    a = adapter(32); lines = a._learn_result(dict(learner=a.learner, res=dict(state='done'), bed=Model(range(35))), [])
-    assert a.bed is not None and 'more than the 32' in lines[0]
+    assert bed_card(st)['sub'] == 'Learning: 120 of 360\u00b0, 18 dots'
+    assert '120 of 360 deg, 18 dots.' in buttons(st)['hint']

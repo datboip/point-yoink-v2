@@ -140,3 +140,29 @@ def find_top(points, centers, spacing, margin=1., max_tilt=8.):
         evidence = verify_top(P, centers, n, d, spacing, margin, max_tilt)
         if evidence['verified']: return n, -d, len(near), evidence
     return None
+
+
+LOW_LAYER_MM = 5.0      # half of a piece lies no higher over the cut than this: a layer left on (or under) it
+
+
+def kept_pieces(V, T, tri, cnt, n, d, centers):
+    """(pieces of a cut mesh to keep, the still layer left out or None). tri, cnt: each triangle's piece and the
+    pieces' triangle counts; the cut: n . x = d. The main piece is the biggest, kept with what lies mostly inside its
+    bounds. When the biggest is a low layer and other pieces stand over it nearer the spin axis, those are kept as
+    well; and when one of them stands wholly inside the layer's inner edge, the layer is the still table around the
+    turntable and goes. A part's own base plate lies under what stands on it, so it stays."""
+    big = int(np.argmax(cnt)); pts = lambda c: V[np.unique(T[tri == c])]
+    bv = pts(big); lo, hi = bv.min(0) - 3, bv.max(0) + 3
+    rest = {c: pts(c) for c in np.flatnonzero(np.asarray(cnt) >= 200) if c != big}
+    inside = [big] + [int(c) for c, v in rest.items() if ((v >= lo) & (v <= hi)).all(1).mean() > 0.8]
+    context = _context(V, centers, n) if rest else None
+    if context is None: return inside, None
+    n, _, u, v_, middle, _, _ = context
+    high = lambda P: P @ n - d
+    out = lambda P: np.hypot(P @ u - middle[0], P @ v_ - middle[1])
+    level, top = np.percentile(high(bv), [50, 99]); inner, mid = np.percentile(out(bv), [1, 50])
+    if level > LOW_LAYER_MM: return inside, None
+    over = {int(c): v for c, v in rest.items() if np.median(high(v)) > top and np.median(out(v)) < mid}
+    if not any(np.percentile(high(v), 1) > top and np.percentile(out(v), 99) < inner and cnt[c] >= .05 * cnt[big] for c, v in over.items()):
+        return sorted(set(inside) | set(over)), None
+    return sorted(over), dict(level_mm=round(float(level), 1), top_mm=round(float(top), 1), inner_mm=round(float(inner), 1), triangles=int(cnt[big]))

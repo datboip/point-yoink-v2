@@ -146,7 +146,6 @@ class ScanPage(QWidget):
         self.bedview = BedView(self)                                # the bed big, over the model panel (place_bed)
         self.bed_shown = False; self._bed_from = None
         self.ask_text = self._ask_text                              # (title, label, default) -> str or None; tests put a stand-in here
-        self.ask_int = self._ask_int                                # (title, label, default, lo, hi) -> int or None
         self.model.installEventFilter(self)
         self._learn_text = ""; self._learn_tip = self.sides.learn.toolTip(); self.sides.learn.installEventFilter(self)
         self.popover = LogPopover(self.log, self)
@@ -787,14 +786,7 @@ class ScanPage(QWidget):
         name = (name or "").strip()
         if not name: return
         if name in names and not self.confirm("Learn a new bed", "%s is already a bed. Learn it again?" % name): return
-        want = self.ask_int("Learn a new bed", "How many dots are on the bed? Count them once; 0 if you do not know.\nThe learning line then reads 18 of 32 dots, and the result says whether it got them all.", 0, 0, 500)
-        if want is None: return
-        self._cmd("learn_bed", name, int(want) or None)
-
-    def _ask_int(self, title, label, default, lo, hi):
-        from PySide6.QtWidgets import QInputDialog
-        value, ok = QInputDialog.getInt(self, title, label, default, lo, hi)
-        return value if ok else None
+        self._cmd("learn_bed", name)
 
     def _ask_text(self, title, label, default):
         from PySide6.QtWidgets import QInputDialog

@@ -15,7 +15,7 @@ from PySide6.QtGui import QFont, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QMessageBox, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
-from app2 import disk_usage, side_moves
+from app2 import dates, disk_usage, side_moves
 from app2.project_preview import project_rows
 from app2.qt.theme import T, ui_font
 
@@ -41,7 +41,7 @@ QLabel[role="hint"] {color:%(ink2)s;}
 
 
 def side_when(name):
-    try: return datetime.strptime(name[:14], "%m%d%Y%H%M%S").strftime("%b %d, %I:%M %p").replace(" 0", " ")
+    try: return dates.day_clock(datetime.strptime(name[:14], "%m%d%Y%H%M%S"))
     except ValueError: return name
 
 
@@ -192,7 +192,7 @@ class OrganizeSides(QFrame):
     @staticmethod
     def history_text(e):
         n = len(e.get("sides") or ()); what = "%d side%s" % (n, "" if n == 1 else "s")
-        try: when = datetime.fromisoformat(e["time"]).strftime("%b %d, %I:%M %p").replace(" 0", " ")
+        try: when = dates.day_clock(datetime.fromisoformat(e["time"]))
         except (KeyError, ValueError): when = ""
         parts = (e.get("action") or "changed").split(); verb = parts[0]; way = parts[1] if len(parts) > 1 else ""
         other = e.get("source_name") if way == "in" else e.get("target_name")

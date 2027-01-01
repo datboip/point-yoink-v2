@@ -148,7 +148,7 @@ class SteadyGuide:
         g=dict(guide);g['state']=self.state
         g['zones']=[dict(z,state=self.state) if z.get('live') else dict(z) for z in guide.get('zones',[])]
         if guide['center_mm'] is not None:self.last_center=guide['center_mm']
-        else:g['center_mm']=self.last_center;g['center_source']='last part'
+        elif not guide.get('finding_bed'):g['center_mm']=self.last_center;g['center_source']='last part'
         g['label']=LABELS.get(self.state,self.state.capitalize())+(' depth' if self.state.endswith('depth') and self.state!='no part depth' else '')
         if g['center_mm'] is not None and not g['observed_distance']:g['label']+='; distance unmeasured'
         return g

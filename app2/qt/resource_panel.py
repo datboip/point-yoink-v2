@@ -369,9 +369,11 @@ class ResourcePanel(QDialog):
 
 def plugged_text():
     """(headline, what to do) for a scanner that is on USB while nothing is streaming from it, or None when none is plugged in."""
-    from app2.scan.usb_mode import usb_mode,scanner_model
+    from app2.scan.usb_mode import usb_mode,scanner_model,unsupported_name
     mode=usb_mode()
     if not mode:return None
+    other=unsupported_name() if mode=='other' else ''
+    if other:return (other+' plugged in over USB',"PointYoink can't scan with it yet. Help > Test a scanner makes a report that helps to add it.",other,'USB','Off. Not supported yet.',False)
     name={'range':'RANGE','miraco':'MIRACO'}.get(scanner_model(),'Scanner')
     # headline, what to do, then the Status card's Scanner / Link / Camera values, and whether the Scan page can use it now
     if mode=='pc':return (name+' plugged in over USB'+('' if name=='RANGE' else ', in PC mode'),'Ready to scan. The camera frame rate shows here while the Scan page is open.',name,'USB' if name=='RANGE' else 'USB, PC mode','Off until the Scan page is open',True)

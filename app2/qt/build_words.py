@@ -172,12 +172,14 @@ SPOTS = dict(
 ORIENT = dict(
     spots="Bottom: click 3 or more spots on the face that should lie on the bed, spread apart.",
     count="{n} spot{s} picked", undo="Undo spot", clear="Clear",
-    setbottom="Set bottom from spots", front="Use this view as Front", reset="Reset orientation",
+    pick="Pick spots", pick_stop="Stop picking",
+    setbottom="Set bottom from spots", front="Use as front", top="Use as top", reset="Reset orientation",
     state_set="Orientation set. Export uses it.", state_none="Not set. Export keeps the scan's own orientation.",
+    state_bed="The bed is the bottom, as scanned. Export uses it.",
     need="Click at least 3 spots on the bottom face first, spread apart (not in a line).",
     flat="Those spots are almost in a line. Pick some further apart.",
     nomodel="Build the model first, then orient it.",
-    saved_bottom="Bottom set from {n} spots.", saved_front="Front set to this view.", cleared="Orientation reset.",
+    saved_bottom="Bottom set from {n} spots.", cleared="Orientation reset.",
     easy="The quick way: turn the model, then right-click the cube in the corner and pick Set this view as Front or Top.",
 )
 

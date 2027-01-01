@@ -5,7 +5,8 @@
 The camera circled the turntable, so the circle's axis is the spin axis and the platter is the plane at right angles
 to it. Only planes within a few degrees of that are considered (so a flat wall of the part is never taken for the
 platter). Everything at or below the platter is dropped, then the part's main piece is kept with any piece that lies
-mostly inside its bounds (the platter's raised rim ring lies outside them).
+mostly inside its bounds (the platter's raised rim ring lies outside them). A low layer around the turning middle (the
+still table under the turntable) is never the main piece while something stands over it.
 usage: strip_table.py <scan dir> out.ply [--margin mm]"""
 import os, sys, argparse, json, numpy as np, open3d as o3d
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -42,7 +43,7 @@ if np.degrees(np.arccos(min(1, n @ axis))) > a.max_tilt: n = axis            # a
 d = -n @ cen
 best = (len(sel), None)
 if a.plane:
-    import json; pj = json.load(open(a.plane)); n = np.array(pj["n"], float); d = -float(pj["d"]); best = (int(pj.get("frames", 0)), None)
+    pj = json.load(open(a.plane)); n = np.array(pj["n"], float); d = -float(pj["d"]); best = (int(pj.get("frames", 0)), None)
 from scanner.base_geometry import saved_spacing, verify_top, find_top
 spacing = saved_spacing(a.scan)
 support = verify_top(V, C, n, -d, spacing, a.margin, a.max_tilt)
@@ -105,22 +106,19 @@ m.remove_triangles_by_mask(~keep_v[T].all(1)); m.remove_unreferenced_vertices()
 if not m.has_triangles():
     print("STAGE cut_rejected " + json.dumps({"reason": "empty_cut", "margin": a.margin}), flush=True)
     sys.exit(2)
+from scanner.base_geometry import kept_pieces
+tri, cnt, _ = m.cluster_connected_triangles(); tri = np.asarray(tri); cnt = np.asarray(cnt)
+keep_c, still = kept_pieces(np.asarray(m.vertices), np.asarray(m.triangles), tri, cnt, n, -d, C)
+if still:       # the final merge cuts from the frames again: this keeps the still layer out of it too
+    print("STAGE still_layer " + json.dumps(still), flush=True)
+    if "centre" not in cut_plane: cut_plane["margin"] = max(a.margin, still["top_mm"])
+    elif still["level_mm"] < 0: cut_plane["outside_below_mm"] = round(-still["level_mm"] / 2, 1)
 if a.plane_out:     # fuse.py keeps points with (x . n) >= d + margin, x in the scan's own frame (mm): same frame as this mesh
     with open(a.plane_out, "w") as f:
         plane_out = dict(cut_plane)
         if a.plane:
             plane_out.update({k: pj[k] for k in ("source", "provenance", "points") if k in pj})
         json.dump(plane_out, f)
-tri, cnt, _ = m.cluster_connected_triangles(); tri = np.asarray(tri); cnt = np.asarray(cnt)
-V2 = np.asarray(m.vertices); T2 = np.asarray(m.triangles)
-big = int(cnt.argmax())
-bv = V2[np.unique(T2[tri == big])]; lo, hi = bv.min(0) - 3, bv.max(0) + 3
-keep_c = []
-for c in range(len(cnt)):
-    if c == big: keep_c.append(c); continue
-    if cnt[c] < 200: continue
-    cv = V2[np.unique(T2[tri == c])]
-    if ((cv >= lo) & (cv <= hi)).all(1).mean() > 0.8: keep_c.append(c)
 m.remove_triangles_by_mask(~np.isin(tri, keep_c)); m.remove_unreferenced_vertices(); m.compute_vertex_normals()
 o3d.io.write_triangle_mesh(a.out, m)
 tilt = np.degrees(np.arccos(min(1, abs(n @ axis))))

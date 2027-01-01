@@ -51,3 +51,8 @@ def test_large_cut_only_bypasses_guard_with_measured_board_support(tmp_path,trus
     assert (result.get('alias_of')=='raw') is (not trusted)
     assert bool(warnings) is (not trusted)
     if trusted: assert result['stats']['source']=='board dots'
+
+
+def test_an_auto_plane_of_a_side_whose_bed_was_not_found_is_checked_against_the_dots():
+    assert generic(dict(n=[0, 0, 1], d=0, points=100, tilt_deg=.2, source="auto"))
+    assert not generic(dict(n=[0, 0, 1], d=0, points=7, tilt_deg=.2, source="bed", dots=7))

@@ -11,7 +11,7 @@ from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (QApplication, QDialog, QWidget, QStackedWidget, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
                                QPlainTextEdit, QVBoxLayout, QComboBox, QFileDialog, QCheckBox, QTreeWidget, QTreeWidgetItem, QGridLayout,
                                QSizePolicy, QLineEdit, QButtonGroup, QScrollArea, QFrame)
-from app2 import scanner_check as sc
+from app2 import scanner_check as sc, usb_record
 from app2.qt.theme import T
 
 CAPTURE_STEPS = [
@@ -23,6 +23,7 @@ CAPTURE_STEPS = [
     ("Stop and save", "Stop the scan, close the scanner's app, stop the capture, and save it (.pcapng). Name it after the scanner, for example range_fw2.9.43.pcapng."),
     ("Send it privately", "The file holds your scanner's serial number and what the cameras saw. Send it with this report as a private share link, never in a public post."),
 ]
+RECORD_TIP = "Does the scanner's own app run on this computer (for example with Wine)? Then record the commands it sends, so we can learn them. No Windows PC needed."
 CALIB_INTRO = ("Optional, but a big help. Every scanner is measured in its factory (how its lenses bend the picture and how far apart "
                "its cameras are). PointYoink needs these numbers to turn pictures into 3D. If you made the Windows capture above, the numbers "
                "may already be in it: the scanner's own app usually reads them right after it is plugged in. These steps are a backup. Any of them helps:")
@@ -1233,7 +1234,10 @@ class AutoCheck(QWidget):
         self.dlg.streams[key] = dict(notes, fps=round(p.fps, 1), frames=p.frames, **({"error": p.error} if p.error else {})) if p.frames else dict(kind="", error=p.error or "no frames")
         self.frames[key] = (normal, raw)
         if failed:
-            p.quit = True; p.join(3); self.lingering = p; p.let_go_t = time.time(); lab.update(auto="failed", seen="It's all black", review="none", auto_frames=p.frames if not p.error or "sent" in p.error or "sending" in p.error else None)
+            p.quit = True; p.join(3); self.lingering = p; p.let_go_t = time.time()
+            if p.frames and not self.dlg.streams[key].get("frames"):             # its first picture came only while it was being closed
+                self.dlg.streams[key] = dict(p.notes, fps=0.0, frames=p.frames, error="sent only %d picture%s, very late" % (p.frames, "" if p.frames == 1 else "s"))
+            lab.update(auto="failed", seen="It's all black", review="none", auto_frames=p.frames if not p.error or "sent" in p.error or "sending" in p.error else None)
             if not p.frames and self.port_short():                            # the port has no room: the rest will fail the same way
                 for _n, data in self.queue: self.lab(self.key(data)).update(auto="failed", seen="It's all black", review="none")
                 self.queue = []
@@ -1724,6 +1728,7 @@ class Guided(QWidget):
         self.mode_grp.setExclusive(True); self.mode_grp.buttonClicked.connect(lambda b: (setattr(self, "mode_user", True), self.dlg.answers.update(mode=b.property("answer"))))
         self.extra = QPushButton(); self.extra.clicked.connect(self._extra)
         self.guide2 = QPushButton("Windows capture guide"); self.guide2.clicked.connect(lambda: self.dlg._guide()); self.guide2.hide()
+        self.record2 = QPushButton("Record"); self.record2.clicked.connect(self.dlg.record)
         self.back = QPushButton("Back"); self.back.clicked.connect(lambda: (self.pages()[self.i] == "check" and self.auto.back()) or self.go(self.i - 1)); self.next = QPushButton("Next"); self.next.clicked.connect(lambda: self.go(self.i + 1))
         self.next.setStyleSheet("QPushButton {background:%(accent)s;color:%(on_color)s;font-weight:600;} QPushButton:disabled {background:%(raised)s;color:%(ink3)s;}" % T)
         self.count = QLabel(); self.count.setProperty("role", "hint")
@@ -1738,9 +1743,11 @@ class Guided(QWidget):
         self.found_types.setStyleSheet("color:%(ink)s;background:%(raised)s;border:1px solid %(line)s;border-radius:11px;padding:2px 10px;font-size:12px" % T)
         self.ports_b = QPushButton("Test USB ports"); self.ports_b.setCursor(Qt.PointingHandCursor); self.ports_b.setStyleSheet(self.mode_change.styleSheet())
         self.ports_b.clicked.connect(self.dlg.port_check)
+        self.record_b = QPushButton(); self.record_b.setCursor(Qt.PointingHandCursor); self.record_b.setToolTip(RECORD_TIP); self.record_b.clicked.connect(self.dlg.record); self.record_b.hide()
+        self.record_b.setStyleSheet("QPushButton {color:%(on_color)s;background:%(accent)s;border:0;border-radius:11px;padding:3px 12px;font-size:12px;font-weight:600;} QPushButton:hover {background:%(accent_hi)s;}" % T)
         self.found_fw = QLabel(); self.found_fw.setStyleSheet(self.found_types.styleSheet()); self.found_fw.hide()      # the firmware the scanner itself reports (2026-12-03: "i dont see where version is")
         self.found_fw.setToolTip("Read from the scanner's camera. It goes in the report.")
-        chips.addWidget(self.found_types); chips.addWidget(self.found_fw); chips.addWidget(self.mode_change); chips.addWidget(self.ports_b); chips.addStretch(1); fv.addLayout(chips)
+        chips.addWidget(self.found_types); chips.addWidget(self.found_fw); chips.addWidget(self.mode_change); chips.addWidget(self.ports_b); chips.addWidget(self.record_b); chips.addStretch(1); fv.addLayout(chips)
         self.found_warn = QLabel(); self.found_warn.setWordWrap(True); self.found_warn.setStyleSheet("font-size:13px;color:%s" % T["ink2"]); fv.addWidget(self.found_warn)
         fv.addSpacing(6); nq = QLabel("What is the name of this scanner?"); nq.setStyleSheet("font-size:15px;font-weight:600"); fv.addWidget(nq)
         fv.addWidget(self.model)
@@ -1750,7 +1757,7 @@ class Guided(QWidget):
         for name in ("Plug in", "Camera views", "Button", "About your scanner", "Done"):
             l = QLabel(name); l.setAlignment(Qt.AlignCenter); l.setMinimumWidth(120); prow.addWidget(l); self.prog.append(l)
         prow.addStretch(1)
-        for b in (self.back, self.next, self.extra, self.guide2): b.setMinimumHeight(38); b.setMinimumWidth(110)
+        for b in (self.back, self.next, self.extra, self.guide2, self.record2): b.setMinimumHeight(38); b.setMinimumWidth(110)
         self.wait = QLabel("Looking for your scanner..."); self.wait.setProperty("role", "hint"); self.wait.hide()
         nav = QHBoxLayout(); nav.addWidget(self.count); nav.addWidget(self.wait); nav.addStretch(1); nav.addWidget(self.back); nav.addWidget(self.next)
         self.card = QWidget(); self.card.setObjectName("GuideCard")
@@ -1767,7 +1774,7 @@ class Guided(QWidget):
         cv.addWidget(self.title); cv.addWidget(self.text); cv.addWidget(self.found); cv.addWidget(self.mode_box); cv.addWidget(self.split, 1)
         self.pager = Pager(dlg, lambda d: self.go(self.i + d)); cv.addWidget(self.pager, 1)
         self.auto = AutoCheck(dlg, self); cv.addWidget(self.auto, 1)
-        self.done_box = QWidget(); dh = QHBoxLayout(self.done_box); dh.setContentsMargins(0, 4, 0, 0); dh.setSpacing(16); dl = QVBoxLayout(); dl.setSpacing(10); dh.addLayout(dl, 1)
+        self.done_box = QWidget(); dh = QHBoxLayout(self.done_box); dh.setContentsMargins(0, 4, 0, 0); dh.setSpacing(16); dl = QVBoxLayout(); dl.setSpacing(8); dh.addLayout(dl, 1)
         self.verdict = QFrame(); self.verdict.setObjectName("verdict"); vh = QHBoxLayout(self.verdict); vh.setContentsMargins(18, 16, 18, 16); vh.setSpacing(16)
         self.v_icon = QLabel(); self.v_icon.setAlignment(Qt.AlignTop); vh.addWidget(self.v_icon); vv = QVBoxLayout(); vv.setSpacing(4); vh.addLayout(vv, 1)
         self.v_kind = QLabel("What we found"); vv.addWidget(self.v_kind)
@@ -1777,8 +1784,9 @@ class Guided(QWidget):
         self.todo = []
         for n, (title, info, btn) in enumerate((("Save the report", "It saves two small files on this computer. Serial numbers are hidden.", self.extra),
                                                 ("Send it to us", "Look at the files first, then send both. Nothing is sent by itself.", None),
-                                                ("Make a Windows capture", "This scanner needs one. The guide shows how. It also shows where to look for calibration files (optional, but a big help).", self.guide2)), 1):
-            r = QFrame(); r.setObjectName("todoRow"); r.setStyleSheet(CARD % "todoRow"); rh = QHBoxLayout(r); rh.setContentsMargins(14, 10, 14, 10); rh.setSpacing(12)
+                                                ("Make a Windows capture", "The guide shows how, and where to look for calibration files (a big help).", self.guide2),
+                                                ("Record its app on this computer", "If it runs here, for example with Wine. No Windows PC needed.", self.record2)), 1):
+            r = QFrame(); r.setObjectName("todoRow"); r.setStyleSheet(CARD % "todoRow"); rh = QHBoxLayout(r); rh.setContentsMargins(14, 6, 14, 6); rh.setSpacing(12)
             num = QLabel(); num.setPixmap(badge_pix(str(n), 28, fill=T["accent"], ink=T["on_color"])); rh.addWidget(num)
             t = QLabel("<b>%s</b><br><span style='color:%s;font-size:13px'>%s</span>" % (title, T["ink2"], info)); t.setWordWrap(True); t.setStyleSheet("font-size:15px"); rh.addWidget(t, 1)
             if btn: btn.setMinimumWidth(190); rh.addWidget(btn)
@@ -1864,7 +1872,8 @@ class Guided(QWidget):
             icon, col, bg, head = VERDICTS.get(level, VERDICTS["nothing"]); col = T.get(col, col)
             self.verdict.setStyleSheet("QFrame#verdict {background:%s;border:1px solid %s;border-radius:12px;} QLabel {background:transparent;}" % (bg or T["panel"], col))
             self.v_icon.setPixmap(icon_pix(icon, 56, col)); self.v_kind.setStyleSheet("font-size:13px;font-weight:600;color:%s" % col); self.v_head.setText(head); self.v_text.setText(text)
-            self.todo[2][0].setVisible(level == "capture"); self.show_saved("")
+            rec = self.dlg.can_record(); self.todo[2][0].setVisible(level == "capture"); self.todo[3][0].setVisible(rec); self.show_saved("")
+            self.record2.setText("Record " + usb_record.app_name(self.dlg.pick)); self.todo[3][1].setPixmap(badge_pix("4" if level == "capture" else "3", 28, fill=T["accent"], ink=T["on_color"]))
             n_about = [q[0] for q in FORM if q[0] not in ("model", "mode", "button_does") and not (q[0] == "wifi" and "Wi-Fi" not in (self.dlg.answers.get("connect") or []))]; got = sum(1 for k in n_about if self.dlg.answers.get(k)); hb = self.dlg.answers.get("has_button")
             self.in_report.set_rows([("done" if self.items and n_pics == len(self.items) else "off" if n_pics else "todo", "Camera views", "%d of %d checked" % (n_pics, len(self.items))),
                                      ("done" if hb else "todo", "Button", ("Has a button: %s" % hb.lower()) if hb else "Not answered"),
@@ -1956,6 +1965,7 @@ class Guided(QWidget):
                 self.found_types.setText("%d camera view%s to try" % (len(self.items), "" if len(self.items) == 1 else "s"))
                 fw = ((getattr(self.dlg, "det", None) or {}).get("firmware") or "").split("|")[0]
                 self.found_fw.setText("Camera firmware %s" % fw); self.found_fw.setVisible(bool(fw))
+                self.record_b.setText("Record " + usb_record.app_name(found)); self.record_b.setVisible(self.dlg.can_record())
                 self.found_warn.setText(warn[4:]); self.found_warn.setVisible(bool(warn)); self.found.show()
                 self.next.setText("Start picture test  \u2192" if self.items else "Next")
             else: self.found.hide()
@@ -1984,6 +1994,7 @@ class ScannerTest(QDialog):
         self.streams = {}; self.mtp = (None, []); self.answers = {}; self.selected = None; self.sizes = {}
         self.guide_b = QPushButton("Windows capture guide"); self.guide_b.clicked.connect(self._guide)
         self.guide_b.setToolTip("How to record what the scanner's own Windows app sends it (needed when no depth comes out here)")
+        self.record_b = QPushButton("Record Revo Scan"); self.record_b.setToolTip(RECORD_TIP); self.record_b.clicked.connect(self.record); self.record_b.hide()
         self.steps = []; steps_row = QHBoxLayout(); steps_row.setSpacing(10)
         for n, (head, sub) in enumerate((("Plug in your scanner", "in its PC, camera or USB mode"), ("Try each camera view", "tick it, wave a hand, answer on the right"),
                                          ("About your scanner", "a few questions only you can answer"), ("Save the report", "then send it to us")), 1):
@@ -2077,7 +2088,7 @@ class ScannerTest(QDialog):
         save = self.save_b = QPushButton("Save report"); save.clicked.connect(self._save); close = QPushButton("Close"); close.clicked.connect(self.close)
         save.setStyleSheet(("QPushButton {background:%(accent)s;color:%(on_color)s;font-weight:600;border:0;} QPushButton:hover {background:%(accent_hi)s;}"
                             "QPushButton:disabled {background:%(raised)s;color:%(ink3)s;}") % T)
-        for b in (self.guide_b, self.form_b, save, close): b.setMinimumHeight(36)
+        for b in (self.guide_b, self.record_b, self.form_b, save, close): b.setMinimumHeight(36)
         self.files_head = QLabel("Files on the scanner (read-only, when the desktop opened its file transfer)"); self.files_head.setProperty("role", "head")
         again = lambda: (setattr(self, "devs", None), self._rescan())
         self.empty, ev = middle("usb", "No scanner found yet", "It shows up here by itself when it is plugged in.")
@@ -2094,7 +2105,7 @@ class ScannerTest(QDialog):
         self.pages = QStackedWidget(); self.pages.addWidget(self.empty); self.pages.addWidget(self.detail)      # one space: the window keeps its size
         body = QHBoxLayout(); body.setSpacing(12); body.addWidget(self.left_w); body.addWidget(self.pages, 1)
         self.stat = QLabel(""); self.stat.setProperty("role", "hint")
-        bottom = QHBoxLayout(); bottom.setSpacing(8); bottom.addWidget(self.stat, 1); bottom.addWidget(self.guide_b); bottom.addWidget(self.form_b); bottom.addWidget(save); bottom.addWidget(close)
+        bottom = QHBoxLayout(); bottom.setSpacing(8); bottom.addWidget(self.stat, 1); bottom.addWidget(self.guide_b); bottom.addWidget(self.record_b); bottom.addWidget(self.form_b); bottom.addWidget(save); bottom.addWidget(close)
         self.manual = QWidget(); lay = QVBoxLayout(self.manual); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(10); lay.addLayout(steps_row); lay.addLayout(intro); lay.addLayout(body, 1); lay.addLayout(bottom)
         self.setMinimumSize(900, 640)
         self.guided = Guided(self); self.modes = QStackedWidget(); self.modes.addWidget(self.guided); self.modes.addWidget(self.manual)
@@ -2160,7 +2171,7 @@ class ScannerTest(QDialog):
         last = getattr(self, "last_pick", None)                             # kept while the scanner is gone, so a replug is still the same scanner
         same = last is not None and (last.get("vendor"), last.get("serial"), last["product"]) == (self.devs[row].get("vendor"), self.devs[row].get("serial"), self.devs[row]["product"])
         d = self.pick = self.last_pick = self.devs[row]; self.q.bind(None); old_cams = dict(self.cam_no)
-        if not same: self.streams = {}; self.labels = {}                    # the same scanner back after a reconnect keeps its answers
+        if not same: self.streams = {}; self.labels = {}; self.report_saved = ("", getattr(self, "report_saved", ("", os.path.expanduser("~")))[1])                    # the same scanner back after a reconnect keeps its answers
         if getattr(self, "watch", None): self.watch.close()
         nodes_in = [n for i in d.get("ids", [d["id"]]) for n in sc.device_inputs(i)]; self.watch = sc.ButtonWatch(nodes_in)
         say = lambda t, tip="": (self.button.setText("<b>Button</b><br><span style='color:%s'>%s</span>" % (T["ink2"], t)), self.button.setToolTip(tip))
@@ -2382,6 +2393,7 @@ class ScannerTest(QDialog):
         super().keyPressEvent(e)
 
     def _verdict(self, live=False):
+        self.record_b.setVisible(self.can_record()); self.record_b.setText("Record " + usb_record.app_name(self.pick))
         if not self.pick: self.verdict.setText(""); self.verdict_box.hide(); self._vb = None; return
         self.verdict_box.show()
         level, text = self.assess(); icon, col, bg, head = VERDICTS.get(level, VERDICTS["nothing"])
@@ -2536,6 +2548,22 @@ class ScannerTest(QDialog):
         g = self.guided
         if g.i >= 0 and g.pages()[g.i] == "check": g.auto.retry()
 
+    def can_record(self): return usb_record.can_record(self.pick, getattr(self, "det", {}))
+
+    def record(self):
+        """Record Revo Scan (or the scanner's own app): this window lets go of the scanner and does not look at it until that is over."""
+        from app2.qt.usb_record import RecordDialog
+        if not self.pick: return
+        self.guided.leave(); self._stop_all(); self.timer.stop(); self.guided.t.stop()
+        if getattr(self, "watch", None): self.watch.close()
+        nodes = [n["dev"] for i in self.pick.get("ids", [self.pick["id"]]) for n in sc.video_nodes(i) + sc.device_inputs(i)]
+        report, folder = getattr(self, "report_saved", ("", os.path.expanduser("~")))
+        try: d = RecordDialog(self, self.pick, folder, report, nodes); d.setStyleSheet(self.styleSheet()); d.exec()
+        finally:
+            self.devs = None; self._rescan(); self.timer.start(100); self.guided.t.start(100)      # look at it afresh: it may have been replugged
+            g = self.guided
+            if g.i >= 0 and g.pages()[g.i] == "check" and self.modes.currentWidget() is g: g.auto.retry()
+
     def _consent(self):
         """The plain promise, and a tick that the person is sharing this by choice, before anything is saved."""
         d = QDialog(self); d.setWindowTitle("Before you save"); d.setStyleSheet(self.styleSheet()); d.resize(560, 260)
@@ -2572,7 +2600,8 @@ class ScannerTest(QDialog):
         except OSError as e: self.say("Could not save there: %s. Pick another folder." % (e.strerror or e))
 
     def _write(self, path):
-        with open(path, "w") as f: f.write(sc.hide_ids(self.report_text()))
+        text = sc.hide_ids(self.report_text()); self.report_saved = (text, os.path.dirname(os.path.abspath(path)))
+        with open(path, "w") as f: f.write(text)
         import json
         data = dict(device={k: v for k, v in (self.pick or {}).items() if k != "serial"}, serial=sc.mask((self.pick or {}).get("serial", ""), False),
                     streams=self.streams, answers_per_picture=self.labels, sizes=self.sizes, owner=self.answers,

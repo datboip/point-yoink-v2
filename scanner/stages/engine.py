@@ -928,6 +928,8 @@ class Engine:
                 source=next((path for item in ins.values() for name,path in item.files.items() if name in ("mesh","points") and has_colors(path)),None)
                 if source and (st.kind=="meshed" or (st.kind=="op" and st.method.name!="isolation") or not has_colors(target)):
                     ctx.job("color:carry_job",{"source":source,"target":target},mem_gb=4)
+                elif source is None and st.kind=="meshed" and has_colors(target):      # a scan without photos: the mesher wrote every vertex black
+                    ctx.job("color:carry_job",{"source":next(path for item in ins.values() for name,path in item.files.items() if name=="points"),"target":target},mem_gb=4)
         except BaseException:
             try:
                 if os.path.exists(ctx.log) and rs is not None and rs.get("run_id"):

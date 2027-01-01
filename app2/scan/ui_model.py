@@ -3,6 +3,7 @@
 window (the Tk scanner's refresh_buttons / refresh_learn and the bar in tick(), in shorter words). The Qt page only
 applies it, so every text and rule can be tested headless."""
 import math
+from app2 import dates
 
 
 class ScanState:
@@ -140,13 +141,13 @@ def buttons(s):
 
 
 def _when(learned, today=None):
-    """"16:52" for a bed learned today, "Sep 26 16:52" this year, else "Sep 26 2025"."""
+    """"16:52" for a bed learned today, "Sep 26 16:52" this year, else "Sep 26, 2025"."""
     import datetime
     try: t = datetime.datetime.strptime(learned[:19], "%Y-%m-%dT%H:%M:%S")
     except (TypeError, ValueError): return ""
     today = today or datetime.date.today()
     if t.date() == today: return t.strftime("%H:%M")
-    return "%s %d %s" % (t.strftime("%b"), t.day, t.strftime("%H:%M") if t.year == today.year else t.year)
+    return dates.day(t, year=False) + t.strftime(" %H:%M") if t.year == today.year else dates.day(t)
 
 
 def bed_card(s, side_names=(), today=None):
@@ -158,7 +159,7 @@ def bed_card(s, side_names=(), today=None):
     info = s.bed; deg = None
     if s.learning:
         st = s.learn_status or {}; deg = min(360, int(st.get("deg", 0)))
-        kind, sub = "learning", ("Learning: %d of 360\u00b0, %d of %d dots" % (deg, st.get("dots", 0), st["want"])) if st.get("want") else ("Learning: %d of 360\u00b0, %d dots" % (deg, st.get("dots", 0)))
+        kind, sub = "learning", "Learning: %d of 360\u00b0, %d dots" % (deg, st.get("dots", 0))
     elif (s.learn_status or {}).get("state") == "failed":
         kind = "failed"
         sub = "Learn failed; using the last learned bed" if info is not None else "Learn failed; try Learn bed again"
@@ -209,6 +210,9 @@ def status_view(s, last, side_stats, fps, base_text, auto_msg, quiet=0.0, gone_t
         kind, pill = "building", "Building the model"
     elif not s.recording:
         kind, pill = ("idle", "Not scanning") if no is None else ("paused", "Side %d paused" % no)
+    elif last is not None and last.get("waiting") is not None:
+        kind, pill, note = "paused", "Side %d scanning" % no, "Waiting for the bed"
+        if last["waiting"]: banner = ("warn",) + tuple(last["waiting"])
     elif last is None or last["ok"]:
         kind, pill = "tracking", "Side %d scanning" % no
         note = "Found again" if last and last.get("reloc") else ""

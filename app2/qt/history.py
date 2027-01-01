@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The Build step's popovers: History (every change, "now" at the cursor; a click goes back or forward to it) and
 Versions (the stored results of a stage: when, what, how many; Compare with one, Keep it from the cache limit)."""
-import time
+from datetime import datetime
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QFrame, QLabel, QHBoxLayout, QVBoxLayout, QScrollArea, QWidget
+from app2 import dates
 from app2.qt.theme import T, ui_font
 from app2.qt.widgets import button, row_label, MovablePanelTitle, PanelResizeGrip, fit_overlay_in_parent
 from app2.qt import build_words as W
@@ -13,7 +14,7 @@ from app2.qt.tool_panel import hint_label
 
 def version_row(v):
     """(when, "Oct 22 20:05    Watertight 0.18 mm    250000 polygons") for one version entry; the Before menu uses it too."""
-    when = time.strftime("%b %d %H:%M", time.localtime(v.get("created") or 0))
+    made = datetime.fromtimestamp(v.get("created") or 0); when = made.strftime(dates.day(made, year=False) + " %H:%M")
     st = v.get("stats") or {}
     count = ("%d polygons" % st["faces"]) if st.get("faces") else ("%d points" % st["points"]) if st.get("points") else ""
     prm = v.get("params") or {}

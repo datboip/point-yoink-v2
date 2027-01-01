@@ -88,7 +88,7 @@ def parse_set_spec(spec):
     deletes = json.load(open(parts[4])) if len(parts) > 4 and parts[4] else None
     return parts[0], parts[1], T, plane, deletes
 
-KNOWN_SIZES = ((800, 600), (400, 300), (640, 400), (640, 480), (1280, 800), (320, 240))   # depth frame sizes, for the file-size guess
+KNOWN_SIZES = ((800, 600), (400, 300), (640, 400), (640, 480), (1280, 800), (320, 240), (640, 512))   # depth frame sizes, for the file-size guess
 
 
 def calib_size(raw):

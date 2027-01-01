@@ -7,6 +7,7 @@ import re
 import tempfile
 from pathlib import Path
 
+from app2 import dates
 from scanner.adopt_device_scan import is_models_only
 
 PREVIEW_NAME = '.pointyoink-preview.png'
@@ -153,7 +154,7 @@ def project_rows(folder):
                         if not any(w in f.name for w in ('needs', 'compare', 'plane')))      # a coverage map or a comparison is not the model
         pictures.extend(sorted((p / 'data').glob('*/preview.png')))        # the scanner's own side pictures
         name = str(meta.get('name') or p.name); t = scan_time(p.name)
-        shown = ('Scan · ' + datetime.fromtimestamp(t).strftime('%b %d, %I:%M %p').replace(' 0', ' ')) if needs_name(name) and t else name
+        shown = ('Scan · ' + dates.day_clock(datetime.fromtimestamp(t))) if needs_name(name) and t else name
         rows.append(dict(backup=backup_kind(p), path=str(p.resolve()), name=shown, unnamed=needs_name(name), folder=p.name, models_only=is_models_only(p),
                          date=stamp, sides=len(sides), model=str(model) if model else None, color=_color(model, sides),
                          pictures=[str(f) for f in pictures if f.is_file()]))

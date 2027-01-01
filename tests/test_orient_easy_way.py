@@ -400,9 +400,9 @@ def test_small_window_keeps_the_card_off_the_middle_of_the_view(workspace, size)
     assert panel.width() == 318 and panel.geometry().bottom() > page.vp.area.height() / 2 and off_the_model(page, panel)
 
 
-@pytest.mark.parametrize("how", ["reset", "bottom", "front"])
+@pytest.mark.parametrize("how", ["reset", "bottom"])
 def test_orient_block_buttons_clear_what_the_card_remembered(workspace, how):
-    """Reset orientation, Set bottom from spots and Use this view as front set the orientation their own way: the card
+    """Reset orientation and Set bottom from spots set the orientation their own way: the card
     stays open, stops saying Front set, and a Front it set before does not come back with the next Set as Top."""
     page, engine, _ = workspace
     page.resize(1300, 860); page.show(); QApplication.processEvents()
@@ -412,31 +412,40 @@ def test_orient_block_buttons_clear_what_the_card_remembered(workspace, how):
     if how == "reset":
         assert page.orient_reset.isVisibleTo(page) and page.orient_reset.isEnabled()
         page.orient_reset.click()
-    elif how == "bottom":
+    else:
         page._orient_spots = [[-5.0, -5, -2], [5, -5, -2], [0, 5, -2]]; page._orient_set_bottom()
-    else: look(page, [0, 1, 0]); page.orient_front.click()
     QApplication.processEvents()
-    assert panel.isVisible() and panel.state.isHidden() and panel.state.text() == "" and page._orient_easy_marks == {}
+    assert panel.isVisible() and panel.state.isHidden() and panel.state.text() == "" and "front" not in page._orient_easy_marks
     before = page._orient_load(); before = np.eye(3) if before is None else before
     look(page, [0, 0, -1], (0, 1, 0)); panel.top_b.click(); QApplication.processEvents()     # straight down on it as it stands now
     assert np.allclose(saved(page), before, atol=1e-6)       # it already stood that way up: nothing remembered turns it
     assert panel.state.text() == "Top set. Exports come out this way."
 
 
-def test_orient_block_front_keeps_the_up_axis_on_a_project_with_cube_sides_too(workspace):
-    """A project that has both a saved Orient rotation and sides named on the cube: Use this view as front turns about
-    the export's up axis only, as it always did, and the cube goes back to the view's own axes."""
+@pytest.mark.parametrize("which,view", [("front", [1, 0.2, -0.3]), ("front", [0, 0.2, -1]), ("top", [0, 1, 0]), ("top", [0.2, 0.1, -1])])
+def test_orient_buttons_do_the_same_as_the_card(workspace, which, view):
     page, engine, _ = workspace
-    page.host_root = engine.p.root
-    B = preset("right").T @ preset("top")
-    R0 = front_rotation([1, 0.3, 0], np.eye(3)); page._orient_save(R0)
-    for pane in (page.vp.main, page.vp.before): pane.view.nav_cube.set_basis(B)
-    page._orient_view(); page._pick_stage("orient")
-    look(page, [1, 0, 0]); page.orient_front.click(); QApplication.processEvents()
+    page.host_root = engine.p.root; B = preset("right").T @ preset("top"); got = []
+    for source in ("card", "pane"):
+        page._orient_save(None); page._orient_easy_forget()
+        for pane in (page.vp.main, page.vp.before): pane.view.nav_cube.set_basis(B)
+        page._orient_view()
+        if source == "card": page._open_orient_easy()
+        else: page._pick_stage("orient")
+        look(page, view)
+        getattr(page._orient_easy, which + "_b").click() if source == "card" else getattr(page, "orient_" + which).click()
+        got.append(saved(page))
+    assert np.allclose(got[0], got[1], atol=1e-9) and page.vp.view.tool == "orbit"
+    assert page._orient_easy.isHidden() and page.orient_top.text() == "Use as top" and page.orient_front.text() == "Use as front"
+
+
+def test_orient_buttons_hold_front_and_top_together(workspace):
+    page, engine, _ = workspace
+    page.host_root = engine.p.root; page._pick_stage("orient")
+    look(page, [1, 0, 0]); front = looking(page); page.orient_front.click()
+    down = np.array([0.3, 0, -1.0]); look(page, page._orient_load() @ down, page._orient_load() @ [0, 1, 0]); page.orient_top.click()
     R = saved(page)
-    assert np.allclose(R, front_rotation([1, 0, 0], R0), atol=1e-6)
-    assert np.allclose(R.T @ [0, 0, 1], R0.T @ [0, 0, 1], atol=1e-6)    # the export's up axis did not move
-    assert np.allclose(cube(page).basis, np.eye(3)) and np.allclose(page._orient_kw()["orient"], R)
+    assert np.allclose(R @ (-down / np.linalg.norm(down)), [0, 0, 1], atol=1e-6) and (R @ front)[1] > 0.9 and abs((R @ front)[0]) < 1e-6
 
 
 @pytest.mark.parametrize("order", [("front", "top"), ("top", "front")])

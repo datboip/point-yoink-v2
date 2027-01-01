@@ -75,7 +75,7 @@ def test_window_opens_without_a_scanner(monkeypatch):
 
 
 def test_camera_names_hide_the_serial_and_raw_bytes_view():
-    assert sc.hide_ids('REVO_PRODUCT: DepthCamA22B10702') == 'REVO_PRODUCT: DepthCam*****0702'
+    assert sc.hide_ids('REVO_PRODUCT: DepthCamA00B00702') == 'REVO_PRODUCT: DepthCam*****0702'
     img, notes = sc.frame_view(np.zeros((400, 1280), np.uint8), 'YUYV', 640, 400, as_bytes=True)
     assert img.shape == (400, 1280, 3) and notes['kind'].startswith('raw bytes')
 

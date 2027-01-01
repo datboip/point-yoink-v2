@@ -9,18 +9,26 @@ v4l2-ctl commands, the gain control, the fill LED) raises instead of running. Te
 swapped for a stand-in streamer (argv arguments), which is how LiveSource is tested without a scanner.
 A MIRACO setting (gain, fill LED) or stream command never goes to a camera that belongs to another scanner: the RANGE
 shows up at the same /dev/video0 and takes its settings differently."""
-import glob, json, os, queue, shutil, subprocess, sys, threading, time
+import collections, glob, json, os, queue, shutil, subprocess, sys, threading, time
 import numpy as np
 from app2 import REPO
 from app2.scan import fmt
 from app2.scan import profiles
 from app2.scan import timing
+from app2.scan.stream_health import ColorWatch
 
 # the live view streams through v4l2-ctl (the v4l-utils package); without it no frame can come
 MISSING_V4L2 = "The program that reads the scanner's cameras is missing. Install it with: sudo apt install v4l-utils"
 COLOR_NO_ROOM = ("The color camera could not start: this USB port has no room left for it. Plug the scanner into another USB "
                  "port, straight into the PC (not a hub), away from other USB devices such as drives. It reconnects by itself.")
 COLOR_STOPPED = "The color camera stopped. Unplug the scanner and plug it in again; it reconnects by itself."
+COLOR_RESTARTING = "The color camera stopped sending pictures, so the color picture stands still. Restarting it."
+COLOR_STUCK = ("The color camera stopped sending pictures, and restarting it did not help. Unplug the scanner and plug it in "
+               "again; it reconnects by itself.")
+COLOR_SILENT = "The color camera is not sending pictures. Restarting it."
+COLOR_SILENT_STUCK = ("The color camera is not sending pictures, and restarting it did not help. Unplug the scanner and plug it "
+                      "in again; it reconnects by itself.")
+COLOR_BACK = "The color camera is sending pictures again."
 
 MIRACO, RANGE, INSPIRE2 = profiles.MIRACO, profiles.RANGE, profiles.INSPIRE2     # nodes, formats and sizes come from the scanner profiles (profiles.py)
 W, H = MIRACO.size                  # 800x600, the MIRACO's depth picture
@@ -64,7 +72,7 @@ KNOWN_TEXT = "A %s is plugged in. PointYoink can't scan with it yet, so it is le
 def foreign_text(dev=None):
     """The banner for a camera that is not ours: names it when it is a scanner we know of."""
     from app2.scan import usb_mode
-    name = usb_mode.foreign_name(dev or DEPTH_DEV)
+    name = usb_mode.foreign_name(dev or DEPTH_DEV) or usb_mode.unsupported_name()      # a webcam can sit at the first camera node
     return KNOWN_TEXT % name if name else FOREIGN_TEXT
 
 
@@ -239,9 +247,13 @@ class LiveSource(FrameSource):
     size = MIRACO.size                     # the depth picture
     frame_bytes = MIRACO.frame_bytes
     split = staticmethod(split_y16)
+    clock = staticmethod(time.monotonic)   # stamps the arrivals (a test passes its own)
+    opening = threading.Lock()             # held while streams are closed and opened: a reconnect, a color restart and stop() take turns
+    noted = (COLOR_RESTARTING, COLOR_STUCK, COLOR_SILENT, COLOR_SILENT_STUCK)   # these reach the Log through notes, each when it happens
 
     def __init__(self, depth_argv=None, colour_argv=None, gain_fn=None, led_fn=None, depth_dev=DEPTH_DEV, start_fn=None):
         super().__init__(gain_fn, led_fn)
+        self.color_watch = ColorWatch(); self.notes = collections.deque(); self.color_problem = ""; self._color_closed = None
         self.default_argv = depth_argv is None and colour_argv is None
         # start_fn(far_mm): the start sequence that takes depth from 3 to 7-11 fps (scanner_led.send_start; a test passes a recorder)
         self.start_fn = start_fn or ((lambda far: send_start(far, self.depth_dev)) if self.default_argv and send_start is not None else None)
@@ -278,8 +290,8 @@ class LiveSource(FrameSource):
                     if self.gen == gen: self.dead = True
                     return
                 fr += c
-            self.last_t = time.monotonic(); self.seq += 1
-            self.device.stream_arrived()
+            self.last_t = self.clock(); self.seq += 1
+            self.device.stream_arrived(); self._check_color(self.last_t, gen)
             self.sink(self.split(bytes(fr), self.last_t, self.seq))
 
     def _drain_err(self, p, tail):         # v4l2-ctl writes progress to stderr: read it all, keep the end for the reason
@@ -289,14 +301,16 @@ class LiveSource(FrameSource):
 
     def _color_ended(self, p, gen, tail):
         """The color stream ended on its own while depth may go on: say why, so the view is not just left empty."""
-        if not self.running or self.gen != gen: return
+        if not self.running or self.gen != gen or p is self._color_closed: return
         try: p.wait(timeout=2)
         except subprocess.TimeoutExpired: return
         text = bytes(tail).decode("utf-8", "replace")
         self.color_problem = COLOR_NO_ROOM if "No space left" in text else COLOR_STOPPED
 
-    def _pump_rgb(self, p, gen):           # colour is only for looking at: keep the newest frame, drop the rest
+    def _pump_rgb(self, p, gen, stream=None):      # colour is only for looking at: keep the newest frame, drop the rest
+        """stream: this color stream's number in color_watch (None: the current one)."""
         out = p.stdout; buf = b""; tail = bytearray()
+        if stream is None: stream = self.color_watch.gen
         if getattr(p, "stderr", None) is not None:
             threading.Thread(target=self._drain_err, args=(p, tail), name="colour-err", daemon=True).start()
         while self.running and self.gen == gen:
@@ -310,9 +324,41 @@ class LiveSource(FrameSource):
                 if a0 < 0: buf = b""; break
                 b0 = buf.find(b"\xff\xd9", a0 + 2)
                 if b0 < 0: buf = buf[a0:]; break
-                t_in = time.monotonic(); jpeg = buf[a0:b0 + 2]
+                t_in = self.clock(); jpeg = buf[a0:b0 + 2]
                 timing.mark('color_in'); timing.save_color(jpeg, t_in)
-                self.color_arrived(jpeg,t_in); self.color_problem = ""; buf = buf[b0 + 2:]
+                back = self.color_watch.color(t_in, stream); buf = buf[b0 + 2:]
+                if back is not None: self.color_problem = ""        # a picture of a stream that is being replaced changes nothing said
+                if back: self.notes.append(COLOR_BACK)
+                self.color_arrived(jpeg,t_in)
+
+    def _check_color(self, t, gen):
+        """A depth frame arrived at t. A color stream that is still open but went silent (color_watch says when) is
+        opened again on a thread of its own: depth goes on meanwhile. One that ended by itself is _color_ended's."""
+        p = self.rgb
+        if p is None or p.poll() is not None: return
+        watch = self.color_watch; act = watch.depth(t)
+        if not act: return
+        if act == "stuck": text = COLOR_SILENT_STUCK if watch.never else COLOR_STUCK
+        else: text = COLOR_SILENT if watch.never else COLOR_RESTARTING
+        self.color_problem = text
+        if act == "stuck" or not watch.again: self.notes.append(text)       # one line per stall, however many restarts it takes
+        if act == "restart":
+            self._color_thread = threading.Thread(target=self._restart_color, args=(p, gen), name="colour-restart", daemon=True)
+            self._color_thread.start()
+
+    def _restart_color(self, old, gen):
+        """Close the silent color stream `old` and, once its process is gone, open a new one, unless the connection was
+        closed or replaced meanwhile."""
+        self._color_closed = old
+        if old.poll() is None: old.terminate()
+        self._reap(old)
+        with self.opening:
+            if self.running and self.gen == gen and self.rgb is old:
+                try: self.rgb = p = subprocess.Popen(self.colour_argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+                except OSError: self.color_problem = COLOR_STOPPED; return
+                pump = threading.Thread(target=self._pump_rgb, args=(p, gen, self.color_watch.gen), name="colour-pump", daemon=True)
+                self.pumps = [x for x in self.pumps if x.is_alive()] + [pump]; pump.start()
+                self.color_watch.restarted()
 
     @staticmethod
     def _reap(p):                          # a v4l2-ctl stuck on a vanished device may ignore terminate
@@ -337,18 +383,21 @@ class LiveSource(FrameSource):
         self.device.led(False)                         # the scanner can't report the LED state back: start from off
 
     def restart(self):
+        with self.opening: self._open()
+
+    def _open(self):
         if self.default_argv and no_device(): _refuse("streaming from %s" % self.depth_dev)
         if self.default_argv: self._find_cameras()
         self.device.stream_lost()
         self._stop_streams(wait=True); self.gen += 1; gen = self.gen
         if self.depth_argv and self.depth_argv[0] == "v4l2-ctl" and shutil.which("v4l2-ctl") is None:
             self.missing = MISSING_V4L2; self.dead = True; return           # nothing to stream with: say so, not "no frames"
-        self.missing = ""; self.color_problem = ""
+        self.missing = ""; self.color_problem = ""; self.color_watch.start()
         self.proc = subprocess.Popen(self.depth_argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
         self.rgb = subprocess.Popen(self.colour_argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0) if self.colour_argv else None
         self.last_t = time.monotonic(); self.dead = False; self.device.forget_gain()
         self.pumps = [threading.Thread(target=self._pump, args=(self.proc, gen), name="depth-pump", daemon=True)]
-        if self.rgb is not None: self.pumps.append(threading.Thread(target=self._pump_rgb, args=(self.rgb, gen), name="colour-pump", daemon=True))
+        if self.rgb is not None: self.pumps.append(threading.Thread(target=self._pump_rgb, args=(self.rgb, gen, self.color_watch.gen), name="colour-pump", daemon=True))
         for t in self.pumps: t.start()
         self._started(gen)
 
@@ -379,7 +428,8 @@ class LiveSource(FrameSource):
         self.device.leave()
         if not self.device.flush(3.0): print("device: LED off / gain 1 not confirmed within 3 s", flush=True)
         self.device.close()
-        self.running = False; self._stop_streams(wait=True)
+        self.running = False
+        with self.opening: self._stop_streams(wait=True)
 
     def join(self, timeout=2.0):
         for t in self.pumps: t.join(timeout)
